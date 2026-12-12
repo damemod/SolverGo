@@ -73,7 +73,14 @@ class CapabilityListTest {
     companion object {
         /** rule_create (the RuleSpec reference) is the largest at ~2.1k characters. */
         const val PER_TOOL = 2_200
-        /** All ~67 tools, as JSON (descriptions are most of it): ~40k characters ≈ 11k tokens. */
-        const val TOTAL = 42_000
+        /**
+         * All tools, as JSON (descriptions are most of it). Recalibrated 2026-12-12: the SAF
+         * two-stage deletion port added file_delete_probe (Risk.read) + file_delete_confirm
+         * (Risk.dangerous) as two tools so each phase gets its own approval-risk gating (faithful
+         * to D's NEEDS_CONFIRM + one-shot token, richer than a single tool). Measured 42,419 chars
+         * ≈ 11k tokens; keep headroom above the old 42,000 for this deliberate, security-driven
+         * addition instead of degrading the model-facing safety descriptions.
+         */
+        const val TOTAL = 44_000
     }
 }

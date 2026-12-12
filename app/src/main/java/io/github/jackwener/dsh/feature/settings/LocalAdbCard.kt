@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,14 +32,18 @@ import io.github.jackwener.dsh.core.designsystem.BtnSize
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.DInput
+import io.github.jackwener.dsh.core.designsystem.DMenu
+import io.github.jackwener.dsh.core.designsystem.DSwitch
 import io.github.jackwener.dsh.core.designsystem.DotKind
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshType
+import io.github.jackwener.dsh.core.designsystem.MenuItem
 import io.github.jackwener.dsh.core.designsystem.SettingsCard
 import io.github.jackwener.dsh.core.designsystem.StateDot
 import io.github.jackwener.dsh.core.designsystem.Tag
 import io.github.jackwener.dsh.core.designsystem.Tone
 import io.github.jackwener.dsh.core.platform.adb.AdbPairingNotifier
+import io.github.jackwener.dsh.core.platform.adb.AdbWifiPolicy
 import io.github.jackwener.dsh.core.platform.adb.LocalAdb
 import io.github.jackwener.dsh.core.platform.adb.LocalAdbEntryPoint
 import io.github.jackwener.dsh.core.platform.adb.LocalAdbState
@@ -84,6 +89,11 @@ fun LocalAdbCard(modifier: Modifier = Modifier) {
     var pairPort by remember { mutableStateOf("") }
     var manual by remember { mutableStateOf(false) }
     var connectPort by remember { mutableStateOf("") }
+    // P1-7 A: adbd lifecycle policy knobs (device-level, read on each composition).
+    var autoClose by remember { mutableStateOf(adb.isAutoClose) }
+    var silentReconnect by remember { mutableStateOf(adb.isSilentReconnect) }
+    var idleMinutes by remember { mutableIntStateOf(adb.idleMinutesSetting) }
+    var idleMenuOpen by remember { mutableStateOf(false) }
     fun openDevOptions() { runCatching { context.startActivity(wirelessDebuggingIntent()) } }
 
     SettingsCard(modifier) {
@@ -122,6 +132,33 @@ fun LocalAdbCard(modifier: Modifier = Modifier) {
             if (manual && p == null && (s is LocalAdbState.Unreachable || s == LocalAdbState.Off)) {
                 Text(stringResource(R.string.adb_connect_port_hint), style = DshType.xxs12, color = c.labelTertiary)
                 DInput(connectPort, { connectPort = it.filter(Char::isDigit).take(5) }, placeholder = stringResource(R.string.adb_port_label), keyboardType = KeyboardType.Number)
+            }
+            // P1-7 A: lifecycle policy — never disconnect / idle timeout / silent reconnect.
+            Text(stringResource(R.string.adb_lifecycle_title), Modifier.padding(top = 6.dp), style = DshType.xs13m, color = c.labelSecondary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.adb_auto_close), Modifier.weight(1f), style = DshType.xs13, color = c.labelPrimary)
+                DSwitch(checked = autoClose, onChange = { v -> autoClose = v; adb.setAutoClose(v) })
+            }
+            if (!autoClose) {
+                Text(stringResource(R.string.adb_always_on_hint), style = DshType.xxs12, color = c.labelTertiary)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.adb_idle_minutes), Modifier.weight(1f), style = DshType.xs13, color = c.labelPrimary)
+                    Box {
+                        DButton(stringResource(R.string.adb_idle_minutes_value, idleMinutes), { idleMenuOpen = true }, variant = BtnVariant.Outline, size = BtnSize.Sm)
+                        DMenu(expanded = idleMenuOpen, onDismiss = { idleMenuOpen = false }) {
+                            AdbWifiPolicy.IDLE_MINUTE_CHOICES.forEach { m ->
+                                MenuItem(stringResource(R.string.adb_idle_minutes_value, m), onClick = {
+                                    idleMinutes = m; adb.setIdleMinutes(m); idleMenuOpen = false
+                                }, selected = m == idleMinutes)
+                            }
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.adb_silent_reconnect), Modifier.weight(1f), style = DshType.xs13, color = c.labelPrimary)
+                    DSwitch(checked = silentReconnect, onChange = { v -> silentReconnect = v; adb.setSilentReconnect(v) })
+                }
             }
         }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {

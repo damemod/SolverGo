@@ -35,6 +35,7 @@ import io.github.jackwener.dsh.core.platform.Connectivity
 import io.github.jackwener.dsh.core.platform.DeferredRuns
 import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.platform.Workspace
+import io.github.jackwener.dsh.core.platform.adb.LocalAdb
 import io.github.jackwener.dsh.core.capability.tools.hasAllFilesAccess
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -103,11 +104,20 @@ class SessionStore @Inject constructor(
     private val extensions: dagger.Lazy<io.github.jackwener.dsh.core.extensions.ExtensionsRepository>,
     /** Remote mode (#51): conversations of a host run on that computer's dsh, everything else on [engine]. */
     private val remotes: RemoteEngines,
+    /** P1-1 "会话结束即关": turn-end cleanup of the shared adbd. Lazy to avoid an init-time cycle. */
+    private val localAdb: dagger.Lazy<LocalAdb>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> android.util.Log.e(TAG, "session task crashed", e) })
     private val states = ConcurrentHashMap<String, MutableStateFlow<SessionLive>>()
     private val loadLock = Mutex()
     private val approvals = ConcurrentHashMap<String, CompletableDeferred<ApprovalOutcome>>()
+    /**
+     * P1′-SEC T1-2: binds the arguments shown on the approval card to (session, call). Written only
+     * on the card-approval path; consumed once by CapabilityHub before executing. The pure binding
+     * logic lives in [ApprovalArgsBinding] so it is JVM-testable; this instance is the store-wide
+     * table, equivalent to the former `approvedArgs` ConcurrentHashMap.
+     */
+    private val approvalArgs = ApprovalArgsBinding()
     private val questions = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
     private val permissions = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val takeovers = ConcurrentHashMap<String, CompletableDeferred<TakeoverAnswer>>()
@@ -396,7 +406,12 @@ class SessionStore @Inject constructor(
             // plugin-mode its session mode (android/session/mode); both are re-sent before every prompt,
             // also after a resume (a new engine generation knows neither).
             if (model != null) {
-                sendPreset(sdk, sessionId, flowOf(sessionId).value.preset)
+                // P0′-SEC T0-5: fail closed if the engine rejects the permission preset. An engine
+                // that missed android/session/permission must not run the turn with its own (full) default.
+                if (!sendPreset(sdk, sessionId, flowOf(sessionId).value.preset)) {
+                    fail(sessionId, PERMISSION_SYNC_ERROR, context.getString(R.string.err_permission_sync), null, retryText)
+                    return
+                }
                 sendMode(sdk, sessionId, flowOf(sessionId).value.modeId)
                 // Its level is checked against what this engine reported (refreshed at start).
                 sendModel(sdk, sessionId, engine.sessionRoute(model))
@@ -422,7 +437,10 @@ class SessionStore @Inject constructor(
                 if (!resume(sdk, sessionId)) throw e
                 resumedIn[sessionId] = gen
                 if (model != null) {
-                    sendPreset(sdk, sessionId, flowOf(sessionId).value.preset)
+                    if (!sendPreset(sdk, sessionId, flowOf(sessionId).value.preset)) {
+                        fail(sessionId, PERMISSION_SYNC_ERROR, context.getString(R.string.err_permission_sync), null, retryText)
+                        return
+                    }
                     sendMode(sdk, sessionId, flowOf(sessionId).value.modeId)
                     sendModel(sdk, sessionId, engine.sessionRoute(model))
                 }
@@ -667,10 +685,16 @@ class SessionStore @Inject constructor(
             .onFailure { android.util.Log.w(TAG, "session/working-directory/set before the first prompt of $sessionId", it) }
     }
 
-    private suspend fun sendPreset(sdk: JsonRpcPeer, sessionId: String, preset: PermissionPreset) {
+    /**
+     * P0′-SEC T0-5: fail closed if the engine does not accept the conversation's permission preset.
+     * The native approval gate trusts the engine to enforce the same preset; if the sync is lost
+     * (new engine generation, dropped request, remote dsh without the Android extension), the app
+     * must stop the turn rather than continue with an engine that thinks it has full access.
+     * Returns false on failure so callers can abort the prompt.
+     */
+    private suspend fun sendPreset(sdk: JsonRpcPeer, sessionId: String, preset: PermissionPreset): Boolean =
         runCatching { sdk.request("android/session/permission", buildJsonObject { put("sessionId", sessionId); put("preset", preset.id) }) }
-            .onFailure { android.util.Log.w(TAG, "android/session/permission failed", it) }
-    }
+            .fold(onSuccess = { true }, onFailure = { android.util.Log.e(TAG, "android/session/permission failed", it); false })
 
     /**
      * Picks the session mode of a conversation that has not started yet (see [SessionLive.modeChangeable]);
@@ -993,18 +1017,21 @@ class SessionStore @Inject constructor(
         }
         val live = flowOf(sessionId).value
         val risk = capabilities.descriptor(tool)?.risk ?: Risk.write
-        android.util.Log.i(TAG, "approval $tool (risk $risk) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
+        val callId = p.s("callId")
+        // P0′-SEC T0-3: arguments are needed to classify outward egress (e.g. file_write to shared storage).
+        val args = callArguments(sessionId, p.s("sessionId"), callId)
+        val outward = isOutward(tool, args)
+        android.util.Log.i(TAG, "approval $tool (risk $risk, outward $outward) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
         when (live.preset) {
             PermissionPreset.ReadOnly -> return "rejected"
-            // Full access asks only before messaging other people (SMS, notification replies).
-            PermissionPreset.Full -> if (tool !in OUTWARD_TOOLS) return "allowed-once"
-            // Reading the phone's own data (location, notifications, …) never asks.
-            PermissionPreset.Ask -> if (risk == Risk.sensitive || risk == Risk.read) return "allowed-once"
+            // P0′-SEC T0-3: Full asks before any data-leaving-the-device tool, not just SMS/replies.
+            PermissionPreset.Full -> if (!outward) return "allowed-once"
+            // P0′-SEC T0-3: Ask also confirms outward egress; only pure on-device reads auto-pass.
+            PermissionPreset.Ask -> if (!outward && (risk == Risk.sensitive || risk == Risk.read)) return "allowed-once"
         }
-        if (sessionGrants[sessionId]?.contains(tool) == true && risk != Risk.dangerous) return "allowed-once"
+        // An outward tool is never covered by a per-session "always allow" of an earlier, narrower call.
+        if (!outward && sessionGrants[sessionId]?.contains(tool) == true && risk != Risk.dangerous) return "allowed-once"
         val key = UUID.randomUUID().toString()
-        val callId = p.s("callId")
-        val args = callArguments(sessionId, p.s("sessionId"), callId)
         val deferred = CompletableDeferred<ApprovalOutcome>()
         approvals[key] = deferred
         val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, risk != Risk.dangerous), key, approvals, deferred) {
@@ -1012,10 +1039,34 @@ class SessionStore @Inject constructor(
         }
         android.util.Log.i(TAG, "approval $tool answered $outcome; preset now ${flowOf(sessionId).value.preset.id}")
         return when (outcome) {
-            ApprovalOutcome.AllowOnce -> "allowed-once"
-            ApprovalOutcome.AllowSession -> { sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool); "allowed-once" }
-            ApprovalOutcome.Reject -> "rejected"
+            // P1′-SEC T1-2: bind the just-approved arguments to (session, call) so the executor can
+            // refuse a call whose parameters drifted while this card was open.
+            ApprovalOutcome.AllowOnce -> { recordApprovedArgs(sessionId, callId ?: "", args); "allowed-once" }
+            ApprovalOutcome.AllowSession -> {
+                recordApprovedArgs(sessionId, callId ?: "", args)
+                sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool); "allowed-once"
+            }
+            ApprovalOutcome.Reject -> { discardApprovedArgs(sessionId, callId ?: ""); "rejected" }
         }
+    }
+
+    /**
+     * P0′-SEC T0-3: a tool that moves data off the device or to another app/user. Full and Ask
+     * presets confirm these before acting; a plain "2 messaging tools" list left share/clipboard/
+     * browser-submit/shared-storage writes silently open in the default (Full) preset.
+     */
+    private fun isOutward(tool: String, args: String?): Boolean {
+        if (tool in OUTWARD_TOOLS) return true
+        // Writes into shared storage are readable by other apps: data leaving the app's own sandbox.
+        // Conservative string check over the recorded call arguments — a false positive only costs
+        // one extra confirmation, while a miss would let data leave without asking at all.
+        if (tool in SHARED_STORAGE_WRITE_TOOLS && !args.isNullOrBlank()) {
+            val mentionsShared = args.contains("/sdcard") || args.contains("/storage/emulated") ||
+                args.contains("/storage/self/primary") || args.contains("/mnt/sdcard")
+            val privateOnly = args.contains("/Android/data") || args.contains("/Android/obb")
+            if (mentionsShared && !privateOnly) return true
+        }
+        return false
     }
 
     /**
@@ -1042,6 +1093,26 @@ class SessionStore @Inject constructor(
         }
         return null
     }
+
+    // ── P1′-SEC T1-2: approval ↔ execution argument binding ──────────────────────
+    // Delegated to ApprovalArgsBinding (plain JVM, unit-tested). Public entry points kept so
+    // CapabilityHub's call site is unchanged.
+
+    /** Records the exact arguments behind an approval request, keyed by (session, call). */
+    private fun recordApprovedArgs(sessionId: String, callId: String, args: String?) =
+        approvalArgs.record(sessionId, callId, args)
+
+    /**
+     * P1′-SEC T1-2: true when the executing [args] structurally equal what the user approved.
+     * Consumes the record once (fail closed on replay). A missing record means this call had no
+     * app-side card (engine auto-allow / rule step) and is allowed through.
+     */
+    fun verifyApprovedArgs(sessionId: String, callId: String, args: JsonObject): Boolean =
+        approvalArgs.verify(sessionId, callId, args)
+
+    /** A rejected call never executes: drop its approval record. */
+    fun discardApprovedArgs(sessionId: String, callId: String) =
+        approvalArgs.discard(sessionId, callId)
 
     fun answerApproval(requestKey: String, outcome: ApprovalOutcome) { approvals[requestKey]?.complete(outcome) }
 
@@ -1181,6 +1252,13 @@ class SessionStore @Inject constructor(
             return
         }
         if (!hasRunning(live.hostId)) engineOf(live.hostId).scheduleIdleShutdown()
+        // P1-1 "会话结束即关": when no local session is running any more, close the shared adbd port —
+        // but only if no real adb command is in flight/grace (a session that merely talks cannot pin it).
+        // Remote conversations (hostId != null) never touch this phone's adbd.
+        if (live.hostId == null && !hasRunning(null)) {
+            val adb = localAdb.get()
+            if (adb.shouldCloseOnSessionEnd()) adb.closeOnSessionEnd()
+        }
         // Only the user's own conversations (#43): a plugin's background session has no row, a subagent has a parent.
         val row = dao.get(sessionId) ?: return
         if (!SessionVisibility.userFacing(sessionId, row)) return
@@ -1289,8 +1367,24 @@ class SessionStore @Inject constructor(
     private companion object {
         const val TAG = "SessionStore"
         const val RESUME_RETRY_MS = 1_000L
-        /** Tools that send messages to other people; the only ones full access still asks about. */
-        val OUTWARD_TOOLS = setOf("sms_send", "notification_reply")
+        /** P0′-SEC T0-5: the engine never accepted the conversation's permission preset; the turn was aborted fail-closed. */
+        const val PERMISSION_SYNC_ERROR = "permission_sync"
+        /**
+         * P0′-SEC T0-3: tools that move data off-device or to another app/user. Full/Ask presets
+         * confirm these. Beyond point-to-point messaging this now covers cross-app sharing,
+         * clipboard writes, notifications that launch arbitrary PendingIntents, browser form
+         * submission, and shell commands that can upload local files.
+         */
+        val OUTWARD_TOOLS = setOf(
+            "sms_send", "notification_reply",          // point-to-point messages
+            "share_to_app",                             // cross-app share sheet (AppTools.kt:141)
+            "clipboard_set",                            // clipboard is readable by other apps (ClipboardTools.kt:48)
+            "notification_open",                        // launches an arbitrary PendingIntent (NotificationTools.kt:102)
+            "browser_type",                             // submit=true posts a form to the page (BrowserTools.kt:112)
+            "adb_shell", "termux_run",                  // curl --data-binary @file etc. (SystemTools.kt:389,403)
+        )
+        /** Tools whose writes can land in shared storage (other apps can read): classify by arguments. */
+        val SHARED_STORAGE_WRITE_TOOLS = setOf("file_write", "file_move", "file_mkdir", "archive_extract")
 
         /** Model-facing continuation after an engine crash (the interrupted tool calls were closed by session/resume). */
         const val CONTINUE_AFTER_CRASH = APP_PROMPT_PREFIX + "The agent engine stopped unexpectedly and was restarted, so your previous turn was " +

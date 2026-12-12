@@ -173,6 +173,7 @@
     <string name="err_engine_title">The agent engine failed to start</string>
     <string name="err_engine_lost_title">Engine connection lost</string>
     <string name="err_engine_lost">The agent engine exited unexpectedly; this turn was interrupted.</string>
+    <string name="err_permission_sync">Could not confirm this conversation\'s permission preset with the agent engine; the turn was interrupted to avoid acting with the wrong permissions. Please retry; if it keeps happening, restart the engine.</string>
     <string name="err_no_key_title">Not signed in and no API key</string>
     <string name="err_no_key">Sign in to your DeepSeek account, or add an API Key in Settings › Models, then try again.</string>
     <string name="err_invalid_key">Invalid API Key</string>
@@ -1025,6 +1026,13 @@
     <string name="adb_body_wd_off">Turn on Developer options → Wireless debugging (with Wi‑Fi connected); DSH reconnects by itself.</string>
     <string name="adb_body_pairing_removed">The phone no longer has DSH in its paired devices (or debugging authorizations were revoked). Pair again.</string>
     <string name="adb_body_failed">Could not connect to the wireless-debugging port. Retry, or enter the port by hand.</string>
+    <!-- P1-7 A: adbd lifecycle knobs -->
+    <string name="adb_lifecycle_title">Lifecycle</string>
+    <string name="adb_auto_close">Turn off Wireless debugging when idle</string>
+    <string name="adb_silent_reconnect">Silent reconnect (no manual connect tap)</string>
+    <string name="adb_idle_minutes">Idle timeout</string>
+    <string name="adb_idle_minutes_value">%1$d min</string>
+    <string name="adb_always_on_hint">In “never disconnect” mode, the connection and Wireless debugging stay on.</string>
     <string name="adb_pair_start">Start pairing</string>
     <string name="adb_pair">Pair</string>
     <string name="adb_pair_cancel">Cancel</string>

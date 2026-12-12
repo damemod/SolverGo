@@ -89,6 +89,7 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
 private fun OnboardingPage(nav: NavHostController, e: NavBackStackEntry, keyStep: Boolean) {
     val context = LocalContext.current
     Onboarding(showKey = keyStep, onShowKey = { show -> if (show && !keyStep) nav.navigate(OnboardingKeyRoute) { launchSingleTop = true } else if (!show && keyStep) nav.up(e) },
+        onSkip = { nav.finishOnboarding(HomeRoute) },
         onThirdParty = { nav.finishOnboarding(SectionRoute(SettingsSection.Model)) },
         // Optional 增强能力 step (Shizuku) unless it is already set up.
         onDone = { nav.finishOnboarding(if (shellAccessOf(context).refresh().ready) HomeRoute else EnhanceRoute) })

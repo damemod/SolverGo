@@ -86,6 +86,8 @@ class SettingsViewModel @Inject constructor(
     fun setGroup(g: ToolGroup, on: Boolean) = viewModelScope.launch { repo.setGroupEnabled(g, on) }
     suspend fun saveMode(m: io.github.jackwener.dsh.core.model.SessionMode) = repo.saveMode(m)
     suspend fun deleteMode(id: String) = repo.deleteMode(id)
+    /** 跳过首启引导: persist so later launches skip onboarding; no credential is created. */
+    suspend fun skipOnboarding() = repo.setOnboardingSkipped(true)
     /** [provider] "" = DeepSeek. */
     fun setModel(provider: String, m: String) = viewModelScope.launch { repo.setModel(provider, m) }
 

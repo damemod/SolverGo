@@ -394,6 +394,11 @@ class SystemTools @Inject constructor(
                 // The hardline floor lives in the engine (plugin-guard); a direct rule step would skip it.
                 if (!call.viaEngine) return ToolResult.error("not_authorized", AdbShell.NOT_FROM_ENGINE)
                 val cmd = args.reqStr("command")
+                // P1′-SEC T1-3: App-side minimum hardline — a second, engine-independent gate for the
+                // device-shell channel. The engine's full policy still applies first.
+                ShellHardline.check(cmd)?.let { v ->
+                    return ToolResult.error("hardline_blocked", "HARDLINE_BLOCKED (${v.rule}): this command ${v.reason}. DSH will not run it, in any permission mode; do not retry or work around it.")
+                }
                 if (!deviceShell.available()) throw ShellUnavailableException(gate.access.state.value)
                 val timeoutS = AdbShell.timeoutS(args.int("timeout_s"))
                 val r = deviceShell.exec(cmd, timeoutS * 1000L)
@@ -408,9 +413,14 @@ class SystemTools @Inject constructor(
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
                 // Like adb_shell: the hardline floor lives in the engine (plugin-guard).
                 if (!call.viaEngine) return ToolResult.error("not_authorized", TermuxRun.NOT_FROM_ENGINE)
+                val cmd = args.reqStr("command")
+                // P1′-SEC T1-3: same App-side minimum floor as adb_shell, independent of the engine.
+                ShellHardline.check(cmd)?.let { v ->
+                    return ToolResult.error("hardline_blocked", "HARDLINE_BLOCKED (${v.rule}): this command ${v.reason}. DSH will not run it, in any permission mode; do not retry or work around it.")
+                }
                 val timeoutS = AdbShell.timeoutS(args.int("timeout_s"))
                 return try {
-                    ToolResult.text(Termux.format(termux.run(args.reqStr("command"), args.str("cwd"), timeoutS), timeoutS))
+                    ToolResult.text(Termux.format(termux.run(cmd, args.str("cwd"), timeoutS), timeoutS))
                 } catch (e: TermuxException) {
                     ToolResult.error(e.code, e.message ?: e.code)
                 }

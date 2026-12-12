@@ -40,6 +40,7 @@ import io.github.jackwener.dsh.feature.account.LocalAccount
 import io.github.jackwener.dsh.feature.account.SignInDialog
 import androidx.compose.runtime.CompositionLocalProvider
 import io.github.jackwener.dsh.core.data.SettingsRepository
+import io.github.jackwener.dsh.core.data.pastOnboarding
 import io.github.jackwener.dsh.core.data.ThemeMode
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshTheme
@@ -67,9 +68,12 @@ import javax.inject.Inject
 @HiltViewModel
 class MainViewModel @Inject constructor(settings: SettingsRepository, secrets: SecretStore, account: AccountRepository) : ViewModel() {
     private val deepSeek = secrets.read() != null || account.signedIn
-    /** null = still loading (keeps the splash up). Second: a model credential exists — an API key, a
-     *  DeepSeek account login (cached from the engine), or an enabled third-party provider. */
-    val boot = settings.settings.map { it.theme to (deepSeek || it.providers.any { p -> p.enabled }) }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    /** null = still loading (keeps the splash up). Second = past onboarding: a credential exists — an
+     *  API key, a DeepSeek account login, or an enabled third-party provider — OR the user chose 跳过
+     *  (persisted). Skipping never fakes a credential; without one, sending still fails with a clear prompt. */
+    val boot = settings.settings.map { s ->
+        s.theme to pastOnboarding(deepSeek, s.providers.any { p -> p.enabled }, s.onboardingSkipped)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 }
 
 /**

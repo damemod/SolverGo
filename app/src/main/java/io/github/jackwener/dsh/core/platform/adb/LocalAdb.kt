@@ -83,6 +83,64 @@ sealed interface LocalAdbState {
 /** No wireless-debugging service answered (mDNS found nothing, or the known ports are closed). */
 class NoPortException(message: String) : IOException(message)
 
+/**
+ * P1-1: pure decisions for the wireless-debugging (adbd) lifecycle. Kept free of Android imports so
+ * the "reduce the shared adbd attack surface" rules are unit-testable. ADB is a consumer of adbd, so
+ * when DSH is not actively using the channel the system wireless-debugging port should be off; only
+ * an explicit reconnect or a user-enabled auto-open may bring it back.
+ */
+object AdbWifiPolicy {
+    /** Idle minutes accepted by the settings; anything outside is clamped. */
+    const val IDLE_MINUTES_MIN = 1
+    const val IDLE_MINUTES_MAX = 30
+    const val IDLE_MINUTES_DEFAULT = 3
+    val IDLE_MINUTE_CHOICES = listOf(1, 3, 10, 30)
+
+    fun idleMillis(idleMinutes: Int): Long =
+        idleMinutes.coerceIn(IDLE_MINUTES_MIN, IDLE_MINUTES_MAX) * 60_000L
+
+    /**
+     * P1-7 A: may the idle timer switch the shared adbd off? When [autoClose] is false the user chose
+     * "never disconnect" (alwaysOn) — we keep both the connection and adbd up.
+     */
+    fun mayCloseOnIdle(autoClose: Boolean): Boolean = autoClose
+
+    /**
+     * May a background (non-button) action turn the system wireless debugging back on? An explicit
+     * [userInitiated] reconnect always wins; otherwise only the silent-reconnect opt-in allows it.
+     */
+    fun mayAutoEnable(userInitiated: Boolean, silentReconnect: Boolean): Boolean = userInitiated || silentReconnect
+
+    /**
+     * After the ADB connection is lost: in alwaysOn mode ([autoClose]=false) always reconnect to hold
+     * the connection; otherwise reconnect only while adbd is still on AND silent reconnect is enabled
+     * (a manual-off user is not chased by mDNS churn).
+     */
+    fun mayReconnectAfterLoss(autoClose: Boolean, wifiStillOn: Boolean, silentReconnect: Boolean): Boolean =
+        !autoClose || (wifiStillOn && silentReconnect)
+
+    /**
+     * P1-1 "会话结束即关": at a local session's turn end, close adbd only when no real adb
+     * activity is in flight and none happened inside the grace window.
+     *
+     * SECURITY: [adbActive] MUST come from LocalAdb's own exec bookkeeping — never from a
+     * session's declared `running` state. A prompt-injected session can keep `running` true
+     * forever by sending more requests without ever calling an adb tool; that would pin adbd
+     * open (a soft boundary). Only a *real* adb command extends the window, so a session that
+     * merely talks cannot keep the shared root shell alive.
+     *
+     * [autoClose] excludes an alwaysOn ("never disconnect") user. Pure logic, no Android imports.
+     */
+    fun mayCloseOnSessionEnd(autoClose: Boolean, adbActive: Boolean): Boolean =
+        autoClose && !adbActive
+
+    /** Grace after the last real adb exec during which a session end still counts as "active". */
+    const val SESSION_END_GRACE_MS = 2_000L
+    /** True while a real adb command is in flight or just finished inside the grace window. Pure timing, JVM-testable. */
+    fun adbActive(inFlight: Int, lastExecElapsedMs: Long): Boolean =
+        inFlight > 0 || lastExecElapsedMs in 0 until SESSION_END_GRACE_MS
+}
+
 /** The pairing flow the settings card and the notification drive; null = not pairing. */
 data class AdbPairingFlow(
     /** The pairing service's port from mDNS (the dialog is open), or null while waiting for it. */
@@ -107,6 +165,9 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
     private val connectLock = Mutex()
     @Volatile private var conn: AdbConnection? = null
     @Volatile private var lastFailureAt = 0L
+    // P1-1 "会话结束即关": real adb activity only (never a session's declared running state).
+    private val inFlight = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile private var lastExecAt = 0L
     private var idleJob: Job? = null
     private var pairingMdns: AdbMdns? = null
     private var pairingTimeout: Job? = null
@@ -120,12 +181,56 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
     private val paired get() = prefs.getBoolean(KEY_PAIRED, false)
     private val enabled get() = prefs.getBoolean(KEY_ENABLED, true)
 
+    /**
+     * P1-7 A: the three adbd lifecycle knobs — a device-level shared-root policy. They live in this
+     * class's own SharedPreferences because LocalAdb is their only consumer; no DataStore hop needed.
+     * P1-1's KEY_AUTO_ENABLE is reused as [silentReconnect] (same meaning, renamed for clarity).
+     */
+    /** "空闲自动关": false = alwaysOn, keep both connection and adbd up even when idle. */
+    private val autoClose get() = prefs.getBoolean(KEY_AUTO_CLOSE, true)
+    /** Life span of an idle session before auto-close, clamped to the offered choices. */
+    private val idleMinutes get() = prefs.getInt(KEY_IDLE_MINUTES, AdbWifiPolicy.IDLE_MINUTES_DEFAULT)
+    /** "AI 静默重连": may a background action turn adbd back on without a button tap. */
+    private val silentReconnect get() = prefs.getBoolean(KEY_AUTO_ENABLE, true)
+
+    fun setAutoClose(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_CLOSE, enabled).apply()
+        // Switching to alwaysOn must also release an already-scheduled idle close.
+        if (!enabled) idleJob?.cancel()
+    }
+    fun setIdleMinutes(minutes: Int) = prefs.edit().putInt(
+        KEY_IDLE_MINUTES, minutes.coerceIn(AdbWifiPolicy.IDLE_MINUTES_MIN, AdbWifiPolicy.IDLE_MINUTES_MAX)).apply()
+    fun setSilentReconnect(enabled: Boolean) = prefs.edit().putBoolean(KEY_AUTO_ENABLE, enabled).apply()
+
+    val isAutoClose get() = autoClose
+    val idleMinutesSetting get() = idleMinutes
+    val isSilentReconnect get() = silentReconnect
+
+    /** P1-1 compatibility aliases: the old "auto-enable wifi" switch is now called silent reconnect. */
+    fun setAutoEnableWifi(enabled: Boolean) = setSilentReconnect(enabled)
+    val isAutoEnableWifi get() = silentReconnect
+
+    /** P1-1: read the system wireless-debugging switch. Reading global settings needs no write permission. */
+    private fun isWirelessDebuggingOn(): Boolean =
+        runCatching { Settings.Global.getInt(context.contentResolver, ADB_WIFI_ENABLED, 0) == 1 }.getOrDefault(false)
+
+    private fun setWirelessDebugging(on: Boolean): Boolean {
+        if (!canWriteSecureSettings()) return false
+        if (isWirelessDebuggingOn() == on) return false
+        return runCatching {
+            Settings.Global.putInt(context.contentResolver, ADB_WIFI_ENABLED, if (on) 1 else 0)
+        }.getOrDefault(false)
+    }
+
     init {
         // Back from Settings (wireless debugging turned on?): try again without a tap.
         scope.launch(Dispatchers.Main) {
             ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
-                    if (_state.value is LocalAdbState.Unreachable) scope.launch { connect(userInitiated = true) }
+                    // P1-7 A: a background resume reopens adbd only under the silent-reconnect opt-in.
+                    // alwaysOn users never go Unreachable-by-us; manual users are not silently reconnected.
+                    if (_state.value is LocalAdbState.Unreachable)
+                        scope.launch { connect(userInitiated = false) }
                 }
             })
         }
@@ -157,30 +262,72 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
 
     /** Runs [command] as the shell user; throws [IOException] when the channel is not usable. */
     suspend fun exec(command: String, timeoutMs: Long): ShellResult {
-        repeat(2) { attempt ->
-            if (!ensureConnected(force = attempt > 0)) throw IOException(_state.value.reason)
-            val c = conn ?: return@repeat
-            touch()
-            try {
-                return withContext(Dispatchers.IO) { c.exec(command, timeoutMs) }
-            } catch (_: AdbClosedException) {
-                // Closed (idle timeout, adbd restart) before the command went out: once more on a new connection.
-            } finally { touch() }
+        inFlight.incrementAndGet()
+        lastExecAt = android.os.SystemClock.elapsedRealtime()
+        try {
+            repeat(2) { attempt ->
+                if (!ensureConnected(force = attempt > 0)) throw IOException(_state.value.reason)
+                val c = conn ?: return@repeat
+                touch()
+                try {
+                    return withContext(Dispatchers.IO) { c.exec(command, timeoutMs) }
+                } catch (_: AdbClosedException) {
+                    // Closed (idle timeout, adbd restart) before the command went out: once more on a new connection.
+                } finally { touch() }
+            }
+            throw IOException(_state.value.reason)
+        } finally {
+            // Keep lastExecAt: the grace window after the last real exec is what closeOnSessionEnd checks.
+            inFlight.decrementAndGet()
         }
-        throw IOException(_state.value.reason)
     }
 
-    /** Closes an idle connection after [IDLE_MS]; the next command reconnects (about a second). */
+    /** Exposes real adb activity to SessionStore's turn-end cleanup (never derived from session.running). */
+    fun isAdbActive(): Boolean =
+        AdbWifiPolicy.adbActive(inFlight.get(), android.os.SystemClock.elapsedRealtime() - lastExecAt)
+
+    /** P1-1 "会话结束即关" gate: autoClose user and no real adb command in flight/grace. */
+    fun shouldCloseOnSessionEnd(): Boolean =
+        AdbWifiPolicy.mayCloseOnSessionEnd(autoClose, isAdbActive())
+
+    /**
+     * P1-7 A: after [idleMinutes] of inactivity, close the connection and the shared adbd port —
+     * but only in "空闲自动关" mode. alwaysOn (autoClose=false) keeps both up and schedules no timer.
+     * The next command reconnects (about a second). setWirelessDebugging is a no-op without
+     * WRITE_SECURE_SETTINGS, so a Shizuku-only user is never locked out.
+     */
     private fun touch() {
         idleJob?.cancel()
+        if (!AdbWifiPolicy.mayCloseOnIdle(autoClose)) return
         idleJob = scope.launch {
-            delay(IDLE_MS)
+            delay(AdbWifiPolicy.idleMillis(idleMinutes))
             connectLock.withLock {
                 conn?.let { it.onClosed = null; it.close() }
                 conn = null
                 _state.update { if (it is LocalAdbState.Ready) it.copy(connected = false) else it }
+                // Re-check: the user may have flipped to alwaysOn while we were waiting.
+                if (AdbWifiPolicy.mayCloseOnIdle(autoClose)) setWirelessDebugging(false)
             }
         }
+    }
+
+    /**
+     * P1-1 "会话结束即关": close the ADB connection and the shared adbd port after the last local
+     * session's turn ends — WITHOUT flipping [KEY_ENABLED]. Unlike [disconnect] (an explicit user
+     * action), this is a background lifecycle cleanup: the next command must still be able to
+     * reconnect on demand through [ensureConnected], so [enabled] stays true and only the transport
+     * and the system wireless-debugging port go down. A silent reconnect may bring it back; a
+     * manual user keeps the reconnect button. No-op for a Shizuku-only user (setWirelessDebugging
+     * is a no-op without WRITE_SECURE_SETTINGS).
+     */
+    suspend fun closeOnSessionEnd() = connectLock.withLock {
+        idleJob?.cancel() // an idle timer armed for this connection must not race us
+        idleJob = null
+        conn?.let { it.onClosed = null; it.close() }
+        conn = null
+        _state.update { if (it is LocalAdbState.Ready) it.copy(connected = false) else it }
+        // Re-check under the lock flips are impossible, but honour a user turning alwaysOn on meanwhile.
+        if (AdbWifiPolicy.mayCloseOnIdle(autoClose)) setWirelessDebugging(false)
     }
 
     // ---- connect / disconnect ---------------------------------------------------------------
@@ -192,7 +339,7 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
         if (userInitiated) prefs.edit().putBoolean(KEY_ENABLED, true).apply()
         if (!enabled) return null
         _state.value = LocalAdbState.Connecting
-        val result = runCatching { withContext(Dispatchers.IO) { open(manualPort) } }
+        val result = runCatching { withContext(Dispatchers.IO) { open(manualPort, userInitiated) } }
         val c = result.getOrNull()
         if (c == null) {
             val e = result.exceptionOrNull()
@@ -215,7 +362,9 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
         if (conn !== c) return
         conn = null
         Log.i(TAG, "connection lost: $err")
-        // Wireless debugging turned off, Wi-Fi changed, …: find out now so the card tells the truth.
+        // P1-7 A: alwaysOn reconnects unconditionally to hold the session; otherwise only when adbd
+        // is still on AND silent reconnect is enabled. A manual-off user is not chased by mDNS churn.
+        if (!AdbWifiPolicy.mayReconnectAfterLoss(autoClose, isWirelessDebuggingOn(), silentReconnect)) return
         scope.launch { delay(1_000); connect() }
     }
 
@@ -228,11 +377,14 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
                 conn = null
                 idleJob?.cancel()
                 _state.value = if (paired) LocalAdbState.Off else LocalAdbState.NotPaired
+                // P1-1: an explicit 断开 also drops the shared adbd wireless port. setWirelessDebugging
+                // is a no-op unless we can reopen it later, so no Shizuku-only user is locked out.
+                setWirelessDebugging(false)
             }
         }
     }
 
-    private suspend fun open(manualPort: Int?): AdbConnection {
+    private suspend fun open(manualPort: Int?, userInitiated: Boolean): AdbConnection {
         val candidates = buildList {
             manualPort?.let { add(it) }
             prefs.getInt(KEY_PORT, 0).takeIf { it > 0 && it != manualPort }?.let { add(it) }
@@ -242,10 +394,11 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
             try { return openOn(port) } catch (e: AdbNotPairedException) { throw e } catch (e: IOException) { last = e }
         }
         if (manualPort != null) throw last ?: NoPortException("port $manualPort did not answer")
-        // After a reboot wireless debugging is usually off; with WRITE_SECURE_SETTINGS (granted to
-        // ourselves over this channel before) turn it back on, as Shizuku's start-on-boot does.
+        // P1-1: wireless debugging is usually off after idle/reboot (we now close it when the
+        // session ends). Reopen it when the user opted in to auto-enable, or on an explicit
+        // userInitiated connect; otherwise surface Unreachable so the UI offers the reconnect button.
         val port = findConnectPort(MDNS_WAIT_MS)
-            ?: (if (turnOnWirelessDebugging()) findConnectPort(MDNS_WAIT_AFTER_ENABLE_MS) else null)
+            ?: (if (turnOnWirelessDebugging(userInitiated)) findConnectPort(MDNS_WAIT_AFTER_ENABLE_MS) else null)
             ?: throw NoPortException("no wireless-debugging service found (is it on, with Wi-Fi connected?)")
         return openOn(port)
     }
@@ -261,11 +414,15 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
 
     private fun canWriteSecureSettings() = context.checkSelfPermission(WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
-    private fun turnOnWirelessDebugging(): Boolean {
-        if (!canWriteSecureSettings()) return false
-        val on = runCatching { Settings.Global.getInt(context.contentResolver, ADB_WIFI_ENABLED, 0) == 1 }.getOrDefault(false)
-        if (on) return false
-        return runCatching { Settings.Global.putInt(context.contentResolver, ADB_WIFI_ENABLED, 1) }.getOrDefault(false)
+    /**
+     * P1-1: auto-enable the shared adbd wireless port only when the user has not opted out. An
+     * explicit [userInitiated] connect always wins (that is the reconnect button the UI shows when
+     * adbd is off). Returns true when we switched it on (so the caller waits for mDNS to settle).
+     */
+    private fun turnOnWirelessDebugging(userInitiated: Boolean = false): Boolean {
+        if (isWirelessDebuggingOn()) return false
+        if (!AdbWifiPolicy.mayAutoEnable(userInitiated = userInitiated, silentReconnect = silentReconnect)) return false
+        return setWirelessDebugging(true)
     }
 
     /** One-time `pm grant` of WRITE_SECURE_SETTINGS (a development permission the shell user may grant). */
@@ -361,12 +518,14 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
         const val LOCALHOST = "127.0.0.1"
         private const val KEY_PAIRED = "paired"
         private const val KEY_ENABLED = "enabled"
+        private const val KEY_AUTO_ENABLE = "auto_enable_wifi" // P1-7: now means silentReconnect
+        private const val KEY_AUTO_CLOSE = "auto_close_wifi"
+        private const val KEY_IDLE_MINUTES = "idle_minutes"
         private const val KEY_PORT = "port"
         private const val KEY_UID = "uid"
         private const val WRITE_SECURE_SETTINGS = "android.permission.WRITE_SECURE_SETTINGS"
         private const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
         private const val RETRY_AFTER_MS = 20_000L
-        private const val IDLE_MS = 3 * 60_000L
         private const val MDNS_WAIT_MS = 4_000L
         private const val MDNS_WAIT_AFTER_ENABLE_MS = 8_000L
         private const val PAIRING_WINDOW_MS = 10 * 60_000L

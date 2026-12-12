@@ -48,6 +48,9 @@ import javax.inject.Singleton
 class FileTools @Inject constructor(@ApplicationContext private val context: Context, private val shizuku: ShizukuShell) : ToolSet {
     private val root: File = Environment.getExternalStorageDirectory()
 
+    /** Session-scoped one-shot deletion tokens (SAF two-stage confirm); survives across invokes. */
+    private val deletions = DeleteConfirmation()
+
     private fun need() { if (!hasAllFilesAccess(context)) throw PermissionMissingException("All files access") }
 
     /** A private-storage path while Shizuku is not ready: a plain model-facing error, not a permission card. */
@@ -411,21 +414,70 @@ class FileTools @Inject constructor(@ApplicationContext private val context: Con
                 }.joinToString("\n"))
             }
         },
-        object : Tool("file_delete", ToolGroup.Files, Risk.dangerous, false,
-            "Permanently delete files/folders. The user sees the exact list before approving, so pass every path explicitly.$PRIVATE_NOTE", {
+        // SAF two-stage deletion (port of D's NEEDS_CONFIRM + one-shot token + consume-once):
+        // stage 1 resolves and snapshots exact paths (read-only, no approval card), returns a token;
+        // stage 2 re-verifies identity and deletes, behind the framework's dangerous-approval card.
+        // The old single-call "file_delete" is intentionally NOT registered: leaving it would let
+        // the model skip the token entirely and defeat the two-stage gate.
+        object : Tool("file_delete_probe", ToolGroup.Files, Risk.read, false,
+            "Probe exact files/folders for deletion. Returns NEEDS_CONFIRM with a one-shot token (valid 60s) and the exact list. Call file_delete_confirm with that token to actually delete.$PRIVATE_NOTE", {
                 strings("paths", "Exact paths to delete", required = true)
             }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
                 val paths = args.strs("paths")
                 if (paths.isEmpty()) throw InvalidArgsException("no paths")
                 val rootPath = root.canonicalPath
-                ToolResult.text(paths.map { p ->
+                val canonical = mutableListOf<String>()
+                val identity = mutableMapOf<String, DeleteConfirmation.Identity>()
+                val lines = paths.map { p ->
                     val f = resolve(p)
                     val path = f.canonicalPath
                     if (PrivateStorage.isScopeRoot(path)) return@map "refused: ${f.path} (all of Android/data or Android/obb)"
+                    val shell = viaShell(f)
+                    // Register every deletable path (ordinary storage AND Shizuku private dirs) so the
+                    // two-stage gate does not regress private-directory deletion. Snapshot identity
+                    // (size + modified) only for ordinary paths: File.length() is not reliable for a
+                    // shell-only path, so confirm skips the identity check there (it re-resolves via shell).
+                    canonical += path
+                    if (!shell) identity[path] = DeleteConfirmation.Identity(f.length(), f.lastModified())
+                    val size = if (f.exists() && !f.isDirectory) f.length() else 0L
+                    "${f.describe()}${if (shell) " (via Shizuku)" else ""}  size=$size"
+                }
+                if (canonical.isEmpty()) return@io ToolResult.error("nothing_to_confirm", "No deletable paths could be confirmed: ${lines.joinToString("; ")}")
+                val token = deletions.issue(call.sessionId, canonical, identity)
+                ToolResult.text(buildString {
+                    append("NEEDS_CONFIRM\n")
+                    append("token=$token\n")
+                    append("Confirm with file_delete_confirm(paths, token) within 60s. Exact targets:\n")
+                    append(lines.joinToString("\n"))
+                })
+            }
+        },
+        object : Tool("file_delete_confirm", ToolGroup.Files, Risk.dangerous, false,
+            "Confirm a probed deletion with its one-shot token. Exact paths, session and file identity are re-verified before deleting.$PRIVATE_NOTE", {
+                strings("paths", "Exact paths to delete (same as the probe)", required = true)
+                string("token", "Token returned by file_delete_probe", required = true)
+            }) {
+            override suspend fun invoke(args: JsonObject, call: CallContext) = io {
+                val token = args.reqStr("token")
+                val paths = args.strs("paths")
+                if (paths.isEmpty()) throw InvalidArgsException("no paths")
+                // consume-once happens FIRST: a wrong-session / expired / replayed attempt burns the token.
+                val entry = deletions.consume(token, call.sessionId)
+                    ?: return@io ToolResult.error("TOKEN_INVALID", "Confirm token missing, expired (60s), replayed, or issued for another session. Re-run file_delete_probe.")
+                val canonical = paths.map { resolve(it).canonicalPath }
+                if (canonical.toSet() != entry.paths.toSet())
+                    return@io ToolResult.error("PATH_MISMATCH", "Paths differ from the probed list. Re-run file_delete_probe.")
+                val rootPath = root.canonicalPath
+                ToolResult.text(canonical.map { path ->
+                    val f = File(path)
+                    val snap = entry.identity[path]
+                    // Reject a swap: same path but different size/modified since the probe.
+                    if (snap != null && f.exists() && !f.isDirectory &&
+                        (f.length() != snap.size || f.lastModified() != snap.modified))
+                        return@map "refused: ${f.path} (changed since probe: re-run file_delete_probe)"
                     if (viaShell(f)) return@map shell().fsDelete(f.path) + " (via Shizuku)"
                     when {
-                        // The storage root, anything above it (/storage, /storage/emulated) and volume roots (SD cards).
                         path == rootPath || rootPath.startsWith("$path/") || f.parentFile?.canonicalPath == "/storage" || path == "/storage" ->
                             "refused: ${f.path} (storage or volume root)"
                         !f.exists() -> "not found ${f.path}"

@@ -687,7 +687,7 @@ fun NotificationAppsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewM
  * Key (the key card). Straight into the conversation once either exists.
  */
 @Composable
-fun Onboarding(showKey: Boolean, onShowKey: (Boolean) -> Unit, onDone: () -> Unit, onThirdParty: () -> Unit = {}, vm: SettingsViewModel = hiltViewModel()) {
+fun Onboarding(showKey: Boolean, onShowKey: (Boolean) -> Unit, onDone: () -> Unit, onThirdParty: () -> Unit = {}, onSkip: () -> Unit = {}, vm: SettingsViewModel = hiltViewModel()) {
     val c = Dsh.colors
     val scope = rememberCoroutineScope()
     val status by vm.keyStatus.collectAsStateWithLifecycle()
@@ -733,6 +733,9 @@ fun Onboarding(showKey: Boolean, onShowKey: (Boolean) -> Unit, onDone: () -> Uni
         }
         Spacer(Modifier.height(12.dp))
         Text(stringResource(R.string.onb_third_party), Modifier.clip(Radius.sm).clickable(onClick = onThirdParty).padding(8.dp), style = DshType.xs13, color = c.link)
+        Spacer(Modifier.height(4.dp))
+        // 跳过/稍后再选: persist the choice so later launches go straight to home (no credential faked).
+        DButton(stringResource(R.string.skip), { scope.launch { vm.skipOnboarding(); onSkip() } }, Modifier.fillMaxWidth(), variant = BtnVariant.Ghost, size = BtnSize.Sm)
         Spacer(Modifier.height(4.dp))
         Text(stringResource(R.string.onb_disclaimer), style = DshType.xxs12, color = c.labelTertiary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }

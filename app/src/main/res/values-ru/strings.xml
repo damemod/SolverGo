@@ -1013,6 +1013,13 @@
     <string name="adb_pair_start">Начать сопряжение</string>
     <string name="adb_pair">Сопрячь</string>
     <string name="adb_pair_cancel">Отмена</string>
+    <!-- P1-7 A: adbd lifecycle knobs -->
+    <string name="adb_lifecycle_title">Время жизни</string>
+    <string name="adb_auto_close">Выключать отладку по Wi‑Fi при простое</string>
+    <string name="adb_silent_reconnect">Тихое переподключение (без нажатия «Подключить»)</string>
+    <string name="adb_idle_minutes">Таймаут простоя</string>
+    <string name="adb_idle_minutes_value">%1$d мин</string>
+    <string name="adb_always_on_hint">В режиме «не отключать» соединение и отладка по Wi‑Fi остаются включёнными.</string>
     <string name="adb_disconnect">Отключить</string>
     <string name="adb_connect">Подключить</string>
     <string name="adb_retry">Повторить</string>

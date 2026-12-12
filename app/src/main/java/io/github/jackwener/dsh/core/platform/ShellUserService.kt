@@ -50,6 +50,12 @@ class ShellUserService : IShellService.Stub() {
     }
 
     override fun exec(cmd: String, timeoutMs: Long): String {
+        // P1′-SEC 阶段0探针（仅 debug 构建，log-only，不拦截）：验证 uid2000 进程能否加载 App 纯 Kotlin 类。
+        // 真机 logcat 过滤 HardlineProbe：load=ok 表示 classloader 可行；load=FAIL 表示须走独立产物退路。
+        if (io.github.jackwener.dsh.BuildConfig.DEBUG) runCatching {
+            val v = io.github.jackwener.dsh.core.capability.tools.ShellHardline.check(cmd)
+            Log.i("HardlineProbe", "load=ok rule=${v?.rule} hash=${cmd.hashCode()}")
+        }.onFailure { Log.e("HardlineProbe", "load=FAIL ${it.javaClass.name}: ${it.message}") }
         // Run from "/" like `adb shell`, so relative paths mean what the engine's hardline check assumed.
         val p = ProcessBuilder("sh", "-c", cmd).directory(File("/")).redirectErrorStream(true).start()
         // Read on a separate thread: readText() blocks until stdout closes, so a hung command would

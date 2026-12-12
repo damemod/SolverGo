@@ -4,10 +4,15 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
 import android.util.Base64
+import android.util.Log
 import android.view.View
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.util.Locale
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.capability.CallContext
 import io.github.jackwener.dsh.core.capability.InvalidArgsException
@@ -44,13 +49,55 @@ class BrowserTools @Inject constructor(@ApplicationContext private val context: 
     @Volatile private var nav = Nav()
     private fun newNav(): Nav = Nav().also { nav = it }
 
+    /**
+     * P0′-SEC T0-1: the agent browser must not be a file:// / loopback / link-local exfiltration
+     * channel. Only http(s) to a global unicast host is allowed; every navigation (including
+     * redirects and iframes) is checked, and an illegal URL fails closed.
+     */
+    private fun allowedUrl(raw: String): Boolean {
+        val u = try { Uri.parse(raw) } catch (_: Throwable) { return false }
+        val scheme = u.scheme?.lowercase(Locale.ROOT) ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        val host = (u.host ?: return false).lowercase(Locale.ROOT).trim('[', ']')
+        if (host.isEmpty()) return false
+        // Names that never resolve to a public endpoint.
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return false
+        // Literal loopback / unspecified / link-local / private ranges (IPv4 and IPv6, incl. ::ffff: mapped).
+        if (host == "0.0.0.0" || host == "::" || host == "::1" || host == "0:0:0:0:0:0:0:1") return false
+        if (host.startsWith("127.") || host == "127") return false
+        if (host.startsWith("169.254.")) return false
+        if (host.startsWith("10.") || host == "10") return false
+        if (host.startsWith("192.168.")) return false
+        if (host.matches(Regex("172\\.(1[6-9]|2\\d|3[01])(\\..*)?"))) return false
+        if (host.startsWith("fe80") || host.startsWith("fc") || host.startsWith("fd")) return false
+        if (host.startsWith("::ffff:")) {
+            val tail = host.removePrefix("::ffff:")
+            if (tail == "::1" || tail == "0.0.0.0" || tail.startsWith("127.") || tail.startsWith("10.") ||
+                tail.startsWith("192.168.") || tail.startsWith("169.254.") ||
+                tail.matches(Regex("172\\.(1[6-9]|2\\d|3[01])(\\..*)?"))) return false
+        }
+        return true
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun view(): WebView = withContext(Dispatchers.Main) {
         web ?: WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            // P0′-SEC T0-1: no local/content URI reads from page JS or mixed content.
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.userAgentString = settings.userAgentString.replace("; wv", "")
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val url = request?.url?.toString() ?: return true
+                    if (!allowedUrl(url)) {
+                        Log.w(TAG, "browser navigation blocked: $url")
+                        return true // fail closed: cancel the load
+                    }
+                    return false
+                }
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) { nav.started = true }
                 override fun onPageFinished(view: WebView?, url: String?) { nav.let { if (it.started) it.done.complete(Unit) } }
             }
@@ -83,8 +130,9 @@ class BrowserTools @Inject constructor(@ApplicationContext private val context: 
                 string("url", "URL", required = true)
             }) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
-                var url = args.reqStr("url")
+                var url = args.reqStr("url").trim()
                 if (!url.contains("://")) url = "https://$url"
+                if (!allowedUrl(url)) return ToolResult.error("blocked_url", "Refusing to open $url: the agent browser only allows public http(s) URLs; file://, loopback and private/link-local addresses are blocked.")
                 val n = newNav()
                 withContext(Dispatchers.Main) { view().loadUrl(url) }
                 val loaded = awaitLoad(n)
@@ -165,6 +213,7 @@ class BrowserTools @Inject constructor(@ApplicationContext private val context: 
     )
 
     private companion object {
+        const val TAG = "BrowserTools"
         val READ_JS = """
 (()=>{let n=0;const out=[];const seen=new Set();
 document.querySelectorAll('[data-dsh-id]').forEach(e=>e.removeAttribute('data-dsh-id'));

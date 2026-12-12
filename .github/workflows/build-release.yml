@@ -1,0 +1,99 @@
+name: 构建签名 Release APK
+
+# 安全约束（不可协商）：
+# - 签名密钥与密码只来自 GitHub Secrets，运行时注入 ~/.gradle/gradle.properties（权限 600）
+# - 构建后 always 清理密钥文件；仓库与 artifact 均不含签名材料
+# - 日志不回显任何密码；验签只输出证书指纹
+# - native 从已发布 Release 拉取并校验包内 SHA256SUMS；engine 从锁定依赖 + 补丁构建
+# - 手工触发或打 v* tag 才运行，PR 不触发（避免外部代码触碰签名流程）
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 准备 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 准备 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 准备 Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: 安装编译所需 SDK 平台
+        run: sdkmanager "platforms;android-37" || echo "SDK 平台交由 AGP 自动补齐"
+
+      - name: 拉取 native 预编译库并校验
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          export WORK="$GITHUB_WORKSPACE/toolchains"
+          bash native/prebuilt.sh fetch
+
+      - name: 构建 engine.zip
+        run: |
+          export AGENT_DIR="$GITHUB_WORKSPACE"
+          bash js/build-engine.sh
+
+      - name: 注入签名材料（来自 Secrets）
+        env:
+          KS_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          test -n "$KS_B64"    || { echo "::error::缺少 Secret SIGNING_KEYSTORE_BASE64"; exit 1; }
+          test -n "$KS_PASS"   || { echo "::error::缺少 Secret SIGNING_STORE_PASSWORD"; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "::error::缺少 Secret SIGNING_KEY_ALIAS"; exit 1; }
+          test -n "$KEY_PASS"  || { echo "::error::缺少 Secret SIGNING_KEY_PASSWORD"; exit 1; }
+          printf '%s' "$KS_B64" | base64 --decode > "$GITHUB_WORKSPACE/app/release.jks"
+          mkdir -p "$HOME/.gradle"
+          umask 077
+          {
+            echo "dsh.signing.storeFile=$GITHUB_WORKSPACE/app/release.jks"
+            echo "dsh.signing.storePassword=$KS_PASS"
+            echo "dsh.signing.keyAlias=$KEY_ALIAS"
+            echo "dsh.signing.keyPassword=$KEY_PASS"
+          } > "$HOME/.gradle/gradle.properties"
+          echo "签名材料已注入（值不回显）"
+
+      - name: 编译 assembleRelease
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: 校验签名指纹
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          echo "apk=$APK"
+          keytool -printcert -jarfile "$APK" | grep -i 'SHA256:' || true
+
+      - name: 清理签名材料
+        if: always()
+        run: |
+          rm -f "$GITHUB_WORKSPACE/app/release.jks" "$HOME/.gradle/gradle.properties"
+
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: solvergo-release
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

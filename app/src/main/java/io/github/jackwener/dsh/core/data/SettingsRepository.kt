@@ -38,6 +38,12 @@ private val Context.store by preferencesDataStore("settings")
 
 enum class ThemeMode { System, Light, Dark }
 
+/** Whether the app may skip the first-run credential onboarding. Pure, unit-testable — no Android dependency.
+ *  A skip is not a credential: [hasCredential] or an enabled provider is the real gate; [skipped] only
+ *  suppresses the guide page so a returning user lands on home directly. */
+internal fun pastOnboarding(hasCredential: Boolean, hasEnabledProvider: Boolean, skipped: Boolean): Boolean =
+    hasCredential || hasEnabledProvider || skipped
+
 /** dsh "工作步骤展示": how much process detail completed turns keep open. */
 enum class WorkDetails { Compact, Standard, Detailed }
 
@@ -121,6 +127,8 @@ data class Settings(
     val engineKeepAlive: Boolean = false,
     /** A plugin ran a background session (heartbeat, bot) at some point: 设置 → 扩展 may suggest [engineKeepAlive]. */
     val pluginBackgroundSeen: Boolean = false,
+    /** The user chose 跳过/稍后再选 on the first-run credential page: go straight to home from then on. Does not fake a credential. */
+    val onboardingSkipped: Boolean = false,
 ) {
     /** Built-in then user modes, in display order. */
     val allModes: List<SessionMode> get() = SessionModes.all(modes)
@@ -188,6 +196,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val engineJitless = booleanPreferencesKey("engine_jitless")
         val engineJitlessAutoAt = longPreferencesKey("engine_jitless_auto_at")
         val pluginBackgroundSeen = booleanPreferencesKey("plugin_background_seen")
+        val onboardingSkipped = booleanPreferencesKey("onboarding_skipped")
         val reasoningChoices = stringPreferencesKey("reasoning_choices_json")
         val reasoningCatalog = stringPreferencesKey("reasoning_catalog_json")
         val engineCatalog = stringPreferencesKey("engine_catalog_json")
@@ -236,6 +245,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         engineJitless = this[K.engineJitless],
         engineJitlessAutoAt = this[K.engineJitlessAutoAt] ?: 0,
         pluginBackgroundSeen = this[K.pluginBackgroundSeen] ?: false,
+        onboardingSkipped = this[K.onboardingSkipped] ?: false,
     )
 
     /** [provider] "" = DeepSeek. */
@@ -314,6 +324,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     /** Repeated native crashes turned 兼容模式 on (only while the user has not chosen). */
     suspend fun setEngineJitlessAuto(at: Long) = context.store.edit { if (it[K.engineJitless] == null) it[K.engineJitlessAutoAt] = at }
     suspend fun setPluginBackgroundSeen() = context.store.edit { it[K.pluginBackgroundSeen] = true }
+    /** 跳过首启引导: persist so later launches go straight to home. Does not create a credential. */
+    suspend fun setOnboardingSkipped(on: Boolean) = context.store.edit { it[K.onboardingSkipped] = on }
 
     // ── 扩展 ──
     suspend fun setPluginRegistry(mode: RegistryMode, custom: String) = context.store.edit {

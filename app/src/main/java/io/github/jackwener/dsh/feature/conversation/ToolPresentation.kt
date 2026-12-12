@@ -56,8 +56,8 @@ object ToolPresentation {
         "glob", "file_search" -> ToolInfo(R.drawable.dsw_search_outline, R.string.tool_glob, Activity.Search, BodyKind.Search)
         "edit", "str_replace_editor" -> ToolInfo(R.drawable.dsw_edit_outline, R.string.tool_edit, Activity.Edit, BodyKind.InOut)
         "write", "file_write" -> ToolInfo(R.drawable.dsw_edit_outline, R.string.tool_write, Activity.Write, BodyKind.InOut)
-        "file_mkdir", "file_move", "file_delete", "archive_create", "archive_extract" ->
-            ToolInfo(if (name == "file_delete") R.drawable.dsw_trash_outline else R.drawable.dsw_folder_close, titleOf(name), Activity.Files, BodyKind.Text)
+        "file_mkdir", "file_move", "file_delete", "file_delete_probe", "file_delete_confirm", "archive_create", "archive_extract" ->
+            ToolInfo(if (name == "file_delete" || name == "file_delete_probe" || name == "file_delete_confirm") R.drawable.dsw_trash_outline else R.drawable.dsw_folder_close, titleOf(name), Activity.Files, BodyKind.Text)
         "bash", "pwsh", "shell" -> ToolInfo(R.drawable.dsw_api_outline, R.string.tool_bash, Activity.Command, BodyKind.Terminal)
         "adb_shell" -> ToolInfo(R.drawable.dsw_api_outline, R.string.tool_adb_shell, Activity.Command, BodyKind.Terminal)
         "termux_run" -> ToolInfo(R.drawable.dsw_api_outline, R.string.tool_termux_run, Activity.Command, BodyKind.Terminal)
@@ -99,7 +99,7 @@ object ToolPresentation {
     @StringRes private fun titleOf(name: String): Int = when (name) {
         "file_mkdir" -> R.string.tool_file_mkdir
         "file_move" -> R.string.tool_file_move
-        "file_delete" -> R.string.tool_file_delete
+        "file_delete", "file_delete_probe", "file_delete_confirm" -> R.string.tool_file_delete
         "archive_create" -> R.string.tool_archive_create
         "archive_extract" -> R.string.tool_archive_extract
         "app_list" -> R.string.tool_app_list
@@ -182,7 +182,7 @@ object ToolPresentation {
             "sound_mode" -> a.str("mode")
             "media_control" -> a.str("action")
             "contacts_search", "app_list", "file_search" -> a.str("query")
-            "file_list", "file_stat", "file_read", "file_write", "file_mkdir", "file_delete" -> a.str("path") ?: a.str("paths")
+            "file_list", "file_stat", "file_read", "file_write", "file_mkdir", "file_delete", "file_delete_probe", "file_delete_confirm" -> a.str("path") ?: a.str("paths")
             "file_move" -> listOfNotNull(a.str("path") ?: a["paths"]?.toString(), a.str("dest")).joinToString(" → ")
             "rule_create", "rule_update" -> (a["rule"] as? JsonObject)?.str("name") ?: a.str("id")
             "setting_put" -> listOfNotNull(a.str("namespace"), a.str("key")).joinToString(".")

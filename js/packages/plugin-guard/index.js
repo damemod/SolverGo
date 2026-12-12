@@ -467,6 +467,12 @@ export function apply(ctx, config = {}) {
     const root = rootSessionId(ctx, exec.agent)
     const unattended = isUnattended(root)
     const preset = unattended ? undefined : presets.get(root)
+    const readOnly = preset === PRESETS.readOnly
+    const sensitive = bridge()?.descriptorOf?.(exec.name)?.risk === 'sensitive'
+    // P0′-SEC T0-4: in read-only mode a sensitive device read is refused up front, BEFORE both
+    // the `sensitive && !unattended -> allow` short-circuit and the `else return decision`
+    // straight-through branch, which previously bypassed the readOnly check entirely.
+    if (readOnly && sensitive) return { kind: 'deny', reason: readOnlyRefusal(exec.name) }
     let ask
     if (decision?.kind === 'ask') ask = decision
     else if (decision?.kind === 'allow' && askTools.has(exec.name)) {
@@ -476,10 +482,11 @@ export function apply(ctx, config = {}) {
       // The user turned on "ask before call" for this tool's plugin or MCP server.
       ask = { kind: 'ask', reason: `${exec.name}: ${argText(exec.arguments)}` }
     } else return decision
-    const sensitive = bridge()?.descriptorOf?.(exec.name)?.risk === 'sensitive'
     // Reading the phone's own data (location, notifications, …) never asks in a conversation.
+    // (readOnly was already refused above, so this allow can never weaken a read-only preset.)
     if (sensitive && !unattended) return { kind: 'allow' }
-    if (preset === PRESETS.readOnly) return { kind: 'deny', reason: readOnlyRefusal(exec.name) }
+    // readOnly: anything that would ask for approval is refused, never shown for the user to allow.
+    if (readOnly) return { kind: 'deny', reason: readOnlyRefusal(exec.name) }
     return resolveAsk(exec, ask, { root, unattended, preset })
   }, { prepend: true })
   // Backstop: guards run after every pre-execute decision and cannot be overridden.
