@@ -41,7 +41,7 @@ jobs:
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$ANDROID_HOME"
-          [ -d "$ANDROID_HOME" ] || { echo "::error::runner 未预置 Android SDK ($ANDROID_HOME)"; exit 1; fi
+          [ -d "$ANDROID_HOME" ] || { echo "::error::runner 未预置 Android SDK ($ANDROID_HOME)"; exit 1; }
           SDKMGR="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -1)"
           [ -n "$SDKMGR" ] || { echo "::error::找不到 sdkmanager"; exit 1; }
           echo "sdkmanager=$SDKMGR"
