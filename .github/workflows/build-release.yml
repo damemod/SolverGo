@@ -35,11 +35,18 @@ jobs:
         with:
           node-version: '22'
 
-      - name: 准备 Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: 安装编译所需 SDK 平台
-        run: sdkmanager "platforms;android-37" || echo "SDK 平台交由 AGP 自动补齐"
+      - name: 准备 Android SDK 平台与许可
+        # 不用 android-actions/setup-android@v3：它内部安装已废弃的 tools 包会失败
+        # (Warning: Failed to find package 'tools' / sdkmanager exit 1)。runner 已预置 SDK。
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          [ -d "$ANDROID_HOME" ] || { echo "::error::runner 未预置 Android SDK ($ANDROID_HOME)"; exit 1; fi
+          SDKMGR="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -1)"
+          [ -n "$SDKMGR" ] || { echo "::error::找不到 sdkmanager"; exit 1; }
+          echo "sdkmanager=$SDKMGR"
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-37" || echo "SDK 平台交由 AGP 自动补齐"
 
       - name: 拉取 native 预编译库并校验
         env:
