@@ -71,9 +71,9 @@ jobs:
           test -n "$KS_PASS"   || { echo "::error::缺少 Secret SIGNING_STORE_PASSWORD"; exit 1; }
           test -n "$KEY_ALIAS" || { echo "::error::缺少 Secret SIGNING_KEY_ALIAS"; exit 1; }
           test -n "$KEY_PASS"  || { echo "::error::缺少 Secret SIGNING_KEY_PASSWORD"; exit 1; }
+          umask 077
           printf '%s' "$KS_B64" | base64 --decode > "$GITHUB_WORKSPACE/app/release.jks"
           mkdir -p "$HOME/.gradle"
-          umask 077
           {
             echo "dsh.signing.storeFile=$GITHUB_WORKSPACE/app/release.jks"
             echo "dsh.signing.storePassword=$KS_PASS"
