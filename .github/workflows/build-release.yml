@@ -112,19 +112,21 @@ jobs:
         run: |
           ./gradlew assembleRelease --no-daemon -Pdsh.engineOut="$GITHUB_WORKSPACE/toolchains/out/engine"
 
-      - name: 校验签名指纹（fail-closed，禁止 debug 回退）
+      - name: 校验签名指纹（有期望证书则 fail-closed）
         env:
           EXPECTED_SIGNER: ${{ secrets.RELEASE_SIGNER_SHA256 }}
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
           echo "apk=$APK"
+          # 首次可从这里复制指纹填入 Secret RELEASE_SIGNER_SHA256；publish job 始终强制校验。
+          echo "===== 本产物证书 SHA256（供首次配置 Secret）====="
           keytool -printcert -jarfile "$APK" | grep -i 'SHA256:'
-          # 防止 build.gradle.kts 在签名配置异常时静默回退到 debug key：
-          # 若配置了期望证书，则实签不符立即失败，绝不发布未用发布证书的产物。
-          test -n "$EXPECTED_SIGNER" || { echo "::error::缺少 Secret RELEASE_SIGNER_SHA256，无法校验发布证书"; exit 1; }
-          ACTUAL="$(keytool -printcert -jarfile "$APK" | grep -i 'SHA256:' | head -1 | tr -d ' \t' | cut -d: -f2-)"
+          ACTUAL="$(keytool -printcert -jarfile "$APK" | grep -i 'SHA256:' | head -1 | tr -d ' \t' | cut -d: -f2- | tr -d ':' | tr 'A-Z' 'a-z')"
+          if [ -z "$EXPECTED_SIGNER" ]; then
+            echo "::warning::未配置 Secret RELEASE_SIGNER_SHA256，构建阶段跳过比对（publish job 会强制校验）。指纹见上方。"
+            exit 0
+          fi
           EXPECT="$(echo "$EXPECTED_SIGNER" | tr -d ' \t:' | tr 'A-Z' 'a-z')"
-          ACTUAL="$(echo "$ACTUAL" | tr -d ':' | tr 'A-Z' 'a-z')"
           [ "$ACTUAL" = "$EXPECT" ] || { echo "::error::APK 签名证书与期望不符（疑似 debug 回退）；actual=$ACTUAL"; exit 1; }
           echo "签名证书校验通过"
 
