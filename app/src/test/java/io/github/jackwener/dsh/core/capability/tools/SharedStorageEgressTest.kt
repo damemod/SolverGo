@@ -66,6 +66,15 @@ class SharedStorageEgressTest {
             """{"archive":"/sdcard/in.zip","dest":"/sdcard/Android/data/com.x/out"}""", root))
     }
 
+    @Test fun `archive_extract default dest dotdot escape stays outward`() {
+        // Regression (review nitpick): /sdcard/Android/./data/...zip resolves to the private
+        // archive /sdcard/Android/data/...zip; its default dest ".." (nameWithoutExtension) then
+        // canonicalizes to /sdcard/Android — shared storage. The old "directly classify the archive
+        // path" implementation would have called this private and skipped confirmation.
+        assertTrue(SharedStorageEgress.isOutward("archive_extract",
+            """{"archive":"/sdcard/Android/./data/...zip"}""", root))
+    }
+
     @Test fun `non-write tool is not outward`() {
         assertFalse(SharedStorageEgress.isOutward("file_read", """{"path":"/sdcard/a"}""", root))
     }

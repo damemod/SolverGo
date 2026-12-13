@@ -57,11 +57,19 @@ jobs:
           curl -fsSL --retry 3 -o "toolchains/tmp/$TAG.tar.gz" "$URL"
           echo "downloaded sha256: $(sha256sum "toolchains/tmp/$TAG.tar.gz" | cut -d' ' -f1)"
 
-      - name: 重算 supply-chain.lock
+      - name: 重算并逐库校验 supply-chain.lock
         run: |
           set -euo pipefail
-          python3 tools/gen-supply-chain-lock.py --tarball "toolchains/tmp/${NATIVE_TAG}.tar.gz"
-          python3 tools/verify-supply-chain.py --tarball "toolchains/tmp/${NATIVE_TAG}.tar.gz"
+          TARBALL="toolchains/tmp/${NATIVE_TAG}.tar.gz"
+          # Unpack to a throwaway jniLibs dir so verify-supply-chain also checks every lib.* pin
+          # against the REAL bytes, not just the tarball's self-attested SHA256SUMS. This makes the
+          # bump fail here — not at the first signed build — when an archive's contents don't match
+          # its manifest (the "refresh can submit a lock the signed build cannot consume" gap).
+          JNI_DIR="toolchains/tmp/arm64-v8a"
+          mkdir -p "$JNI_DIR"
+          tar -xzf "$TARBALL" -C toolchains/tmp
+          python3 tools/gen-supply-chain-lock.py --tarball "$TARBALL"
+          python3 tools/verify-supply-chain.py --tarball "$TARBALL" --jni-dir "$JNI_DIR"
 
       - name: 展示 diff 并开 PR
         env:

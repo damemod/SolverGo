@@ -272,21 +272,23 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
         inFlight.incrementAndGet()
         lastExecAt = android.os.SystemClock.elapsedRealtime()
         try {
-            repeat(2) { attempt ->
-                if (!ensureConnected(force = attempt > 0)) throw IOException(_state.value.reason)
+            repeat(2) {
+                // Never force a retry: `force` doubles as "the user asked to connect", which flips
+                // KEY_ENABLED on and may re-enable the shared adbd port (turnOnWirelessDebugging).
+                // A background retry must not do either; the silent-reconnect opt-in already governs
+                // adbd re-enable inside connect(). Only AdbClosedException is retried: AdbConnection
+                // throws it strictly before the command is sent, so a retry cannot replay a
+                // non-idempotent command.
+                if (!ensureConnected(force = false)) throw IOException(_state.value.reason)
                 val c = conn ?: return@repeat
                 touch()
                 try {
                     return withContext(Dispatchers.IO) { c.exec(command, timeoutMs) }
                 } catch (_: AdbClosedException) {
-                    // Closed (idle timeout, adbd restart) before the command went out: once more on a new connection.
-                } catch (e: IOException) {
-                    // The idle timer / a lost connection can close `c` between ensureConnected()
-                    // and c.exec(): inFlight is incremented outside connectLock, so the timer's
-                    // inFlight==0 check can win that narrow race. If the shared conn is no longer
-                    // this one (or it is closed), the transport was replaced under us — retry on a
-                    // fresh connection instead of surfacing a spurious "adb connection lost".
-                    if (conn === c && c.isOpen) throw e // genuine IO error on a live connection: do not mask
+                    // Closed (idle timeout, adbd restart) before the command went out: retry once on
+                    // a fresh connection. Any other IOException means the command may already have
+                    // run on the device ("adb connection lost" after send, adbd refusing the shell
+                    // service) — surface it, never replay.
                 } finally { touch() }
             }
             throw IOException(_state.value.reason)
