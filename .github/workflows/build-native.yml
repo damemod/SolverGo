@@ -6,8 +6,14 @@ name: 自产 native 预编译库
 #
 # 安全约束（不可协商）：
 # - 所有 uses 固定到 commit SHA
-# - librg.so 是上游 ripgrep 的 aarch64 二进制（本仓不构建，native/README.md:14），由发布者
-#   通过 librg_url 提供；下载后按 supply-chain.lock 的 lib.librg.so pin 校验，不符即停止
+# - librg.so 是上游 ripgrep 的 aarch64 二进制（本仓不构建，native/README.md:14）。它由
+#   tools/fetch-librg.py 统一落位，并强制按 supply-chain.lock 的 lib.librg.so pin 校验：
+#     默认    从 native_tag 指向的已 pin tarball 中提取（外层按 native_tarball_sha256 校验）
+#     可选    传入 librg_url 时改为下载该 URL，仍走同一个 pin 校验
+#   两条来源共用同一个校验点，来源本身不构成信任依据，字节才是。
+#   librg_url 之所以保留而非删除：tarball 名由 prebuilt.sh key（native 输入派生）决定，
+#   改了 build.sh/patches/engine-jni/dshnode 后新 tag 尚无 release，此时只能靠 URL 打破
+#   "重建需要已有产物"的循环依赖。
 # - tarball 的 SHA-256 与 tag 在日志输出：发布者须据此人工更新 supply-chain.lock
 #   （gen-supply-chain-lock.py）并提交，build-release.yml 的 fetch 门禁才会放行
 # - 只发 prerelease 技术产物（native tag），不碰面向用户的 APK Release 与 update/latest.json
@@ -22,8 +28,9 @@ on:
   workflow_dispatch:
     inputs:
       librg_url:
-        description: '上游 ripgrep aarch64 二进制 URL（librg.so 来源；本仓不构建它）'
-        required: true
+        description: '可选：上游 ripgrep aarch64 二进制 URL。留空则从已 pin 的 native tarball 提取（推荐）'
+        required: false
+        default: ''
         type: string
 
 permissions:
@@ -75,7 +82,12 @@ jobs:
           [ -d "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" ] || { echo "::error::NDK sysroot 缺失"; exit 1; }
           echo "NDK=$NDK"
 
-      - name: 确定 native tag 并校验 librg.so 来源
+      - name: 自检 librg 解析器
+        # 先跑不联网的不变量测试：解析器若被改坏，应在拉 NDK / 长时构建之前就失败，
+        # 而不是等几小时后在打包阶段才暴露。
+        run: python3 tools/test_fetch_librg.py
+
+      - name: 确定 native tag 并落位 librg.so
         env:
           LIBRG_URL: ${{ inputs.librg_url }}
         run: |
@@ -83,14 +95,15 @@ jobs:
           TAG="$(bash native/prebuilt.sh key)"
           echo "NATIVE_TAG=$TAG" >> "$GITHUB_ENV"
           echo "native tag: $TAG"
-          # librg.so 由发布者提供上游 ripgrep aarch64 二进制；按 lock pin 校验，防止来源污染。
-          EXPECTED="$(sed -n 's/^lib.librg.so=//p' supply-chain.lock | head -1)"
-          [ -n "$EXPECTED" ] || { echo "::error::supply-chain.lock 缺少 lib.librg.so pin"; exit 1; }
-          mkdir -p "$JNI_DIR/arm64-v8a"
-          curl -fsSL --retry 3 -o "$JNI_DIR/arm64-v8a/librg.so" "$LIBRG_URL"
-          GOT="$(sha256sum "$JNI_DIR/arm64-v8a/librg.so" | cut -d' ' -f1)"
-          [ "$GOT" = "$EXPECTED" ] || { echo "::error::librg.so sha256 $GOT != lock $EXPECTED（来源不符，停止）"; exit 1; }
-          echo "librg.so pin OK ($GOT)"
+          # 获取与校验都在 tools/fetch-librg.py 一处实现（默认从已 pin 的 tarball 提取），
+          # 避免 workflow 内联副本与脚本逻辑各自漂移。
+          if [ -n "${LIBRG_URL:-}" ]; then
+            echo "librg.so 来源：显式 URL"
+            python3 tools/fetch-librg.py --out "$JNI_DIR/arm64-v8a" --url "$LIBRG_URL"
+          else
+            echo "librg.so 来源：已 pin 的 native tarball"
+            python3 tools/fetch-librg.py --out "$JNI_DIR/arm64-v8a"
+          fi
 
       - name: 从源码构建 native
         # PATH 上显式固定 llvm 工具的 19 版本名（build.sh 调用 llvm-ar/strip/readelf/nm 等无后缀名）。
