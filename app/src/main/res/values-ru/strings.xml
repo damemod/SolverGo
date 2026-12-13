@@ -175,6 +175,7 @@
     <string name="err_engine_title">Не удалось запустить движок агента</string>
     <string name="err_engine_lost_title">Соединение с движком потеряно</string>
     <string name="err_engine_lost">Движок агента неожиданно завершился, раунд прерван.</string>
+    <string name="err_permission_sync">Не удалось подтвердить уровень разрешений этого разговора с движком агента; раунд прерван, чтобы избежать действий с неправильными разрешениями. Повторите попытку; если проблема повторяется, перезапустите движок.</string>
     <string name="err_no_key_title">Вход не выполнен и API Key не задан</string>
     <string name="err_no_key">Войди в аккаунт DeepSeek или добавь API Key в разделе «Настройки › Модель» и попробуй снова.</string>
     <string name="err_invalid_key">API Key недействителен</string>
