@@ -88,15 +88,33 @@ jobs:
           # Include the run id so re-running this workflow for the same tag does not collide
           # with an existing branch/PR from a previous run.
           BRANCH="bump/supply-chain-${NATIVE_TAG}-${GITHUB_RUN_ID}"
-          git checkout -b "$BRANCH"
+          # 幂等：若该分支已由上一次重跑产生，复用它而不是让 `git checkout -b` 失败。
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            echo "::notice::分支 $BRANCH 已存在，复用；不再新建同名分支"
+            git fetch origin "$BRANCH"
+            git checkout -B "$BRANCH" "origin/$BRANCH"
+          else
+            git checkout -b "$BRANCH"
+          fi
           git add supply-chain.lock
-          git commit -m "chore: bump supply-chain.lock to ${NATIVE_TAG}"
-          git push origin "$BRANCH"
-          gh pr create --base main --head "$BRANCH" \
+          if git diff --cached --quiet; then
+            echo "::notice::lock 与该分支现有内容一致，无需提交/推送"
+          else
+            git commit -m "chore: bump supply-chain.lock to ${NATIVE_TAG}"
+            git push --force-with-lease origin "$BRANCH"
+          fi
+          # PR 创建失败不阻断：lock diff 已打印、分支已推送，审阅者可手动开 PR。
+          # 本 workflow 的设计是"只产出 PR 供人工审阅，不自动合并"；gh pr create
+          # 失败（token 权限不足 / 同名 PR 已存在 / 分支保护）时降级为提示而非红色失败。
+          if gh pr view "$BRANCH" --repo "$GITHUB_REPOSITORY" --json number >/dev/null 2>&1; then
+            echo "::notice::$BRANCH 已有 PR，跳过创建"
+          elif ! gh pr create --base main --head "$BRANCH" \
             --title "供应链 pin 更新: ${NATIVE_TAG}" \
             --body "一键重算产生，请手动审阅以下 diff 后再合并：
           - native_tag / native_tarball_sha256
           - lib.*
           - engine_dsh_*
           - patch.*
-          合并后门禁将按新值执行。"
+          合并后门禁将按新值执行。"; then
+            echo "::warning::gh pr create 失败；lock diff 已打印且分支 $BRANCH 已推送，请手动开 PR"
+          fi
