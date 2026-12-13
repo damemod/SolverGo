@@ -48,7 +48,10 @@ def load_pins():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--jni-dir", default=str(ROOT / "toolchains" / "out" / "jniLibs" / "arm64-v8a"))
+    ap.add_argument("--jni-dir", default=None,
+                    help="unpacked arm64-v8a dir to check lib.* pins against. When given explicitly, "
+                         "EVERY pinned lib must exist and match; a missing lib is an error. When omitted, "
+                         "the default build-output dir is checked opportunistically (pre-build gate).")
     ap.add_argument("--tarball", default="", help="optional native tarball to verify if present")
     a = ap.parse_args()
 
@@ -106,21 +109,36 @@ def main():
             elif actual != expected:
                 errors.append(f"native tarball: lock {expected[:16]} != file {actual[:16]} (hash mismatch, stop)" + hint)
 
-    # 4. unpacked native libs (if present). Every .so in the delivered JNI dir must have its own
-    # lib.* pin; otherwise an extra un-attested .so enters Gradle's native inputs unchecked even
-    # though every listed library matches.
-    jni = Path(a.jni_dir)
+    # 4. unpacked native libs. Two callers, two intents — the distinction is load-bearing:
+    #  - bump-supply-chain.yml passes --jni-dir explicitly after unpacking the freshly downloaded
+    #    tarball. That is a STRICT attestation: every lib.* pin must both exist in the archive and
+    #    match its hash. A pin whose file is missing would produce a lock the later `fetch` rejects
+    #    (prebuilt.sh:102), so the refresh must fail here instead of opening an un-consumable PR.
+    #  - build-release.yml runs the pre-build gate with NO --jni-dir: the tarball has not been
+    #    fetched yet, so the default build-output dir is only checked opportunistically (files that
+    #    are present are hashed); absence is normal and must not fail the gate.
+    strict_jni = a.jni_dir is not None
+    jni = Path(a.jni_dir) if strict_jni else (ROOT / "toolchains" / "out" / "jniLibs" / "arm64-v8a")
+    declared_libs = {k[len("lib."):]: v for k, v in pins.items() if k.startswith("lib.")}
     if jni.is_dir():
-        declared_libs = {k[len("lib."):]: v for k, v in pins.items() if k.startswith("lib.")}
         for name, expected in sorted(declared_libs.items()):
             p = jni / name
-            if p.is_file():
-                actual = sha256_file(p)
-                if actual != expected:
-                    errors.append(f"native lib {name}: lock {expected[:16]} != file {actual[:16]}" + hint)
+            if not p.is_file():
+                # A pinned lib missing from an explicitly attested archive is a hard error. In the
+                # opportunistic pre-build path it is expected (native libs arrive at fetch time).
+                if strict_jni:
+                    errors.append(f"native lib {name}: pinned in lock but MISSING from {jni} "
+                                  f"(a fetch/build would fail on this pin)" + hint)
+                continue
+            actual = sha256_file(p)
+            if actual != expected:
+                errors.append(f"native lib {name}: lock {expected[:16]} != file {actual[:16]}" + hint)
+        # Every .so that would reach Gradle's native inputs must have its own lib.* pin.
         extra = sorted(p.name for p in jni.glob("*.so") if p.is_file() and p.name not in declared_libs)
         if extra:
             errors.append(f"JNI dir contains .so files with no lib.* pin: {extra} (attest them in supply-chain.lock)" + hint)
+    elif strict_jni:
+        errors.append(f"--jni-dir given but not a directory: {jni} (cannot attest lib.* pins)" + hint)
 
     if errors:
         print("SUPPLY-CHAIN VERIFY FAILED:", file=sys.stderr)

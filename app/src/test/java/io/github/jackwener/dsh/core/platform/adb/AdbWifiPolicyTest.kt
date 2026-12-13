@@ -58,6 +58,17 @@ class AdbWifiPolicyTest {
         assertFalse(AdbWifiPolicy.adbActive(inFlight = 0, lastExecElapsedMs = -1))
     }
 
+    @Test fun `idle wifi close respects the connection-binding sub-switch`() {
+        // closeWithoutConnection=true：无论 DSH 是否持有连接都关。
+        assertTrue(AdbWifiPolicy.mayCloseWifiOnIdle(closeWithoutConnection = true, dshHoldsConnection = true))
+        assertTrue(AdbWifiPolicy.mayCloseWifiOnIdle(closeWithoutConnection = true, dshHoldsConnection = false))
+        // 保守模式（closeWithoutConnection=false）：只关 DSH 自己持有的连接。
+        assertTrue(AdbWifiPolicy.mayCloseWifiOnIdle(closeWithoutConnection = false, dshHoldsConnection = true))
+        // 这正是被修的竞态：exec 未取得连接却重挂了 timer，到期时 DSH 无连接 —— 保守模式下不关，
+        // 避免误伤后来为其他调试客户端开启的系统无线调试端口。
+        assertFalse(AdbWifiPolicy.mayCloseWifiOnIdle(closeWithoutConnection = false, dshHoldsConnection = false))
+    }
+
     @Test fun `session end closes adbd only when no real adb activity in auto close mode`() {
         // autoClose + no real adb activity: close (a session that merely talks cannot pin adbd).
         assertTrue(AdbWifiPolicy.mayCloseOnSessionEnd(autoClose = true, adbActive = false))

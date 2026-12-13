@@ -134,6 +134,17 @@ object AdbWifiPolicy {
     fun mayCloseOnSessionEnd(autoClose: Boolean, adbActive: Boolean): Boolean =
         autoClose && !adbActive
 
+    /**
+     * 空闲计时器到期时是否关闭"系统"无线调试端口。[closeWithoutConnection] 是用户子开关：
+     *  - true：即使 DSH 此刻没有自己的连接也关；
+     *  - false：只有 DSH 仍持有 [dshHoldsConnection] 自己的连接时才关，避免误伤后来为其他
+     *    调试客户端开启的 adbd 端口（exec 在取得连接前被拒却仍重挂的 timer 场景）。
+     *
+     * 纯逻辑，无 Android 依赖，JVM 可测。默认值 true 由 LocalAdb 的 SharedPreferences 提供。
+     */
+    fun mayCloseWifiOnIdle(closeWithoutConnection: Boolean, dshHoldsConnection: Boolean): Boolean =
+        closeWithoutConnection || dshHoldsConnection
+
     /** Grace after the last real adb exec during which a session end still counts as "active". */
     const val SESSION_END_GRACE_MS = 2_000L
     /** True while a real adb command is in flight or just finished inside the grace window. Pure timing, JVM-testable. */
@@ -192,6 +203,14 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
     private val idleMinutes get() = prefs.getInt(KEY_IDLE_MINUTES, AdbWifiPolicy.IDLE_MINUTES_DEFAULT)
     /** "AI 静默重连": may a background action turn adbd back on without a button tap. */
     private val silentReconnect get() = prefs.getBoolean(KEY_AUTO_ENABLE, true)
+    /**
+     * 子开关：空闲计时器到期且 DSH 此刻没有自己的连接时，是否仍关闭系统无线调试。
+     * true = 总是关；false = 只关 DSH 自己持有的连接，避免误伤后来为其他调试客户端开启的
+     * adbd 端口。UI 开关后续单独提交（本提交只做逻辑）。
+     */
+    private val closeWifiWithoutConnection get() = prefs.getBoolean(KEY_CLOSE_WIFI_WITHOUT_CONN, true)
+    fun setCloseWifiWithoutConnection(enabled: Boolean) = prefs.edit().putBoolean(KEY_CLOSE_WIFI_WITHOUT_CONN, enabled).apply()
+    val isCloseWifiWithoutConnection get() = closeWifiWithoutConnection
 
     fun setAutoClose(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTO_CLOSE, enabled).apply()
@@ -329,11 +348,17 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
             connectLock.withLock {
                 // Re-check under the lock: a command may have started during the delay.
                 if (inFlight.get() > 0) return@withLock
+                // 记录到期这一刻 DSH 是否真的持有自己的连接：exec 在取得连接前被拒却仍重挂的
+                // timer 会在这里看到 conn==null。保守模式下据此不关系统 adbd，避免误伤后来
+                // 为其他调试客户端开启的无线调试端口。
+                val heldOwnConnection = conn != null
                 conn?.let { it.onClosed = null; it.close() }
                 conn = null
                 _state.update { if (it is LocalAdbState.Ready) it.copy(connected = false) else it }
                 // Re-check: the user may have flipped to alwaysOn while we were waiting.
-                if (AdbWifiPolicy.mayCloseOnIdle(autoClose)) setWirelessDebugging(false)
+                if (AdbWifiPolicy.mayCloseOnIdle(autoClose) &&
+                    AdbWifiPolicy.mayCloseWifiOnIdle(closeWifiWithoutConnection, heldOwnConnection))
+                    setWirelessDebugging(false)
             }
         }
     }
@@ -566,6 +591,7 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
         private const val KEY_ENABLED = "enabled"
         private const val KEY_AUTO_ENABLE = "auto_enable_wifi" // P1-7: now means silentReconnect
         private const val KEY_AUTO_CLOSE = "auto_close_wifi"
+        private const val KEY_CLOSE_WIFI_WITHOUT_CONN = "close_wifi_without_conn" // default true
         private const val KEY_IDLE_MINUTES = "idle_minutes"
         private const val KEY_PORT = "port"
         private const val KEY_UID = "uid"

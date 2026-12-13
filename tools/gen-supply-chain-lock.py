@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 import os
+import posixpath
 import sys
 import tarfile
 from pathlib import Path
@@ -56,9 +57,12 @@ def main():
         die(f"unexpected native tag derived from file name: {tag}")
     tarball_sha = sha256_file(tarball)
 
-    # native .so hashes: authoritative source is the tarball's SHA256SUMS.
+    # native .so hashes: authoritative source is the tarball's SHA256SUMS. Cross-check that every
+    # declared lib actually exists in the archive — a SHA256SUMS that names a missing file would
+    # produce a pin the later `fetch` (prebuilt.sh:102) rejects, so the generator refuses it here.
     with tarfile.open(tarball, "r:gz") as tf:
-        sum_name = next((n for n in tf.getnames() if n.endswith("SHA256SUMS")), None)
+        member_names = set(tf.getnames())
+        sum_name = next((n for n in member_names if n.endswith("SHA256SUMS")), None)
         if sum_name is None:
             die("tarball has no SHA256SUMS")
         libs = {}
@@ -66,11 +70,18 @@ def main():
             parts = line.split()
             if len(parts) >= 2:
                 libs[os.path.basename(parts[1])] = parts[0].lower()
+        # SHA256SUMS entries may be "arm64-v8a/libnode.so" or "libnode.so"; match by basename so
+        # the check works regardless of the leading directory.
+        archive_basenames = {posixpath.basename(n) for n in member_names}
     if not libs:
         die("SHA256SUMS in tarball is empty")
+    for name in libs:
+        if name not in archive_basenames:
+            die(f"{name}: declared in tarball SHA256SUMS but MISSING from the archive "
+                f"(refusing to write a pin the build cannot consume)")
 
-    # Cross-check against unpacked local libs when available (detect a tarball whose SHA256SUMS
-    # was forged together with its payload: the on-disk libs must match the declared hashes).
+    # If unpacked local libs are available, also detect a SHA256SUMS forged together with its
+    # payload: the on-disk bytes must match the declared hashes.
     jni = ROOT / "toolchains" / "out" / "jniLibs" / "arm64-v8a"
     if jni.is_dir():
         for name, declared in libs.items():
