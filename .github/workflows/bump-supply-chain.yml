@@ -36,10 +36,17 @@ jobs:
           INPUT_TAG: ${{ github.event.inputs.native_tag }}
         run: |
           set -euo pipefail
-          TAG="${INPUT_TAG:-$(bash native/prebuilt.sh key)}"
+          # The tag is source-derived: an explicitly supplied tag MUST equal `prebuilt.sh key`,
+          # otherwise a maintainer could bump the lock to an unrelated/attacker-chosen tarball.
+          SOURCE_KEY="$(bash native/prebuilt.sh key)"
+          TAG="${INPUT_TAG:-$SOURCE_KEY}"
           # 输入校验：tag 只允许 [A-Za-z0-9._+-]，拒绝 ../ 等路径穿越或 shell 元字符。
           if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]*$'; then
             echo "::error::非法 native_tag: $TAG"
+            exit 1
+          fi
+          if [[ "$TAG" != "$SOURCE_KEY" ]]; then
+            echo "::error::输入 native_tag=$TAG 与源码计算值 $SOURCE_KEY 不符，拒绝锁定非本源码产物"
             exit 1
           fi
           echo "native tag: $TAG"

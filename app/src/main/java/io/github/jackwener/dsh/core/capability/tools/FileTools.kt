@@ -429,9 +429,13 @@ class FileTools @Inject constructor(@ApplicationContext private val context: Con
                 val rootPath = root.canonicalPath
                 val canonical = mutableListOf<String>()
                 val identity = mutableMapOf<String, DeleteConfirmation.Identity>()
-                val lines = paths.map { p ->
-                    val f = resolve(p)
-                    val path = f.canonicalPath
+                // Collapse overlapping targets (parent+child) to the outermost paths BEFORE probing:
+                // only the outermost path is actually deleted (deleteRecursively), and a child-first
+                // delete would otherwise change its parent's mtime and fail the parent's identity
+                // check with no external change. Confirm applies the same collapse.
+                val effective = DeleteConfirmation.collapseOverlaps(paths.map { resolve(it).canonicalPath })
+                val lines = effective.map { path ->
+                    val f = File(path)
                     if (PrivateStorage.isScopeRoot(path)) return@map "refused: ${f.path} (all of Android/data or Android/obb)"
                     val shell = viaShell(f)
                     // Register every deletable path (ordinary storage AND Shizuku private dirs) so the
@@ -472,7 +476,10 @@ class FileTools @Inject constructor(@ApplicationContext private val context: Con
                 // consume-once happens FIRST: a wrong-session / expired / replayed attempt burns the token.
                 val entry = deletions.consume(token, call.sessionId)
                     ?: return@io ToolResult.error("TOKEN_INVALID", "Confirm token missing, expired (60s), replayed, or issued for another session. Re-run file_delete_probe.")
-                val canonical = paths.map { resolve(it).canonicalPath }
+                // Apply the SAME outermost collapse as the probe: a batch containing a parent and
+                // its child reduces to the parent on both sides, so deleting the child does not
+                // invalidate the parent's identity snapshot.
+                val canonical = DeleteConfirmation.collapseOverlaps(paths.map { resolve(it).canonicalPath })
                 if (canonical.toSet() != entry.paths.toSet())
                     return@io ToolResult.error("PATH_MISMATCH", "Paths differ from the probed list. Re-run file_delete_probe.")
                 val rootPath = root.canonicalPath

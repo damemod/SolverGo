@@ -64,4 +64,17 @@ class DeleteConfirmationTest {
         assertNotNull(t.consume(b, "s", now = 1L))
         assertEquals(0, t.pendingCount())
     }
+
+    @Test fun collapseOverlapsKeepsOnlyOutermostPathsInInputOrder() {
+        // Parent+child in the same batch reduce to the parent (the only path actually deleted).
+        // Applied identically in probe and confirm so a child-first delete cannot invalidate the
+        // parent's identity snapshot. Path-boundary aware: /a does not cover /ab.
+        assertEquals(listOf("/sdcard/dir"),
+            DeleteConfirmation.collapseOverlaps(listOf("/sdcard/dir", "/sdcard/dir/a.txt", "/sdcard/dir/sub/b.txt")))
+        assertEquals(listOf("/sdcard/dir", "/sdcard/other"),
+            DeleteConfirmation.collapseOverlaps(listOf("/sdcard/dir/a", "/sdcard/dir", "/sdcard/other")))
+        // /a covers /a/b but NOT /ab (no trailing slash at the boundary).
+        assertEquals(listOf("/a", "/ab"), DeleteConfirmation.collapseOverlaps(listOf("/a", "/ab", "/a/b")))
+        assertEquals(emptyList<String>(), DeleteConfirmation.collapseOverlaps(emptyList()))
+    }
 }

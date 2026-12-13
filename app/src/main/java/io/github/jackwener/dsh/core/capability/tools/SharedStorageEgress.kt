@@ -29,20 +29,30 @@ object SharedStorageEgress {
     fun isOutward(tool: String, argsJson: String?, externalRoot: String): Boolean {
         if (tool !in WRITE_TOOLS) return false
         if (argsJson.isNullOrBlank()) return true // a write tool with no args: cannot classify -> ask
-        val targets = parseTargets(tool, argsJson) ?: return true // unparseable -> ask
+        val targets = parseTargets(tool, argsJson, externalRoot) ?: return true // unparseable -> ask
         if (targets.isEmpty() || targets.any { it.isBlank() }) return true
         return targets.any { raw -> !PrivateStorage.isPrivate(canonicalize(raw, externalRoot)) }
     }
 
     /** Real parameter names of each write tool, mirroring FileTools. Unknown tool -> null. */
-    private fun parseTargets(tool: String, args: String): List<String>? = runCatching {
+    private fun parseTargets(tool: String, args: String, externalRoot: String): List<String>? = runCatching {
         val obj = RpcJson.parseToJsonElement(args) as? JsonObject ?: return@runCatching null
         fun JsonObject.field(name: String) = this[name]?.jsonPrimitive?.contentOrNull
         when (tool) {
             "file_write" -> listOfNotNull(obj.field("path"))
             "file_mkdir" -> (obj["paths"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }
-            // dest is the write target; when omitted the archive's own folder (shared storage) is used.
-            "archive_extract" -> listOfNotNull(obj.field("dest")).ifEmpty { listOfNotNull(obj.field("archive")) }
+            // dest is the write target. When omitted, FileTools.archive_extract (line 547) resolves
+            // the target to `File(zipFile.parentFile, zipFile.nameWithoutExtension)` — i.e. a sibling
+            // folder next to the archive, NOT the archive file itself. Classify the same effective
+            // destination, otherwise a private-archive/default-shared-dest extract skips confirmation.
+            "archive_extract" -> obj.field("dest")?.let { listOf(it) } ?: run {
+                val archive = obj.field("archive") ?: return@runCatching null
+                val resolved = canonicalize(archive, externalRoot)
+                val slash = resolved.lastIndexOf('/')
+                val parent = if (slash <= 0) "" else resolved.substring(0, slash)
+                val name = resolved.substring(slash + 1).substringBeforeLast('.')
+                listOf(if (parent.isEmpty()) "/$name" else "$parent/$name")
+            }
             "file_move" -> {
                 val items = obj["items"] as? JsonArray ?: return@runCatching null
                 items.flatMap { el ->

@@ -42,6 +42,10 @@ jobs:
     steps:
       - name: 检出源码
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # 本 workflow 只在发布步骤显式使用 GH_TOKEN (secrets.GITHUB_TOKEN)；构建期不需要仓库
+          # 凭据。不把 token 持久化到 .git/config，缩小长时构建（最长 6h）中凭据的暴露面。
+          persist-credentials: false
 
       - name: 准备构建工具
         # build.sh host 要求 clang/clang++ 19 + ld.lld + llvm-ar/strip/readelf/nm + ninja
@@ -60,12 +64,14 @@ jobs:
         # NDK 的 sysroot 与 lib/linux 数据文件（native/README.md:80-84），不需执行 NDK clang。
         run: |
           set -euo pipefail
-          NDK_VERSION="29.0.14206865" # native/README.md:79
+          # NDK r29 的公开 zip 名为 android-ndk-r29-linux.zip（解压目录 android-ndk-r29/），
+          # 不是完整版本号的 android-ndk-29.0.14206865-linux.zip（后者 404，实测 2026-12-13）。
+          NDK_ZIP="android-ndk-r29-linux.zip" # native/README.md:79 (r29)
           mkdir -p "$WORK"
           curl -fsSL --retry 3 -o "$WORK/ndk.zip" \
-            "https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip"
+            "https://dl.google.com/android/repository/${NDK_ZIP}"
           unzip -q "$WORK/ndk.zip" -d "$WORK"
-          mv "$WORK/android-ndk-${NDK_VERSION}" "$NDK"
+          mv "$WORK/android-ndk-r29" "$NDK"
           [ -d "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" ] || { echo "::error::NDK sysroot 缺失"; exit 1; }
           echo "NDK=$NDK"
 
@@ -106,6 +112,10 @@ jobs:
           SHA="$(sha256sum "$TARBALL" | cut -d' ' -f1)"
           echo "tarball=$TARBALL"
           echo "tarball_sha256=$SHA"
+          # Publish this EXACT file (and its hash) in the next step, so the hash the maintainer
+          # copies into supply-chain.lock equals the released artifact. Re-running package() would
+          # regenerate tar headers (mtimes) and drift the hash.
+          echo "TARBALL=$TARBALL" >> "$GITHUB_ENV"
           echo "=== 发布者须据此更新 supply-chain.lock（native_tag / native_tarball_sha256 / lib.*）==="
           tar -tzf "$TARBALL" | head -20
 
@@ -115,5 +125,8 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo "::error::缺少 GH_TOKEN"; exit 1; }
-          bash native/prebuilt.sh publish
+          test -n "$TARBALL" || { echo "::error::TARBALL 未设置，拒绝重新打包发布"; exit 1; }
+          test -f "$TARBALL" || { echo "::error::TARBALL 文件不存在: $TARBALL"; exit 1; }
+          # Pass the already-built + already-hashed tarball so the release bytes match the logged hash.
+          bash native/prebuilt.sh publish "$TARBALL"
           echo "native tarball release 已发布：${{ env.NATIVE_TAG }}"

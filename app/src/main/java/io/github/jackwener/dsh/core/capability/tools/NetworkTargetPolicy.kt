@@ -19,6 +19,7 @@ object NetworkTargetPolicy {
             4 -> {
                 val a = b[0].toInt() and 0xff
                 val c = b[1].toInt() and 0xff
+                val d = b[2].toInt() and 0xff
                 if (a == 0) return true                       // 0.0.0.0/8
                 if (a == 10) return true                      // 10/8 private
                 if (a == 100 && c in 64..127) return true     // 100.64/10 CGNAT
@@ -26,7 +27,9 @@ object NetworkTargetPolicy {
                 if (a == 169 && c == 254) return true         // 169.254/16 link-local
                 if (a == 172 && c in 16..31) return true      // 172.16/12 private
                 if (a == 192 && c == 168) return true         // 192.168/16 private
-                if (a == 192 && c == 0) return true           // 192.0.0/24
+                // IETF protocol assignments 192.0.0.0/24 only — require the THIRD octet == 0,
+                // otherwise 192.0.0.0/16 would over-block public ranges such as 192.0.78.17.
+                if (a == 192 && c == 0 && d == 0) return true  // 192.0.0/24
                 if (a == 198 && (c == 18 || c == 19)) return true // 198.18/15 benchmarking
                 if (a >= 224) return true                     // 224/4 multicast + 240/4 reserved
             }

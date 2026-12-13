@@ -106,18 +106,21 @@ def main():
             elif actual != expected:
                 errors.append(f"native tarball: lock {expected[:16]} != file {actual[:16]} (hash mismatch, stop)" + hint)
 
-    # 4. unpacked native libs (if present)
+    # 4. unpacked native libs (if present). Every .so in the delivered JNI dir must have its own
+    # lib.* pin; otherwise an extra un-attested .so enters Gradle's native inputs unchecked even
+    # though every listed library matches.
     jni = Path(a.jni_dir)
     if jni.is_dir():
-        for key, expected in pins.items():
-            if not key.startswith("lib."):
-                continue
-            name = key[len("lib."):]
+        declared_libs = {k[len("lib."):]: v for k, v in pins.items() if k.startswith("lib.")}
+        for name, expected in sorted(declared_libs.items()):
             p = jni / name
             if p.is_file():
                 actual = sha256_file(p)
                 if actual != expected:
                     errors.append(f"native lib {name}: lock {expected[:16]} != file {actual[:16]}" + hint)
+        extra = sorted(p.name for p in jni.glob("*.so") if p.is_file() and p.name not in declared_libs)
+        if extra:
+            errors.append(f"JNI dir contains .so files with no lib.* pin: {extra} (attest them in supply-chain.lock)" + hint)
 
     if errors:
         print("SUPPLY-CHAIN VERIFY FAILED:", file=sys.stderr)

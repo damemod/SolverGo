@@ -53,6 +53,19 @@ class SharedStorageEgressTest {
         assertTrue(SharedStorageEgress.isOutward("archive_extract", "{}", root))
     }
 
+    @Test fun `archive_extract without dest uses the sibling folder as target`() {
+        // FileTools.archive_extract (line 547) defaults dest to File(archive.parent, archive.nameWithoutExtension).
+        // A SHARED archive with no dest extracts into a SHARED sibling folder -> outward.
+        assertTrue(SharedStorageEgress.isOutward("archive_extract",
+            """{"archive":"/sdcard/in.zip"}""", root))
+        // A PRIVATE archive with no dest extracts into a PRIVATE sibling -> not outward.
+        assertFalse(SharedStorageEgress.isOutward("archive_extract",
+            """{"archive":"/sdcard/Android/data/com.x/in.zip"}""", root))
+        // An explicit private dest stays private regardless of the archive location.
+        assertFalse(SharedStorageEgress.isOutward("archive_extract",
+            """{"archive":"/sdcard/in.zip","dest":"/sdcard/Android/data/com.x/out"}""", root))
+    }
+
     @Test fun `non-write tool is not outward`() {
         assertFalse(SharedStorageEgress.isOutward("file_read", """{"path":"/sdcard/a"}""", root))
     }

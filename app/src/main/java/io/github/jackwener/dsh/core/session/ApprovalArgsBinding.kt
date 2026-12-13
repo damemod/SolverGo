@@ -25,6 +25,13 @@ class ApprovalArgsBinding {
     private val approved = ConcurrentHashMap<String, String>()
     /** Keys whose approval was already consumed or rejected: a second verify is a replay. */
     private val settled = ConcurrentHashMap.newKeySet<String>()
+    /**
+     * Same-instance mutual exclusion: verify removes the record and marks the key settled in one
+     * critical section. Without it, a concurrent record() could re-arm the key between remove and
+     * settled.add, and a concurrent verify() could observe the half-transitioned state. All three
+     * operations synchronize on this lock so no caller sees the intermediate state.
+     */
+    private val lock = Any()
 
     private fun key(sessionId: String, callId: String) = "$sessionId\u0000$callId"
 
@@ -37,7 +44,7 @@ class ApprovalArgsBinding {
     }
 
     /** Record the args the user approved for (session, call). Blank/unparseable binds to "{}". */
-    fun record(sessionId: String, callId: String, args: String?) {
+    fun record(sessionId: String, callId: String, args: String?) = synchronized(lock) {
         val k = key(sessionId, callId)
         settled.remove(k) // a fresh approval for the same key re-arms it (new card, new call id in practice)
         val c = if (args.isNullOrBlank()) "{}"
@@ -50,16 +57,16 @@ class ApprovalArgsBinding {
      * Returns false for a replay of an already consumed/rejected key; true only for a call that was
      * never gated by an app-side card (engine auto-allow or rule step).
      */
-    fun verify(sessionId: String, callId: String, args: JsonObject): Boolean {
+    fun verify(sessionId: String, callId: String, args: JsonObject): Boolean = synchronized(lock) {
         val k = key(sessionId, callId)
         val approvedForm = approved.remove(k)
         if (approvedForm == null) return !settled.contains(k) // missing + settled => replay, fail closed
-        settled.add(k)
-        return canonical(args) == approvedForm
+        settled.add(k) // consume + mark settled atomically under lock: no concurrent record() re-arms between them
+        canonical(args) == approvedForm
     }
 
     /** Drop a pending record when the user rejected the card, and mark the key settled. */
-    fun discard(sessionId: String, callId: String) {
+    fun discard(sessionId: String, callId: String) = synchronized(lock) {
         val k = key(sessionId, callId)
         approved.remove(k)
         settled.add(k)

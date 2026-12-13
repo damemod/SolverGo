@@ -73,5 +73,26 @@ class DeleteConfirmation(private val ttlMs: Long = DEFAULT_TTL_MS) {
 
     companion object {
         const val DEFAULT_TTL_MS = 60_000L
+
+        /**
+         * Collapse overlapping canonical target paths to the outermost ones, preserving input order.
+         * A path P covers Q when Q == P or Q starts with "P/" (a path-boundary suffix, so /a does
+         * NOT cover /ab). Only outermost paths are actually deleted (deleteRecursively on a parent
+         * removes its children), so both probe and confirm must reduce to the SAME set: otherwise
+         * deleting a child first changes its parent's mtime and the parent's identity check fails
+         * even when nothing changed externally. Pure function, no Android API, JVM-testable.
+         */
+        fun collapseOverlaps(paths: List<String>): List<String> {
+            val unique = paths.distinct()
+            val sorted = unique.sortedBy { it.length } // shallower (ancestor) first
+            val kept = mutableListOf<String>()
+            for (p in sorted) {
+                // Skip p if an already-kept shorter path is an ancestor (or the same path).
+                if (kept.any { p == it || p.startsWith(it + "/") }) continue
+                kept.add(p)
+            }
+            val keptSet = kept.toSet()
+            return unique.filter { it in keptSet } // restore original order
+        }
     }
 }

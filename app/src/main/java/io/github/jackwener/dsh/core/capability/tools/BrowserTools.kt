@@ -91,8 +91,12 @@ class BrowserTools @Inject constructor(@ApplicationContext private val context: 
         if (!checkDns) return true
         val host = try { Uri.parse(raw).host?.lowercase(Locale.ROOT)?.trim('[', ']') } catch (_: Throwable) { null }
             ?: return false
-        // Literal IP was already judged textually; only DNS names need a lookup.
-        if (host.matches(Regex("[0-9a-fA-F:.]+"))) return true
+        // Every target — literal IP or DNS name — must pass the address policy. A character-set
+        // regex must NOT be used to short-circuit "IP-looking" names: a hex-only hostname such as
+        // `deadbeef` or `abcd` matches [0-9a-fA-F:.]+ yet resolves via DNS and could point at a
+        // private address. InetAddress.getAllByName resolves literals without a DNS lookup and
+        // names with one; NetworkTargetPolicy.isForbidden then judges every resolved address, so
+        // applying it uniformly keeps public hosts allowed and fails closed on any forbidden one.
         return NetworkTargetPolicy.allAddressesSafe(host)
     }
 

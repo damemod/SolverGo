@@ -46,7 +46,17 @@ package() {
 }
 
 publish() {
-  local tag tarball; tag="$(key)"; tarball="$(package)"
+  # Accept an optional already-built tarball so CI publishes the EXACT artifact whose sha256 it
+  # computed/logged. Without it, package() reruns and can produce a different gzip stream (mtime in
+  # the tar headers), so the logged sha256 no longer matches the released tarball and the
+  # supply-chain.lock pin derived from the log would never match the fetched release.
+  local tag tarball; tag="$(key)"
+  tarball="${2:-$(package)}"
+  [[ -f "$tarball" ]] || { echo "tarball not found: $tarball" >&2; exit 4; }
+  echo "publishing $tarball (sha256 $(sha256sum "$tarball" | cut -d' ' -f1))"
+  # NOTE: do NOT gate on the lock here. This workflow is exactly what produces a NEW tarball whose
+  # hash the maintainer then copies into supply-chain.lock via bump-supply-chain.yml. build-release
+  # fetch + verify-supply-chain enforce the pin at CONSUMPTION time instead.
   gh release create "$tag" --prerelease --latest=false "$tarball" "$WORK/out/symbols/libnode.so#libnode.so (unstripped symbols)" \
     --repo "$GH_REPO" --title "$tag" \
     --notes "Prebuilt android $ABI native libs for inputs $tag (native/build.sh + patches). Fetch with native/prebuilt.sh fetch."
@@ -84,16 +94,30 @@ fetch() {
   # tarball whose SHA256SUMS was forged together with its bytes cannot pass.
   if [[ "${SKIP_PIN:-0}" != "1" ]]; then
     local name expected got libs=0
+    local pinned_names=""
     while IFS='=' read -r key expected; do
       [[ "$key" == lib.* ]] || continue
       name="${key#lib.}"
+      pinned_names+="$name"$'\n'
       [[ -f "$dl/$ABI/$name" ]] || { echo "pinned lib $name missing from tarball" >&2; exit 3; }
       got="$(sha256sum "$dl/$ABI/$name" | cut -d' ' -f1)"
       [[ "$got" == "$expected" ]] || { echo "lib $name sha256 $got != lock $expected (stop)" >&2; exit 3; }
       libs=$((libs + 1))
     done < "$lock"
     [[ "$libs" -gt 0 ]] || { echo "no lib.* pins found in $lock (stop)" >&2; exit 3; }
-    echo "lib.* pin OK ($libs libraries)"
+    # Set consistency: every .so that would be copied into JNI_DIR (and thus Gradle's native
+    # inputs) must have its own lib.* pin. Otherwise an extra un-attested .so in an otherwise
+    # pinned tarball bypasses per-library verification entirely.
+    local extra=""
+    for f in "$dl/$ABI"/*.so; do
+      [[ -f "$f" ]] || continue
+      name="$(basename "$f")"
+      if ! printf '%s' "$pinned_names" | grep -Fxq -- "$name"; then
+        extra+=" $name"
+      fi
+    done
+    [[ -z "$extra" ]] || { echo "tarball contains .so files with no lib.* pin:$extra (stop)" >&2; exit 3; }
+    echo "lib.* pin OK ($libs libraries, set matches tarball)"
   fi
   (cd "$dl" && sha256sum -c --quiet SHA256SUMS)
   mkdir -p "$JNI_DIR/$ABI"
@@ -103,6 +127,7 @@ fetch() {
 }
 
 case "${1:-}" in
-  key|fetch|package|publish) "$1" ;;
+  key|fetch|package) "$1" ;;
+  publish) publish "$@" ;; # forward optional tarball path: publish <tarball>
   *) sed -n '2,12p' "$0"; exit 1 ;;
 esac

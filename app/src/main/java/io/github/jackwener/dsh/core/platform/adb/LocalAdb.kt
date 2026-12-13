@@ -280,12 +280,25 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
                     return withContext(Dispatchers.IO) { c.exec(command, timeoutMs) }
                 } catch (_: AdbClosedException) {
                     // Closed (idle timeout, adbd restart) before the command went out: once more on a new connection.
+                } catch (e: IOException) {
+                    // The idle timer / a lost connection can close `c` between ensureConnected()
+                    // and c.exec(): inFlight is incremented outside connectLock, so the timer's
+                    // inFlight==0 check can win that narrow race. If the shared conn is no longer
+                    // this one (or it is closed), the transport was replaced under us — retry on a
+                    // fresh connection instead of surfacing a spurious "adb connection lost".
+                    if (conn === c && c.isOpen) throw e // genuine IO error on a live connection: do not mask
                 } finally { touch() }
             }
             throw IOException(_state.value.reason)
         } finally {
             // Keep lastExecAt: the grace window after the last real exec is what closeOnSessionEnd checks.
-            inFlight.decrementAndGet()
+            if (inFlight.decrementAndGet() == 0) {
+                // The last in-flight command just ended. If the idle tick fired during this command
+                // it skipped itself (inFlight>0) and no timer is pending; re-arm now so idle
+                // auto-close still happens. touch() is idempotent (cancel + relaunch), so nested
+                // execs issuing it from their own finally are safe.
+                touch()
+            }
         }
     }
 
@@ -371,17 +384,32 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
     }
 
     private fun onLost(c: AdbConnection, err: Throwable?) {
-        if (conn !== c) return
-        conn = null
-        Log.i(TAG, "connection lost: $err")
-        // The transport is gone: never leave the UI showing Ready(connected=true) with no reconnect
-        // button. Drop to connected=false (keeps uid) before deciding; connect() overwrites this
-        // with Connecting/Ready when a reconnect is actually attempted.
-        _state.update { if (it is LocalAdbState.Ready) it.copy(connected = false) else it }
-        // P1-7 A: alwaysOn reconnects unconditionally to hold the session; otherwise only when adbd
-        // is still on AND silent reconnect is enabled. A manual-off user is not chased by mDNS churn.
-        if (!AdbWifiPolicy.mayReconnectAfterLoss(autoClose, isWirelessDebuggingOn(), silentReconnect)) return
-        scope.launch { delay(1_000); connect() }
+        // The identity check AND the clear of `conn` must be atomic against connect()/the idle
+        // timer, which both mutate `conn` under connectLock. Previously a stale callback that read
+        // `conn !== c` as false could be suspended before `conn = null`; a fresh connection could be
+        // installed in between, then cleared by this old callback, leaving UI Ready with no transport.
+        // AdbConnection.shutdown fires onClosed once, but onClosed is cleared without a lock in a few
+        // paths (idle/closeOnSessionEnd/disconnect) — serialize here to be safe.
+        var lostCurrent = false
+        scope.launch {
+            connectLock.withLock {
+                if (conn !== c) return@withLock
+                conn = null
+                lostCurrent = true
+                Log.i(TAG, "connection lost: $err")
+                // The transport is gone: never leave the UI showing Ready(connected=true) with no
+                // reconnect button. Drop to connected=false (keeps uid) before deciding; connect()
+                // overwrites this with Connecting/Ready when a reconnect is actually attempted.
+                _state.update { if (it is LocalAdbState.Ready) it.copy(connected = false) else it }
+            }
+            if (!lostCurrent) return@launch
+            // P1-7 A: alwaysOn reconnects unconditionally to hold the session; otherwise only when
+            // adbd is still on AND silent reconnect is enabled. A manual-off user is not chased by
+            // mDNS churn. Decide outside the lock: connect() acquires connectLock itself.
+            if (!AdbWifiPolicy.mayReconnectAfterLoss(autoClose, isWirelessDebuggingOn(), silentReconnect)) return@launch
+            delay(1_000)
+            connect()
+        }
     }
 
     /** 断开: closes the connection and stays off until the user connects again. */
