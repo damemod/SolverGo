@@ -12,15 +12,19 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Extracted from SessionStore's private helpers so the security logic is plain JVM-testable
  * (no Android API), matching the project rule "pure security logic lives in a tested unit".
- * Behaviour is byte-for-byte equivalent to the original inline implementation:
- *  - [canonical] is a structure-normalised string (object keys sorted, order-insensitive);
- *  - [record] stores a canonical form; blank/unparseable args bind to "{}" (fail closed);
- *  - [verify] consumes the record once and compares; a missing record returns true because
- *    engine-auto-allowed and rule-step calls carry no app-side approval record by design;
- *  - [discard] drops a record on rejection.
+ *
+ * Replay hardening (2026-12-13): a consumed/rejected key is remembered in [settled]. Without it,
+ * [verify] treated "record already removed" as "never approved", so an engine that re-submitted a
+ * rejected call with the same id after the card was consumed passed automatically. Now exactly one
+ * of three states exists per key, and only "never approved" passes:
+ *  - no record and not settled -> engine auto-allowed / rule step, passes (by design);
+ *  - a live record -> compared once, then removed and marked settled;
+ *  - settled (consumed or rejected) -> replay, refused.
  */
 class ApprovalArgsBinding {
     private val approved = ConcurrentHashMap<String, String>()
+    /** Keys whose approval was already consumed or rejected: a second verify is a replay. */
+    private val settled = ConcurrentHashMap.newKeySet<String>()
 
     private fun key(sessionId: String, callId: String) = "$sessionId\u0000$callId"
 
@@ -34,21 +38,30 @@ class ApprovalArgsBinding {
 
     /** Record the args the user approved for (session, call). Blank/unparseable binds to "{}". */
     fun record(sessionId: String, callId: String, args: String?) {
+        val k = key(sessionId, callId)
+        settled.remove(k) // a fresh approval for the same key re-arms it (new card, new call id in practice)
         val c = if (args.isNullOrBlank()) "{}"
             else runCatching { canonical(RpcJson.parseToJsonElement(args)) }.getOrDefault("{}")
-        approved[key(sessionId, callId)] = c
+        approved[k] = c
     }
 
     /**
      * Consume the record once and report whether [args] structurally equal what was approved.
-     * A missing record returns true: that call was not gated by an app-side card (engine auto-allow
-     * or rule step), a path the original inline implementation deliberately allowed through.
+     * Returns false for a replay of an already consumed/rejected key; true only for a call that was
+     * never gated by an app-side card (engine auto-allow or rule step).
      */
     fun verify(sessionId: String, callId: String, args: JsonObject): Boolean {
-        val approvedForm = approved.remove(key(sessionId, callId)) ?: return true
+        val k = key(sessionId, callId)
+        val approvedForm = approved.remove(k)
+        if (approvedForm == null) return !settled.contains(k) // missing + settled => replay, fail closed
+        settled.add(k)
         return canonical(args) == approvedForm
     }
 
-    /** Drop a pending record when the user rejected the card. */
-    fun discard(sessionId: String, callId: String) { approved.remove(key(sessionId, callId)) }
+    /** Drop a pending record when the user rejected the card, and mark the key settled. */
+    fun discard(sessionId: String, callId: String) {
+        val k = key(sessionId, callId)
+        approved.remove(k)
+        settled.add(k)
+    }
 }

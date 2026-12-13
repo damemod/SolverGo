@@ -1,6 +1,7 @@
 package io.github.jackwener.dsh.core.session
 
 import android.content.Context
+import android.os.Environment
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.capability.CapabilityHub
@@ -341,7 +342,16 @@ class SessionStore @Inject constructor(
             val gen = engine.generation
             if (resumedIn[sessionId] != gen && (live.events.none { it.seq >= 0 } || resume(sdk, sessionId))) resumedIn[sessionId] = gen
             // A command may start a turn (a plugin's follow-up): the conversation's settings go first, as for a prompt.
-            sendPreset(sdk, sessionId, flowOf(sessionId).value.preset)
+            // P0′-SEC T0-5: fail closed like the prompt path — a command must not run if the engine
+            // did not accept the current permission preset (it would otherwise run with the engine's own default).
+            if (!sendPreset(sdk, sessionId, flowOf(sessionId).value.preset)) {
+                android.util.Log.e(TAG, "command in $sessionId: permission preset sync failed; aborting")
+                appendLocal(sessionId, "app/command", buildJsonObject {
+                    put("line", line)
+                    put("error", context.getString(R.string.err_permission_sync))
+                })
+                return
+            }
             sendMode(sdk, sessionId, flowOf(sessionId).value.modeId)
             sendModel(sdk, sessionId, engine.sessionRoute(model))
             sendPendingWorkingDirectory(sdk, sessionId)
@@ -1088,13 +1098,16 @@ class SessionStore @Inject constructor(
         android.util.Log.i(TAG, "approval $tool (risk $risk, outward $outward) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
         when (live.preset) {
             PermissionPreset.ReadOnly -> return "rejected"
-            // P0′-SEC T0-3: Full asks before any data-leaving-the-device tool, not just SMS/replies.
-            PermissionPreset.Full -> if (!outward) return "allowed-once"
+            // P0′-SEC T0-3 + review: Full auto-allows only non-outward, non-dangerous tools. A
+            // dangerous tool (e.g. file_delete_confirm, whose probe token the model can obtain)
+            // must always show its approval card, otherwise two-stage deletion never reaches the
+            // user and the risk classification is meaningless.
+            PermissionPreset.Full -> if (!outward && risk != Risk.dangerous) return "allowed-once"
             // P0′-SEC T0-3: Ask also confirms outward egress; only pure on-device reads auto-pass.
             PermissionPreset.Ask -> if (!outward && (risk == Risk.sensitive || risk == Risk.read)) return "allowed-once"
         }
-        // An outward tool is never covered by a per-session "always allow" of an earlier, narrower call.
-        if (!outward && sessionGrants[sessionId]?.contains(tool) == true && risk != Risk.dangerous) return "allowed-once"
+        // An outward tool or a dangerous tool is never covered by a per-session "always allow".
+        if (!outward && risk != Risk.dangerous && sessionGrants[sessionId]?.contains(tool) == true) return "allowed-once"
         val key = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<ApprovalOutcome>()
         approvals[key] = deferred
@@ -1124,11 +1137,11 @@ class SessionStore @Inject constructor(
         // Writes into shared storage are readable by other apps: data leaving the app's own sandbox.
         // Conservative string check over the recorded call arguments — a false positive only costs
         // one extra confirmation, while a miss would let data leave without asking at all.
-        if (tool in SHARED_STORAGE_WRITE_TOOLS && !args.isNullOrBlank()) {
-            val mentionsShared = args.contains("/sdcard") || args.contains("/storage/emulated") ||
-                args.contains("/storage/self/primary") || args.contains("/mnt/sdcard")
-            val privateOnly = args.contains("/Android/data") || args.contains("/Android/obb")
-            if (mentionsShared && !privateOnly) return true
+        // Resolve each tool's real target paths (relative paths included) and classify them;
+        // a mixed call with any shared-storage target is outward even if another target is private.
+        if (tool in SHARED_STORAGE_WRITE_TOOLS) {
+            return io.github.jackwener.dsh.core.capability.tools.SharedStorageEgress.isOutward(
+                tool, args, Environment.getExternalStorageDirectory().path)
         }
         return false
     }

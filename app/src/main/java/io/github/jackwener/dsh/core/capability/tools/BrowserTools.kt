@@ -9,9 +9,11 @@ import android.util.Base64
 import android.util.Log
 import android.view.View
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.io.ByteArrayInputStream
 import java.util.Locale
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.capability.CallContext
@@ -79,6 +81,25 @@ class BrowserTools @Inject constructor(@ApplicationContext private val context: 
         return true
     }
 
+    /**
+     * Textual check plus DNS resolution: a name such as `127.0.0.1.nip.io` resolves to loopback
+     * and must be blocked. [checkDns] is false on the UI thread (no blocking lookup there); the
+     * interceptor runs on a worker thread and passes true.
+     */
+    private fun urlTargetSafe(raw: String, checkDns: Boolean): Boolean {
+        if (!allowedUrl(raw)) return false
+        if (!checkDns) return true
+        val host = try { Uri.parse(raw).host?.lowercase(Locale.ROOT)?.trim('[', ']') } catch (_: Throwable) { null }
+            ?: return false
+        // Literal IP was already judged textually; only DNS names need a lookup.
+        if (host.matches(Regex("[0-9a-fA-F:.]+"))) return true
+        return NetworkTargetPolicy.allAddressesSafe(host)
+    }
+
+    private fun blockedResponse(url: String): WebResourceResponse = WebResourceResponse(
+        "text/plain", "UTF-8", 403, "Blocked", emptyMap(),
+        ByteArrayInputStream("blocked by agent browser policy: $url".toByteArray(Charsets.UTF_8)))
+
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun view(): WebView = withContext(Dispatchers.Main) {
         web ?: WebView(context).apply {
@@ -92,11 +113,24 @@ class BrowserTools @Inject constructor(@ApplicationContext private val context: 
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val url = request?.url?.toString() ?: return true
-                    if (!allowedUrl(url)) {
+                    // UI thread: textual guard only; the worker-thread interceptor below does DNS.
+                    if (!urlTargetSafe(url, checkDns = false)) {
                         Log.w(TAG, "browser navigation blocked: $url")
                         return true // fail closed: cancel the load
                     }
                     return false
+                }
+
+                // shouldOverrideUrlLoading misses POSTs, subresources and some redirects, and runs
+                // on the main thread (no blocking DNS). shouldInterceptRequest runs on a worker
+                // thread for *every* request, so enforce DNS-resolved targets here for all methods.
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                    val url = request?.url?.toString()
+                    if (url == null || !urlTargetSafe(url, checkDns = true)) {
+                        Log.w(TAG, "browser request blocked: $url")
+                        return blockedResponse(url ?: "null")
+                    }
+                    return super.shouldInterceptRequest(view, request)
                 }
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) { nav.started = true }
                 override fun onPageFinished(view: WebView?, url: String?) { nav.let { if (it.started) it.done.complete(Unit) } }
@@ -132,7 +166,7 @@ class BrowserTools @Inject constructor(@ApplicationContext private val context: 
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
                 var url = args.reqStr("url").trim()
                 if (!url.contains("://")) url = "https://$url"
-                if (!allowedUrl(url)) return ToolResult.error("blocked_url", "Refusing to open $url: the agent browser only allows public http(s) URLs; file://, loopback and private/link-local addresses are blocked.")
+                if (!urlTargetSafe(url, checkDns = true)) return ToolResult.error("blocked_url", "Refusing to open $url: the agent browser only allows public http(s) URLs; file://, loopback and private/link-local addresses are blocked.")
                 val n = newNav()
                 withContext(Dispatchers.Main) { view().loadUrl(url) }
                 val loaded = awaitLoad(n)

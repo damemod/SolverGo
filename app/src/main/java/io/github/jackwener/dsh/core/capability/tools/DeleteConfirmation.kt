@@ -17,8 +17,13 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class DeleteConfirmation(private val ttlMs: Long = DEFAULT_TTL_MS) {
 
-    /** A snapshot of a file taken at probe time, to detect a swap before confirm. */
-    data class Identity(val size: Long, val modified: Long)
+    /**
+     * A snapshot of a target taken at probe time, to detect a swap before confirm.
+     * [dir] is part of the identity: a file replaced by a same-path folder (or the reverse) must be
+     * refused, otherwise confirm would recursively delete a folder the user never saw in the list.
+     * Default false keeps older callers/tests source-compatible.
+     */
+    data class Identity(val size: Long, val modified: Long, val dir: Boolean = false)
 
     data class Entry(
         val token: String,

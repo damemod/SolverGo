@@ -27,19 +27,19 @@ class ApprovalArgsBindingTest {
         assertFalse(b.verify("s", "c", json("""{"path":"/sdcard/b"}""")))
     }
 
-    @Test fun `verification consumes the record once`() {
+    @Test fun `verification consumes the record once and refuses replay`() {
         val b = ApprovalArgsBinding()
         b.record("s", "c", """{"a":1}""")
         assertTrue(b.verify("s", "c", json("""{"a":1}""")))
-        // Record is gone: a second verify takes the "no app-side record" path.
-        assertTrue(b.verify("s", "c", json("""{"a":999}""")))
+        // Replay of the same (session, call) is now a settled key: fail closed.
+        assertFalse(b.verify("s", "c", json("""{"a":999}""")))
     }
 
     @Test fun `a failed verification also burns the record`() {
         val b = ApprovalArgsBinding()
         b.record("s", "c", """{"a":1}""")
         assertFalse(b.verify("s", "c", json("""{"a":2}"""))) // drift refused
-        assertTrue(b.verify("s", "c", json("""{"a":2}"""))) // record already consumed
+        assertFalse(b.verify("s", "c", json("""{"a":2}"""))) // replay refused
     }
 
     @Test fun `canonical form ignores object key order but not array order`() {
@@ -60,11 +60,11 @@ class ApprovalArgsBindingTest {
         assertFalse(bad.verify("s", "c", json("""{"a":1}""")))
     }
 
-    @Test fun `discard drops the record`() {
+    @Test fun `discard refuses a replay of the rejected call`() {
         val b = ApprovalArgsBinding()
         b.record("s", "c", """{"a":1}""")
         b.discard("s", "c")
-        assertTrue(b.verify("s", "c", json("""{"a":2}""")))
+        assertFalse(b.verify("s", "c", json("""{"a":2}""")))
     }
 
     @Test fun `a record cannot be consumed from another session or call`() {

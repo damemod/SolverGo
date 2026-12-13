@@ -436,10 +436,17 @@ class FileTools @Inject constructor(@ApplicationContext private val context: Con
                     val shell = viaShell(f)
                     // Register every deletable path (ordinary storage AND Shizuku private dirs) so the
                     // two-stage gate does not regress private-directory deletion. Snapshot identity
-                    // (size + modified) only for ordinary paths: File.length() is not reliable for a
-                    // shell-only path, so confirm skips the identity check there (it re-resolves via shell).
+                    // (size + modified + type) for BOTH kinds: a file→folder swap at the same path
+                    // must be caught at confirm (otherwise confirm recursively deletes a new folder).
+                    // For a shell-only path the shell user's fsStat is authoritative (File.length()
+                    // from the app process is not reliable there).
                     canonical += path
-                    if (!shell) identity[path] = DeleteConfirmation.Identity(f.length(), f.lastModified())
+                    if (shell) {
+                        val row = shell().fsStat(path)?.let { ShellFiles.parseRow(it) }
+                        if (row != null) identity[path] = DeleteConfirmation.Identity(row.size, row.mtime, row.dir)
+                    } else {
+                        identity[path] = DeleteConfirmation.Identity(f.length(), f.lastModified(), f.isDirectory)
+                    }
                     val size = if (f.exists() && !f.isDirectory) f.length() else 0L
                     "${f.describe()}${if (shell) " (via Shizuku)" else ""}  size=$size"
                 }
@@ -472,11 +479,19 @@ class FileTools @Inject constructor(@ApplicationContext private val context: Con
                 ToolResult.text(canonical.map { path ->
                     val f = File(path)
                     val snap = entry.identity[path]
-                    // Reject a swap: same path but different size/modified since the probe.
-                    if (snap != null && f.exists() && !f.isDirectory &&
-                        (f.length() != snap.size || f.lastModified() != snap.modified))
+                    if (viaShell(f)) {
+                        // Shizuku path: the shell user's view is authoritative; re-stat and compare
+                        // the same (size, mtime, type) snapshot taken at probe time.
+                        val row = shell().fsStat(path)?.let { ShellFiles.parseRow(it) }
+                        if (snap != null && (row == null || row.size != snap.size || row.mtime != snap.modified || row.dir != snap.dir))
+                            return@map "refused: ${f.path} (changed since probe: re-run file_delete_probe)"
+                        return@map shell().fsDelete(f.path) + " (via Shizuku)"
+                    }
+                    // Ordinary path: reject a swap — same path but a different type, size or mtime
+                    // since the probe. A file replaced by a directory must never be deleted here.
+                    if (snap != null && (!f.exists() || f.isDirectory != snap.dir ||
+                        (f.length() != snap.size || f.lastModified() != snap.modified)))
                         return@map "refused: ${f.path} (changed since probe: re-run file_delete_probe)"
-                    if (viaShell(f)) return@map shell().fsDelete(f.path) + " (via Shizuku)"
                     when {
                         path == rootPath || rootPath.startsWith("$path/") || f.parentFile?.canonicalPath == "/storage" || path == "/storage" ->
                             "refused: ${f.path} (storage or volume root)"
