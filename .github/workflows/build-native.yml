@@ -78,7 +78,7 @@ jobs:
           curl -fsSL --retry 3 -o "$WORK/ndk.zip" \
             "https://dl.google.com/android/repository/${NDK_ZIP}"
           unzip -q "$WORK/ndk.zip" -d "$WORK"
-          mv "$WORK/android-ndk-r29" "$NDK"
+          # 解压产物已直接落在 $NDK（同路径），mv 源=目标会触发 "cannot move to a subdirectory of itself"（run 49128392631 实测）。
           [ -d "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" ] || { echo "::error::NDK sysroot 缺失"; exit 1; }
           echo "NDK=$NDK"
 
