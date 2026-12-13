@@ -1039,6 +1039,7 @@
     <string name="adb_lifecycle_title">生命周期</string>
     <string name="adb_auto_close">空闲后自动断开无线调试</string>
     <string name="adb_silent_reconnect">AI 静默重连（无需手动点连接）</string>
+    <string name="adb_close_wifi_without_conn">空闲时始终关闭系统无线调试</string>
     <string name="adb_idle_minutes">空闲时长</string>
     <string name="adb_idle_minutes_value">%1$d 分钟</string>
     <string name="adb_always_on_hint">「不断开」模式下，连接与无线调试会一直保持。</string>

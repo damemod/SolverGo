@@ -92,6 +92,7 @@ fun LocalAdbCard(modifier: Modifier = Modifier) {
     // P1-7 A: adbd lifecycle policy knobs (device-level, read on each composition).
     var autoClose by remember { mutableStateOf(adb.isAutoClose) }
     var silentReconnect by remember { mutableStateOf(adb.isSilentReconnect) }
+    var closeWifiWithoutConnection by remember { mutableStateOf(adb.isCloseWifiWithoutConnection) }
     var idleMinutes by remember { mutableIntStateOf(adb.idleMinutesSetting) }
     var idleMenuOpen by remember { mutableStateOf(false) }
     fun openDevOptions() { runCatching { context.startActivity(wirelessDebuggingIntent()) } }
@@ -158,6 +159,12 @@ fun LocalAdbCard(modifier: Modifier = Modifier) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.adb_silent_reconnect), Modifier.weight(1f), style = DshType.xs13, color = c.labelPrimary)
                     DSwitch(checked = silentReconnect, onChange = { v -> silentReconnect = v; adb.setSilentReconnect(v) })
+                }
+                // 空闲关 WiFi 的连接绑定子开关：关闭后 DSH 只在自己仍持有连接时才关系统无线调试，
+                // 避免误伤后来为其他调试客户端开启的 adbd 端口。
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.adb_close_wifi_without_conn), Modifier.weight(1f), style = DshType.xs13, color = c.labelPrimary)
+                    DSwitch(checked = closeWifiWithoutConnection, onChange = { v -> closeWifiWithoutConnection = v; adb.setCloseWifiWithoutConnection(v) })
                 }
             }
         }
