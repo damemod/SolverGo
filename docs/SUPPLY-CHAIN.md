@@ -48,3 +48,21 @@ python3 tools/verify-supply-chain.py --tarball toolchains/tmp/<native-tag>.tar.g
 ## 逃生口
 
 `native/prebuilt.sh` 支持 `SKIP_PIN=1` 跳过 native 归档校验，仅用于有意更新 pin 的本地操作；CI 不设置它。
+
+## librg.so 的种子来源
+
+`librg.so` 是上游 ripgrep 的 aarch64 二进制，本仓不构建（`native/README.md:14`），作为已 pin
+的种子引入。落位与校验统一由 `tools/fetch-librg.py` 实现：
+
+- 默认：从 `native_tag` 指向的归档提取 `arm64-v8a/librg.so`，归档外层先按 `native_tarball_sha256`
+  校验。该副本本就在归档内（`prebuilt.sh:43-44` 把它并入 `SHA256SUMS`）。
+- 可选：`--url` 指定上游二进制，走同一个 `lib.librg.so` pin 校验。
+
+两条来源共用同一校验点：来源不构成信任依据，字节才是。之所以保留 `--url`，是因为归档名由
+`prebuilt.sh key` 从 native 输入派生；改动 native 输入后新 tag 尚无 release，此时只有 URL 能打破
+「重建需要已有产物」的循环依赖。决策与未验证项见
+`docs/ADR-native-bootstrap-and-librg-seed.md`。
+
+CI 探针：`python tools/test_fetch_librg.py`（不联网，覆盖 fail-closed、缺 pin、被篡改归档、
+符号链接成员、成功路径原子性，以及 workflow 接线不重复实现该逻辑）。
+
