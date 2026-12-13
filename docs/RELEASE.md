@@ -37,10 +37,10 @@ DSH-Android 只通过 GitHub Releases 分发。App 内更新（`core/update/`）
 7. **刷新 jsDelivr 缓存**（`@main` 的文件会被缓存几个小时）：
 
    ```bash
-   curl -s https://purge.jsdelivr.net/gh/jackwener/DSH-Android@main/update/latest.json
+   curl -s https://purge.jsdelivr.net/gh/damemod/SolverGo@main/update/latest.json
    ```
 
-8. **验证**：`curl -sL https://github.com/jackwener/DSH-Android/releases/latest/download/update.json` 能拿到新清单；在装着上一个版本的手机上，设置 → 关于 → 检查更新，应当提示新版本，下载、校验并安装成功。
+8. **验证**：`curl -sL https://github.com/damemod/SolverGo/releases/latest/download/update.json` 能拿到新清单；在装着上一个版本的手机上，设置 → 关于 → 检查更新，应当提示新版本，下载、校验并安装成功。
 
 ## 约定
 

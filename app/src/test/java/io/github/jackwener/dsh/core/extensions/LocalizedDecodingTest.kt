@@ -104,7 +104,7 @@ class LocalizedDecodingTest {
     }
 
     @Test fun `curated index URL moved and legacy lists migrate`() {
-        assertEquals("https://cdn.jsdelivr.net/gh/jackwener/DSH-Android@main/plugins/index.json", MarketIndex.CURATED_URL)
+        assertEquals("https://cdn.jsdelivr.net/gh/damemod/SolverGo@main/plugins/index.json", MarketIndex.CURATED_URL)
         val old = MarketIndex.LEGACY_CURATED_URLS.single()
         assertTrue(old.contains("DeepseekHarness-Android"))
         assertTrue(MarketIndex.isCurated(old)); assertTrue(MarketIndex.isCurated(MarketIndex.CURATED_URL)); assertFalse(MarketIndex.isCurated("https://x/i.json"))

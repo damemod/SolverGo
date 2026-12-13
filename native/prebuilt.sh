@@ -17,7 +17,7 @@ WORK="${WORK:-$(cd "$REPO/.." && pwd)/toolchains}"
 OUT="${OUT:-$WORK/out/arm64-v8a}"
 JNI_DIR="${JNI_DIR:-$WORK/out/jniLibs}"
 ABI=arm64-v8a
-GH_REPO="${GH_REPO:-jackwener/DSH-Android}"
+GH_REPO="${GH_REPO:-damemod/SolverGo}"
 
 key() {
   local v; v="$(sed -n 's/^NODE_VERSION=//p' "$HERE/build.sh")"
@@ -57,6 +57,27 @@ fetch() {
   local dl="$WORK/tmp/fetch-$tag"; rm -rf "$dl"; mkdir -p "$dl"
   gh release download "$tag" --repo "$GH_REPO" --pattern "$tag.tar.gz" --dir "$dl" \
     || { echo "no prebuilt release $tag — run native/build.sh, then native/prebuilt.sh publish" >&2; exit 2; }
+
+  # Integrity gate: verify the tarball against the pin committed in this repo before using
+  # anything inside it. The tarball's own SHA256SUMS travels with the archive, so the lock
+  # value provides an independent check. Set SKIP_PIN=1 only for an intentional pin bump
+  # (see docs/SUPPLY-CHAIN.md); CI never sets it.
+  local lock="$REPO/supply-chain.lock"
+  if [[ "${SKIP_PIN:-0}" != "1" ]]; then
+    [[ -f "$lock" ]] || { echo "missing $lock (required for native pin verification)" >&2; exit 3; }
+    local expected_tag expected_sha got
+    expected_tag="$(sed -n 's/^native_tag=//p' "$lock" | head -1)"
+    expected_sha="$(sed -n 's/^native_tarball_sha256=//p' "$lock" | head -1)"
+    [[ "$tag" == "$expected_tag" ]] \
+      || { echo "native tag $tag != lock $expected_tag (audit + regenerate supply-chain.lock)" >&2; exit 3; }
+    got="$(sha256sum "$dl/$tag.tar.gz" | cut -d' ' -f1)"
+    [[ "$got" == "$expected_sha" ]] \
+      || { echo "native tarball sha256 $got != lock $expected_sha (hash mismatch, stop)" >&2; exit 3; }
+    echo "native pin OK ($tag, $got)"
+  else
+    echo "WARNING: SKIP_PIN=1, native tarball pin verification skipped" >&2
+  fi
+
   tar -C "$dl" -xzf "$dl/$tag.tar.gz"
   (cd "$dl" && sha256sum -c --quiet SHA256SUMS)
   mkdir -p "$JNI_DIR/$ABI"

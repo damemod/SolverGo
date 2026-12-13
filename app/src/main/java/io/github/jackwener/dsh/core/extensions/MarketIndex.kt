@@ -23,7 +23,7 @@ object MarketIndex {
      * fetches it (and every GitHub-hosted index) from the first of its equivalent CDNs that answers
      * (js/packages/plugin-extensions/fetch-sources.js); the app never fetches an index itself.
      */
-    const val CURATED_URL = "https://cdn.jsdelivr.net/gh/jackwener/DSH-Android@main/plugins/index.json"
+    const val CURATED_URL = "https://cdn.jsdelivr.net/gh/damemod/SolverGo@main/plugins/index.json"
 
     /** Former addresses of [CURATED_URL] (the repository was jackwener/DeepseekHarness-Android); the engine migrates stored lists. */
     val LEGACY_CURATED_URLS = listOf("https://cdn.jsdelivr.net/gh/jackwener/DeepseekHarness-Android@main/plugins/index.json")

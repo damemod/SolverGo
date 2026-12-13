@@ -1,0 +1,85 @@
+name: 一键重算供应链锁
+
+# 供应链 pin 的更新入口。上游 native / 引擎 / 补丁更新后，人工触发本 workflow：
+# 1. 下载并校验新 native tarball
+# 2. 从当前源码 + 新 tarball 重算 supply-chain.lock
+# 3. 开一个 PR，展示 lock 的 diff
+# 本 workflow 只产出 PR，不自动合并 —— 需手动审阅后合并。
+
+on:
+  workflow_dispatch:
+    inputs:
+      native_tag:
+        description: '要锁定的 native tag（留空 = 由 native/prebuilt.sh key 从源码自动算）'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出源码
+        uses: 11bd71901bbe5b1630ceea73d27597364c9af683 # actions/checkout@v4.2.2
+
+      - name: 准备 Python 3
+        uses: a26af69be951a213d495a4c3e4e4022e16d87065 # actions/setup-python@v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: 确定并下载 native tarball
+        env:
+          INPUT_TAG: ${{ github.event.inputs.native_tag }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$(bash native/prebuilt.sh key)}"
+          # 输入校验：tag 只允许 [A-Za-z0-9._+-]，拒绝 ../ 等路径穿越或 shell 元字符。
+          if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]*$'; then
+            echo "::error::非法 native_tag: $TAG"
+            exit 1
+          fi
+          echo "native tag: $TAG"
+          echo "NATIVE_TAG=$TAG" >> "$GITHUB_ENV"
+          mkdir -p toolchains/tmp
+          URL="https://github.com/jackwener/DSH-Android/releases/download/$TAG/$TAG.tar.gz"
+          echo "downloading $URL"
+          curl -fsSL --retry 3 -o "toolchains/tmp/$TAG.tar.gz" "$URL"
+          echo "downloaded sha256: $(sha256sum "toolchains/tmp/$TAG.tar.gz" | cut -d' ' -f1)"
+
+      - name: 重算 supply-chain.lock
+        run: |
+          set -euo pipefail
+          python3 tools/gen-supply-chain-lock.py --tarball "toolchains/tmp/${NATIVE_TAG}.tar.gz"
+          python3 tools/verify-supply-chain.py --tarball "toolchains/tmp/${NATIVE_TAG}.tar.gz"
+
+      - name: 展示 diff 并开 PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "===== supply-chain.lock diff ====="
+          git --no-pager diff -- supply-chain.lock
+          echo "=================================="
+          if git diff --quiet -- supply-chain.lock; then
+            echo "lock 无变化，无需 PR"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          BRANCH="bump/supply-chain-${NATIVE_TAG}"
+          git checkout -b "$BRANCH"
+          git add supply-chain.lock
+          git commit -m "chore: bump supply-chain.lock to ${NATIVE_TAG}"
+          git push origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" \
+            --title "供应链 pin 更新: ${NATIVE_TAG}" \
+            --body "一键重算产生，请手动审阅以下 diff 后再合并：
+          - native_tag / native_tarball_sha256
+          - lib.*
+          - engine_dsh_*
+          - patch.*
+          合并后门禁将按新值执行。"

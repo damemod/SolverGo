@@ -13,3 +13,7 @@ node_modules/
 secrets/
 app/schemas/
 /toolchains
+*.p1a7bak
+*.p1c7bak
+__pycache__/
+*.pyc
