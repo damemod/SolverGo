@@ -8,6 +8,8 @@ name: 构建签名 Release APK
 # - 构建后 always 清理密钥文件；日志不回显任何密码；验签只输出证书指纹
 # - 缓存 key 含 lock 文件哈希，且恢复缓存后仍跑门禁（缓存内容不符会被门禁拦截）
 # - 手工触发或打 v* tag 才运行，PR 不触发（避免外部代码触碰签名流程）
+# - 构建与发布分离：本 workflow 只构建+上传 artifact，不建公开 Release、不回写 main；
+#   发布/更新说明由人按 docs/RELEASE.md 确认后执行（人签字是安全边界）。
 
 on:
   workflow_dispatch:
@@ -118,12 +120,12 @@ jobs:
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
           echo "apk=$APK"
-          # 首次可从这里复制指纹填入 Secret RELEASE_SIGNER_SHA256；publish job 始终强制校验。
+          # 首次可从这里复制指纹填入 Secret RELEASE_SIGNER_SHA256；发布时人工按 docs/RELEASE.md 校验。
           echo "===== 本产物证书 SHA256（供首次配置 Secret）====="
           keytool -printcert -jarfile "$APK" | grep -i 'SHA256:'
           ACTUAL="$(keytool -printcert -jarfile "$APK" | grep -i 'SHA256:' | head -1 | tr -d ' \t' | cut -d: -f2- | tr -d ':' | tr 'A-Z' 'a-z')"
           if [ -z "$EXPECTED_SIGNER" ]; then
-            echo "::warning::未配置 Secret RELEASE_SIGNER_SHA256，构建阶段跳过比对（publish job 会强制校验）。指纹见上方。"
+            echo "::warning::未配置 Secret RELEASE_SIGNER_SHA256，构建阶段跳过比对（发布时人工按 docs/RELEASE.md 校验）。指纹见上方。"
             exit 0
           fi
           EXPECT="$(echo "$EXPECTED_SIGNER" | tr -d ' \t:' | tr 'A-Z' 'a-z')"
@@ -135,67 +137,22 @@ jobs:
         run: |
           rm -f "$GITHUB_WORKSPACE/app/release.jks" "$HOME/.gradle/gradle.properties"
 
-      - name: 上传 APK
+      - name: 汇总产物并生成校验和
+        # SBOM 是 npm-lockfile 清单（tools/gen-sbom.py 已显式标注 scope），不是最终 engine.zip 的产物清单。
+        # 发布说明（zh/en）由发布者按 docs/RELEASE.md 提供；本 workflow 不生成 update.json，
+        # 避免空 notes 覆盖 update/latest.json 而使 committedManifestIsValid 测试在后续构建中失败。
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/dist/"
+          python3 tools/gen-sbom.py > "$GITHUB_WORKSPACE/dist/sbom.json"
+          (cd "$GITHUB_WORKSPACE/dist" && sha256sum *.apk sbom.json > SHA256SUMS && cat SHA256SUMS)
+
+      - name: 上传构建产物（供人工发布）
+        # 构建与发布分离：这里只上传 CI artifacts。创建公开 Release、生成 update.json、
+        # 回写 update/latest.json 都由发布者按 docs/RELEASE.md 人工确认后执行：
+        # 人签字发布是安全边界，workflow 不提权写 Release / 不回写 main（避免非快进推送覆盖并发提交）。
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: solvergo-release
-          path: app/build/outputs/apk/release/*.apk
+          path: dist/*
           if-no-files-found: error
-
-  # 仅打 v* tag 时发布：构建 job 只读，发布 job 才提权写 Release / 回写 latest.json。
-  # update.json 的签名证书指纹来自 Secret 并强制校验，避免误发 debug 签名产物。
-  publish:
-    needs: release
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    steps:
-      - name: 检出源码
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 0
-
-      - name: 下载 APK 产物
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: solvergo-release
-          path: dist
-
-      - name: 生成软件物料清单（SBOM）
-        run: python3 tools/gen-sbom.py > dist/sbom.json
-
-      - name: 生成更新清单（校验签名证书）
-        env:
-          EXPECTED_SIGNER: ${{ secrets.RELEASE_SIGNER_SHA256 }}
-        run: |
-          test -n "$EXPECTED_SIGNER" || { echo "::error::缺少 Secret RELEASE_SIGNER_SHA256（发布证书 SHA-256）"; exit 1; }
-          APK="$(ls dist/*.apk | head -1)"
-          python3 tools/make-update-manifest.py "$APK" \
-            --tag "$GITHUB_REF_NAME" \
-            --expect-signer "$EXPECTED_SIGNER" \
-            -o dist/update.json
-
-      - name: 生成校验和清单
-        run: |
-          cd dist
-          sha256sum *.apk update.json sbom.json > SHA256SUMS
-          cat SHA256SUMS
-
-      - name: 创建 Release 并上传产物
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" \
-            dist/*.apk dist/update.json dist/sbom.json dist/SHA256SUMS \
-            --verify-tag --generate-notes
-
-      - name: 回写仓库内 latest.json
-        run: |
-          cp dist/update.json update/latest.json
-          git config user.name 'damemod'
-          git config user.email '85817502+damemod@users.noreply.github.com'
-          git add update/latest.json
-          git diff --cached --quiet || git commit -m 'chore: refresh update/latest.json for release'
-          git push origin HEAD:main

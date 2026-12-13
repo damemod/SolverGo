@@ -45,7 +45,7 @@ jobs:
           echo "native tag: $TAG"
           echo "NATIVE_TAG=$TAG" >> "$GITHUB_ENV"
           mkdir -p toolchains/tmp
-          URL="https://github.com/jackwener/DSH-Android/releases/download/$TAG/$TAG.tar.gz"
+          URL="https://github.com/damemod/SolverGo/releases/download/$TAG/$TAG.tar.gz"
           echo "downloading $URL"
           curl -fsSL --retry 3 -o "toolchains/tmp/$TAG.tar.gz" "$URL"
           echo "downloaded sha256: $(sha256sum "toolchains/tmp/$TAG.tar.gz" | cut -d' ' -f1)"
@@ -70,7 +70,9 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          BRANCH="bump/supply-chain-${NATIVE_TAG}"
+          # Include the run id so re-running this workflow for the same tag does not collide
+          # with an existing branch/PR from a previous run.
+          BRANCH="bump/supply-chain-${NATIVE_TAG}-${GITHUB_RUN_ID}"
           git checkout -b "$BRANCH"
           git add supply-chain.lock
           git commit -m "chore: bump supply-chain.lock to ${NATIVE_TAG}"

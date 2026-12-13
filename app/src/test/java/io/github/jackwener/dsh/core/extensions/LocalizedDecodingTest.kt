@@ -105,11 +105,14 @@ class LocalizedDecodingTest {
 
     @Test fun `curated index URL moved and legacy lists migrate`() {
         assertEquals("https://cdn.jsdelivr.net/gh/damemod/SolverGo@main/plugins/index.json", MarketIndex.CURATED_URL)
-        val old = MarketIndex.LEGACY_CURATED_URLS.single()
-        assertTrue(old.contains("DeepseekHarness-Android"))
-        assertTrue(MarketIndex.isCurated(old)); assertTrue(MarketIndex.isCurated(MarketIndex.CURATED_URL)); assertFalse(MarketIndex.isCurated("https://x/i.json"))
-        assertEquals(listOf("https://x/i.json", MarketIndex.CURATED_URL), MarketIndex.migrateIndexes(listOf("https://x/i.json", old, MarketIndex.CURATED_URL)))
-        assertEquals(listOf(MarketIndex.CURATED_URL), MarketIndex.migrateIndexes(listOf(old)))
+        val legacy = MarketIndex.LEGACY_CURATED_URLS
+        assertTrue(legacy.size == 2)
+        assertTrue(legacy[0].contains("DeepseekHarness-Android"))
+        assertTrue(legacy[1].contains("jackwener/DSH-Android"))
+        assertTrue(legacy.all { MarketIndex.isCurated(it) }); assertTrue(MarketIndex.isCurated(MarketIndex.CURATED_URL)); assertFalse(MarketIndex.isCurated("https://x/i.json"))
+        assertEquals(listOf("https://x/i.json", MarketIndex.CURATED_URL), MarketIndex.migrateIndexes(listOf("https://x/i.json", legacy[0], legacy[1], MarketIndex.CURATED_URL)))
+        assertEquals(listOf(MarketIndex.CURATED_URL), MarketIndex.migrateIndexes(legacy))
+        assertEquals(listOf(MarketIndex.CURATED_URL), MarketIndex.migrateIndexes(listOf(legacy[1])))
     }
 
     @Test fun `engine node options lengthen the happy-eyeballs attempt timeout`() {

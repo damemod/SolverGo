@@ -75,6 +75,9 @@ def main():
             errors.append(f"patch {name}: lock {expected[:16]} != file {actual_patches[name][:16]}" + hint)
 
     # 2. engine dsh version + integrity
+    # Fail closed: a missing required pin is an error, not a silent skip. A pin can only be
+    # legitimately absent before the very first lock is generated; CI always runs on a committed
+    # lock, so refusing to compare hides nothing and catches truncated/corrupt locks.
     engine_lock = ROOT / "js" / "engine" / "package-lock.json"
     if engine_lock.is_file():
         data = json.loads(engine_lock.read_text(encoding="utf-8"))
@@ -82,17 +85,26 @@ def main():
         for key, actual in (("engine_dsh_version", dsh.get("version")),
                             ("engine_dsh_integrity", dsh.get("integrity"))):
             expected = pins.get(key)
-            if expected and actual != expected:
+            if not expected:
+                errors.append(f"missing required pin {key} in {LOCK}" + hint)
+            elif actual != expected:
                 errors.append(f"{key}: lock {expected[:40]} != lockfile {str(actual)[:40]}" + hint)
     else:
         errors.append(f"missing {engine_lock}" + hint)
 
-    # 3. native tarball (if present)
-    if a.tarball and os.path.isfile(a.tarball):
-        actual = sha256_file(a.tarball)
-        expected = pins.get("native_tarball_sha256")
-        if expected and actual != expected:
-            errors.append(f"native tarball: lock {expected[:16]} != file {actual[:16]} (hash mismatch, stop)" + hint)
+    # 3. native tarball
+    # When --tarball is explicitly given, a missing file or missing pin is an error: the caller
+    # asked for that file to be verified, so skipping it silently would defeat the gate.
+    if a.tarball:
+        if not os.path.isfile(a.tarball):
+            errors.append(f"--tarball given but file not found: {a.tarball}")
+        else:
+            actual = sha256_file(a.tarball)
+            expected = pins.get("native_tarball_sha256")
+            if not expected:
+                errors.append(f"missing required pin native_tarball_sha256 in {LOCK}" + hint)
+            elif actual != expected:
+                errors.append(f"native tarball: lock {expected[:16]} != file {actual[:16]} (hash mismatch, stop)" + hint)
 
     # 4. unpacked native libs (if present)
     jni = Path(a.jni_dir)

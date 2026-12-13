@@ -1,0 +1,119 @@
+name: 自产 native 预编译库
+
+# 全链路自产：在本仓 CI 上从源码构建 Node 24 / JNI / addons，打包为 tarball 并发布为
+# prebuilt release（native tag），供 build-release.yml 的 `native/prebuilt.sh fetch` 消费。
+# 不依赖旧仓 jackwener/DSH-Android 的任何 release 资产。
+#
+# 安全约束（不可协商）：
+# - 所有 uses 固定到 commit SHA
+# - librg.so 是上游 ripgrep 的 aarch64 二进制（本仓不构建，native/README.md:14），由发布者
+#   通过 librg_url 提供；下载后按 supply-chain.lock 的 lib.librg.so pin 校验，不符即停止
+# - tarball 的 SHA-256 与 tag 在日志输出：发布者须据此人工更新 supply-chain.lock
+#   （gen-supply-chain-lock.py）并提交，build-release.yml 的 fetch 门禁才会放行
+# - 只发 prerelease 技术产物（native tag），不碰面向用户的 APK Release 与 update/latest.json
+#
+# 未验证假设（须首次真实触发确认，见 docs/SUPPLY-CHAIN.md）：
+# - ubuntu-24.04-arm 为 aarch64 host（native/README.md:77 要求 Linux aarch64 + clang19）
+# - NDK r29 host 二进制是 x86_64，但 build.sh 只用其 sysroot/lib 数据文件 + host clang
+#   （native/README.md:80-84 的设计），故 arm64 host + x86_64 NDK zip 可用
+# - 全量 libnode 构建需数小时（native/README.md:58），timeout 上限 6h
+
+on:
+  workflow_dispatch:
+    inputs:
+      librg_url:
+        description: '上游 ripgrep aarch64 二进制 URL（librg.so 来源；本仓不构建它）'
+        required: true
+        type: string
+
+permissions:
+  contents: write # 仅发布 native tarball release 需要；不触碰 APK Release
+
+jobs:
+  build-native:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    env:
+      WORK: ${{ github.workspace }}/toolchains
+      NDK: ${{ github.workspace }}/toolchains/android-ndk-r29
+      OUT: ${{ github.workspace }}/toolchains/out/arm64-v8a
+      JNI_DIR: ${{ github.workspace }}/toolchains/out/jniLibs
+      GH_REPO: damemod/SolverGo
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: 准备构建工具
+        # build.sh host 要求 clang/clang++ 19 + ld.lld + llvm-ar/strip/readelf/nm + ninja
+        # (native/README.md:56)。arm64 runner 自带 apt，安装固定大版本避免漂移。
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-19 lld-19 llvm-19 ninja-build patch xz-utils unzip curl python3
+          for t in clang-19 clang++-19 llvm-strip-19 llvm-readelf-19 llvm-nm-19 llvm-ar-19 llvm-ranlib-19; do
+            command -v "$t" >/dev/null || { echo "::error::缺少构建工具 $t"; exit 1; }
+          done
+          clang-19 --version | head -1
+
+      - name: 下载 Android NDK r29
+        # NDK 只有 x86_64 host 包；build.sh 默认 USE_NDK_CLANG=0，用 host clang-19 +
+        # NDK 的 sysroot 与 lib/linux 数据文件（native/README.md:80-84），不需执行 NDK clang。
+        run: |
+          set -euo pipefail
+          NDK_VERSION="29.0.14206865" # native/README.md:79
+          mkdir -p "$WORK"
+          curl -fsSL --retry 3 -o "$WORK/ndk.zip" \
+            "https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip"
+          unzip -q "$WORK/ndk.zip" -d "$WORK"
+          mv "$WORK/android-ndk-${NDK_VERSION}" "$NDK"
+          [ -d "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" ] || { echo "::error::NDK sysroot 缺失"; exit 1; }
+          echo "NDK=$NDK"
+
+      - name: 确定 native tag 并校验 librg.so 来源
+        env:
+          LIBRG_URL: ${{ inputs.librg_url }}
+        run: |
+          set -euo pipefail
+          TAG="$(bash native/prebuilt.sh key)"
+          echo "NATIVE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "native tag: $TAG"
+          # librg.so 由发布者提供上游 ripgrep aarch64 二进制；按 lock pin 校验，防止来源污染。
+          EXPECTED="$(sed -n 's/^lib.librg.so=//p' supply-chain.lock | head -1)"
+          [ -n "$EXPECTED" ] || { echo "::error::supply-chain.lock 缺少 lib.librg.so pin"; exit 1; }
+          mkdir -p "$JNI_DIR/arm64-v8a"
+          curl -fsSL --retry 3 -o "$JNI_DIR/arm64-v8a/librg.so" "$LIBRG_URL"
+          GOT="$(sha256sum "$JNI_DIR/arm64-v8a/librg.so" | cut -d' ' -f1)"
+          [ "$GOT" = "$EXPECTED" ] || { echo "::error::librg.so sha256 $GOT != lock $EXPECTED（来源不符，停止）"; exit 1; }
+          echo "librg.so pin OK ($GOT)"
+
+      - name: 从源码构建 native
+        # PATH 上显式固定 llvm 工具的 19 版本名（build.sh 调用 llvm-ar/strip/readelf/nm 等无后缀名）。
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK/bin"
+          for pair in llvm-strip:llvm-strip-19 llvm-readelf:llvm-readelf-19 llvm-nm:llvm-nm-19 \
+                      llvm-ar:llvm-ar-19 llvm-ranlib:llvm-ranlib-19 ld.lld:ld.lld-19; do
+            ln -sf "$(command -v "${pair#*:}")" "$WORK/bin/${pair%%:*}"
+          done
+          export PATH="$WORK/bin:$PATH"
+          export HOST_CC=clang-19 HOST_CXX=clang++-19
+          bash native/build.sh
+
+      - name: 打包并校验 tarball
+        run: |
+          set -euo pipefail
+          TARBALL="$(bash native/prebuilt.sh package)"
+          SHA="$(sha256sum "$TARBALL" | cut -d' ' -f1)"
+          echo "tarball=$TARBALL"
+          echo "tarball_sha256=$SHA"
+          echo "=== 发布者须据此更新 supply-chain.lock（native_tag / native_tarball_sha256 / lib.*）==="
+          tar -tzf "$TARBALL" | head -20
+
+      - name: 发布 native tarball release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::缺少 GH_TOKEN"; exit 1; }
+          bash native/prebuilt.sh publish
+          echo "native tarball release 已发布：${{ env.NATIVE_TAG }}"

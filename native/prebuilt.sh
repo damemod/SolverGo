@@ -79,6 +79,22 @@ fetch() {
   fi
 
   tar -C "$dl" -xzf "$dl/$tag.tar.gz"
+  # The archive's own SHA256SUMS is self-attested (travels with the payload). Independently
+  # verify every unpacked library against the lib.* pins committed in supply-chain.lock, so a
+  # tarball whose SHA256SUMS was forged together with its bytes cannot pass.
+  if [[ "${SKIP_PIN:-0}" != "1" ]]; then
+    local name expected got libs=0
+    while IFS='=' read -r key expected; do
+      [[ "$key" == lib.* ]] || continue
+      name="${key#lib.}"
+      [[ -f "$dl/$ABI/$name" ]] || { echo "pinned lib $name missing from tarball" >&2; exit 3; }
+      got="$(sha256sum "$dl/$ABI/$name" | cut -d' ' -f1)"
+      [[ "$got" == "$expected" ]] || { echo "lib $name sha256 $got != lock $expected (stop)" >&2; exit 3; }
+      libs=$((libs + 1))
+    done < "$lock"
+    [[ "$libs" -gt 0 ]] || { echo "no lib.* pins found in $lock (stop)" >&2; exit 3; }
+    echo "lib.* pin OK ($libs libraries)"
+  fi
   (cd "$dl" && sha256sum -c --quiet SHA256SUMS)
   mkdir -p "$JNI_DIR/$ABI"
   rm -f "$JNI_DIR/$ABI"/*.so

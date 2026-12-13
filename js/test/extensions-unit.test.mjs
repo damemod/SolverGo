@@ -341,9 +341,11 @@ test('index URLs: the curated index moved to damemod/SolverGo; stored lists are 
   assert.equal(CURATED_INDEX, 'https://cdn.jsdelivr.net/gh/damemod/SolverGo@main/plugins/index.json')
   assert.deepEqual(DEFAULT_INDEXES, [CURATED_INDEX])
   const old = 'https://cdn.jsdelivr.net/gh/jackwener/DeepseekHarness-Android@main/plugins/index.json'
+  const mid = 'https://cdn.jsdelivr.net/gh/jackwener/DSH-Android@main/plugins/index.json'
   const other = 'https://example.com/index.json'
-  assert.deepEqual(migrateIndexes([other, old]), { urls: [other, CURATED_INDEX], changed: true })
-  assert.deepEqual(migrateIndexes([old, CURATED_INDEX]), { urls: [CURATED_INDEX], changed: true })
+  assert.deepEqual(migrateIndexes([other, old, mid]), { urls: [other, CURATED_INDEX], changed: true })
+  assert.deepEqual(migrateIndexes([old, mid, CURATED_INDEX]), { urls: [CURATED_INDEX], changed: true })
+  assert.deepEqual(migrateIndexes([mid]), { urls: [CURATED_INDEX], changed: true })
   assert.deepEqual(migrateIndexes([CURATED_INDEX, other]), { urls: [CURATED_INDEX, other], changed: false })
   assert.deepEqual(migrateIndexes(undefined), { urls: undefined, changed: false })
 })

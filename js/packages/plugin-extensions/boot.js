@@ -121,8 +121,16 @@ export function settleSafeMode(state, installed) {
 /** The curated DSH-Android plugin index (format 1, dsh's plugin market). */
 export const CURATED_INDEX = 'https://cdn.jsdelivr.net/gh/damemod/SolverGo@main/plugins/index.json'
 export const DEFAULT_INDEXES = Object.freeze([CURATED_INDEX])
-/** Former addresses of the curated index (the repository was jackwener/DeepseekHarness-Android). */
-export const LEGACY_CURATED_INDEXES = Object.freeze(['https://cdn.jsdelivr.net/gh/jackwener/DeepseekHarness-Android@main/plugins/index.json'])
+/**
+ * Former addresses of the curated index, in migration order:
+ * jackwener/DeepseekHarness-Android → jackwener/DSH-Android → damemod/SolverGo.
+ * jackwener/DSH-Android is this checkout's direct upstream (`git remote -v`); that it served the
+ * same plugins/index.json is inferred from the rename chain, not verified online.
+ */
+export const LEGACY_CURATED_INDEXES = Object.freeze([
+  'https://cdn.jsdelivr.net/gh/jackwener/DeepseekHarness-Android@main/plugins/index.json',
+  'https://cdn.jsdelivr.net/gh/jackwener/DSH-Android@main/plugins/index.json',
+])
 
 /**
  * A stored index list with former curated addresses replaced by the current one (order kept,

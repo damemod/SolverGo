@@ -25,8 +25,16 @@ object MarketIndex {
      */
     const val CURATED_URL = "https://cdn.jsdelivr.net/gh/damemod/SolverGo@main/plugins/index.json"
 
-    /** Former addresses of [CURATED_URL] (the repository was jackwener/DeepseekHarness-Android); the engine migrates stored lists. */
-    val LEGACY_CURATED_URLS = listOf("https://cdn.jsdelivr.net/gh/jackwener/DeepseekHarness-Android@main/plugins/index.json")
+    /**
+     * Former addresses of [CURATED_URL], in migration order (DeepseekHarness-Android → DSH-Android
+     * → SolverGo): this repository was renamed once, then forked. The engine migrates stored lists.
+     * jackwener/DSH-Android is the direct upstream of this checkout (`git remote -v`); that it hosted
+     * this same plugins/index.json is inferred from the rename chain, not verified online.
+     */
+    val LEGACY_CURATED_URLS = listOf(
+        "https://cdn.jsdelivr.net/gh/jackwener/DeepseekHarness-Android@main/plugins/index.json",
+        "https://cdn.jsdelivr.net/gh/jackwener/DSH-Android@main/plugins/index.json",
+    )
 
     fun isCurated(url: String): Boolean = url == CURATED_URL || url in LEGACY_CURATED_URLS
 
