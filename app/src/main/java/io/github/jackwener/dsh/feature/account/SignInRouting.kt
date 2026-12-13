@@ -4,7 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import java.util.Base64
 
-/** What the Platform WebView does with a main-frame navigation (or a popup's first one). */
+/** What the Platform WebView does with a navigation, in any frame (a popup's first one included). */
 internal enum class WebNav {
     /** Load it in this WebView. */
     Load,
@@ -40,6 +40,18 @@ internal object SignInRouting {
         APP_SCHEME -> if (isCallback(uri)) WebNav.Returned else WebNav.Drop
         "intent" -> if (isCallbackIntent(uri.toString())) WebNav.Returned else WebNav.IntentUrl
         else -> WebNav.Outside
+    }
+
+    /**
+     * Where an `intent:` URL goes when no app takes it, as Chrome does: its `S.browser_fallback_url`
+     * (http(s) only, loaded in the WebView), else the store page of its `package`; null = nothing.
+     */
+    fun intentFallback(url: String): String? {
+        val intent = runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME) }.getOrNull() ?: return null
+        intent.getStringExtra("browser_fallback_url")
+            ?.takeIf { Uri.parse(it).scheme?.lowercase().let { s -> s == "http" || s == "https" } }
+            ?.let { return it }
+        return intent.`package`?.takeIf { it.isNotBlank() }?.let { "market://details?id=$it" }
     }
 
     /** `intent://account/login?…#Intent;scheme=dsh-android;package=…;end` (what the engine's completion page opens). */

@@ -451,6 +451,42 @@ started while the session is idle, which the app showed as the run ending; long 
   `app/notice { kind: "user_continue" }` and sends an app prompt (`[DSH] …`, do not repeat what succeeded); the
   continuation turn folds into the ended one. The nudge shows as a notice inside the turn.
 
+### 2.8 Plugin "/" commands — `session/query` (patch 25) and `android/ext/commands` (#100)
+
+A third-party plugin registers human commands in dsh's command registry (`ctx.commands.register({ name, description,
+input?: { hint }, handler })`, e.g. dsh-rewind's `/rewind`). dsh's own composers run a typed `/name …` line through
+the registry instead of sending it to the model; the phone does the same.
+
+- **Listing.** `android/ext/commands` → `{ commands: [{ name, description, hint?, plugin }] }` (plugin-extensions): the
+  global registrations whose Loader row belongs to a third-party bundle (js patch 19 `commands.ownerOf`), so dsh's own
+  commands (`compact`, `plan`, `goal`, `permission`, `feedback`, `export`) are never listed. The same list is pushed as
+  `android.ext.commands { commands }` after every boot and whenever the registry changes (debounced 200 ms). The app
+  keeps the last one (`ExtensionsStore.commands`) and asks again when the composer's "/" list opens on a running engine.
+  The list shows them after the app's own commands as `/name` with description, input hint and plugin; picking one
+  writes `/name ` (with a space when it takes input) into the draft.
+- **Running.** A sent draft whose first word is `/name` of a listed command (dsh's `parseCommand`: lowercase
+  `[a-z][a-z0-9_-]*`, then the end or whitespace; a name the last list lacks is checked with the engine first, starting
+  it if needed) goes to `session/query { sessionId, contentBlocks }` at once — not queued behind a running turn, never
+  steered — after the conversation's preset, mode, model and pending working directory, as for a prompt. Stock dsh's
+  `session/query` routes only `compact` / `permission` / `plan` / `goal`; **patch 25** routes any definition that is not
+  first-party as typed (`/name` + its raw input). The answer is `{ kind: 'command', execution: { commandId, result:
+  { kind: 'success' | 'error', text? } } }`; a handler that throws is a JSON-RPC error (dsh still logs its
+  `command/done` error). Everything else — an unknown `/word`, a path like `/sdcard/a.txt`, any other text — stays a
+  `session/prompt`. A computer's dsh (§5) has no `android/ext`: nothing is routed there.
+- **Log.** dsh appends log-only `command/run { commandId, name, args?, source }` and `command/done { commandId, kind,
+  text?, sourceEventSeq? }` (no turn; the model never sees them) and notifies `session.query.completed { sessionId,
+  commandId, finishReason, finalResponse }` (ignored by the app). The conversation shows each command as its own entry
+  — the line as typed, then 正在执行 / 已执行 / 执行失败 and the plugin's text verbatim — after the turn it was sent
+  during. A failure before the engine ran it (engine start, no model) is an app record `app/command { line, error }`
+  shown the same way.
+- **What a command changes** arrives as ordinary events. A rewind (dsh-rewind-plugin, dsh-purge-community, …)
+  appends an **empty** `user/message` or `assistant/message` whose `surfaceOp` is `{ op: 'replace', startSeq, endSeq }`:
+  the model no longer sees that range, and the conversation hides it (`Surface.removed`): the events from `startSeq`
+  (plus the `turn/start` / inbox entry that opened its turn) up to the marker, except later commands (the rewind's own
+  `command/run`). A replacement with content (a compaction summary, a pruned tool result) hides nothing. The app keeps
+  `startSeq` / `endSeq` in log seqs (shifted by the generation's `LogSeqs` offset). Usage of hidden replies still
+  counts. dsh-rewind 0.11.x (`{ op, start, end }`, `session.events`) predates dsh 0.2.2 and fails there with its own error.
+
 ## 3. Capability channel (`DSH_BRIDGE_FD`)
 
 A `socketpair(AF_UNIX, SOCK_STREAM)`; Node opens it with `new net.Socket({ fd })`. Newline-delimited JSON-RPC 2.0, both directions.
@@ -554,7 +590,7 @@ later, or send an SMS twice after a retry). The rules:
   rows (browser connection, uploads, workspaces, file references, `present`) and experimental bundles; shell →
   `/system/bin/sh`; DeepSeek web search on, through DeepSeek Messages search on every route (`web.searchProvider:
   deepseek-official`; dsh 0.2.2's default for non-DeepSeek routes is the per-search-billed DeepSeek Search API).
-- `patches/`: platform `android` support (flock loader → `DSH_NATIVE_DIR`, require-builtin → `--expose-internals`), `bash -c` → `/system/bin/sh -c`, attachment hard-link → copy fallback, ripgrep path → `PATH`, android profile template, sharp wasm, SDK extension methods, SDK prompt time zone, SDK prompt steer, tool/command owners, plugin-market fetch hook; sandbox chain: none on android (approval-only). node-pty is not patched (no terminal row is mounted; `libdsh_pty.so` is unused).
+- `patches/`: platform `android` support (flock loader → `DSH_NATIVE_DIR`, require-builtin → `--expose-internals`), `bash -c` → `/system/bin/sh -c`, attachment hard-link → copy fallback, ripgrep path → `PATH`, android profile template, sharp wasm, SDK extension methods, SDK prompt time zone, SDK prompt steer, SDK query routing of plugin commands, tool/command owners, plugin-market fetch hook; sandbox chain: none on android (approval-only). node-pty is not patched (no terminal row is mounted; `libdsh_pty.so` is unused).
 
 ## 5. Remote mode: a computer's dsh over SSH (#51)
 

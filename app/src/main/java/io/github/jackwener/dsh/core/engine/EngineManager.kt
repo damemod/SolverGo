@@ -145,8 +145,6 @@ class EngineManager @Inject constructor(
     @Volatile private var startedProxy: EngineProxy.Proxy? = null
     /** 兼容模式 / 引擎启动参数 the running engine started with (#66). */
     @Volatile private var startedNodeOptions: String = ""
-    /** Native crashes (SIGSEGV…) of recent engine processes, for 兼容模式's automatic switch (#66). */
-    private val nativeCrashes = ArrayDeque<Long>()
     /** Whether an SDK session was opened in this generation (then a route change needs a restart). */
     @Volatile private var sessionsOpened = false
     private var death: CompletableDeferred<Unit>? = null
@@ -504,28 +502,26 @@ class EngineManager @Inject constructor(
             // 引擎常驻: come back after the same backoff even when no conversation was running.
             if (retryInMs != null) scope.launch { delay(retryInMs); keepAlive() }
             delay(2_000) // let the system record the exit reason
-            noteNativeCrashes(EngineDiagnostics.collectExitInfo(context))
+            collectExits()
         }
     }
 
     /**
-     * 兼容模式, automatic (#66): V8's JIT crashing on a device (Android 16 + PAC: a bare SIGSEGV
-     * right after a start, two or three in a row) leaves no stack to fix; `--jitless` is the known
-     * way around it. After [JIT_CRASHES] native crashes within [RestartPolicy.WINDOW_MS] the next
-     * start runs without the JIT, unless the user has chosen either way (设置 → 关于 shows it).
+     * Imports the engine's exit records (EngineDiagnostics) and applies 兼容模式's automatic switch
+     * (#66): after [JIT_CRASHES] native crashes (a bare SIGSEGV, two or three in a row right after a
+     * start) within the last [RestartPolicy.WINDOW_MS] the next start runs without JS JIT code
+     * (EngineRuntimeEnv.COMPAT_OPTIONS), unless the user has chosen either way (设置 → 关于 shows it).
+     * Every reader of the records goes through here (app start, the doctor, an engine death), so no
+     * crash is imported without being counted.
      */
-    private suspend fun noteNativeCrashes(count: Int) {
-        if (count <= 0) return
-        val now = android.os.SystemClock.elapsedRealtime()
-        val recent = synchronized(nativeCrashes) {
-            repeat(count) { nativeCrashes.addLast(now) }
-            while (nativeCrashes.isNotEmpty() && nativeCrashes.first() < now - RestartPolicy.WINDOW_MS) nativeCrashes.removeFirst()
-            nativeCrashes.size
-        }
+    suspend fun collectExits() {
+        withContext(Dispatchers.IO) { EngineDiagnostics.collectExitInfo(context) }
         val st = settings.current()
-        if (recent < JIT_CRASHES || st.engineJitless != null || st.engineJitlessOn) return
-        Log.w(TAG, "$recent native engine crashes: turning on 兼容模式 (--jitless)")
-        settings.setEngineJitlessAuto(System.currentTimeMillis())
+        if (st.engineCompat != null || st.engineCompatOn) return
+        val recent = EngineDiagnostics.nativeCrashesSince(context, System.currentTimeMillis() - RestartPolicy.WINDOW_MS)
+        if (recent < JIT_CRASHES) return
+        Log.w(TAG, "$recent native engine crashes: turning on 兼容模式")
+        settings.setEngineCompatAuto(System.currentTimeMillis())
     }
 
     private fun teardown(retire: Int) {

@@ -290,6 +290,10 @@ fun Composer(
      * is the host's, so the chip only shows it; files on the phone cannot be referenced there (images are sent).
      */
     remoteLabel: String? = null,
+    /** Third-party plugins' "/" commands (#100): listed after the app's; picking one starts the line in the draft. */
+    pluginCommands: List<io.github.jackwener.dsh.core.extensions.PluginCommand> = emptyList(),
+    /** The "/" list opened: a plugin's commands come and go, so ask again. */
+    onSlash: () -> Unit = {},
 ) {
     val c = Dsh.colors
     val context = LocalContext.current
@@ -363,7 +367,16 @@ fun Composer(
     }
     // "/" + a word: the matching commands, listed in the card above the editor (#76). Not a popup: a popup
     // takes the keyboard's taps as taps outside it and closed (and cleared the "/") on the next key.
-    val slash = SlashCommands.query(state.text)?.let { q -> commands.filter { SlashCommands.matches(q, it.id, it.label) } }.orEmpty()
+    val slashQuery = SlashCommands.query(state.text)
+    androidx.compose.runtime.LaunchedEffect(slashQuery != null) { if (slashQuery != null) onSlash() }
+    // A plugin's command runs once sent (with its input after it), so picking one only writes "/name ".
+    val pluginEntries = pluginCommands.map { p ->
+        ComposerCommand(p.name, "/${p.name}", R.drawable.dsw_cordis_plugin_outline,
+            listOfNotNull(p.description.takeIf { it.isNotBlank() }, p.hint, stringResource(R.string.slash_plugin_command, p.plugin)).joinToString(" · ")) {
+            state.text = "/${p.name}" + if (p.hint != null) " " else ""
+        }
+    }
+    val slash = slashQuery?.let { q -> (commands + pluginEntries).filter { SlashCommands.matches(q, it.id, it.label) } }.orEmpty()
 
     Column(
         modifier.fillMaxWidth().elevated(Radius.panel, c.borderL2, 8.dp).clip(Radius.panel).background(c.inputMajor).padding(top = 8.dp),

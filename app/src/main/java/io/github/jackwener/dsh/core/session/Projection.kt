@@ -74,6 +74,53 @@ const val SURFACE_OP_KEY = "_surfaceOp"
 internal fun LoggedEvent.isReplacement() = data[SURFACE_OP_KEY] != null
 
 /**
+ * What a plugin took back from the conversation (#100). dsh's log is append-only: a rewind (dsh-rewind-plugin,
+ * dsh-purge-community, …) appends an empty `user/message` or `assistant/message` whose `surfaceOp` replaces the
+ * surface range `startSeq..endSeq` with nothing, and a client hides what it covered (dsh's Web client does). A
+ * compaction or a pruned tool result replaces a range with content and hides nothing.
+ */
+object Surface {
+    /** Positions in [events] (log order) a later empty replacement removed. */
+    fun removed(events: List<LoggedEvent>): Set<Int> {
+        val out = HashSet<Int>()
+        events.forEachIndexed { m, marker ->
+            val op = marker.data[SURFACE_OP_KEY] as? JsonObject ?: return@forEachIndexed
+            if (op.s("op") != "replace" || !marker.isEmptyMessage()) return@forEachIndexed
+            val start = op.l("startSeq") ?: return@forEachIndexed
+            val end = op.l("endSeq") ?: return@forEachIndexed
+            var from = events.indexOfFirst { it.seq == start }
+            val to = events.indexOfFirst { it.seq == end }
+            if (from < 0 || to < from || to >= m) return@forEachIndexed
+            // The turn the first removed message opened goes with it (its start and the inbox entry before it).
+            while (from > 0 && events[from - 1].type in TURN_OPENERS) from--
+            for (i in from until m) {
+                // Commands after the range ran later (the rewind itself): they stay.
+                if (i > to && events[i].type in COMMAND_RECORDS) continue
+                out += i
+            }
+        }
+        return out
+    }
+
+    /** [op] with its seqs moved by [offset] (an engine generation logged after an offset, LogSeqs). */
+    fun shifted(op: JsonObject, offset: Long): JsonObject = JsonObject(op.mapValues { (k, v) ->
+        if ((k == "startSeq" || k == "endSeq") && v is JsonPrimitive) v.longOrNull?.let { JsonPrimitive(it + offset) } ?: v else v
+    })
+
+    private val TURN_OPENERS = setOf("turn/start", "agent/inbox/spliced")
+    private val COMMAND_RECORDS = setOf("command/run", "command/done", "app/command")
+
+    private fun LoggedEvent.isEmptyMessage(): Boolean {
+        val content = when (type) {
+            "user/message" -> data["content"]
+            "assistant/message" -> data.o("message")?.get("content")
+            else -> return false
+        }
+        return (content as? JsonArray)?.isEmpty() ?: (content == null)
+    }
+}
+
+/**
  * Prompts the app itself sends on the user's behalf (e.g. the continuation after an engine crash)
  * start with this marker; dsh records them as user messages, but they are not shown as the user's.
  */
@@ -179,7 +226,14 @@ sealed interface Block {
     data class Compaction(override val key: String, val live: Boolean, val count: Int, val tokens: Long, val summary: String, val failed: Boolean) : Block
     /** [kind]: a [CONTINUATION_NOTICES] kind or null; [resumed]: its continuation has started (shown in the past tense). */
     data class Notice(override val key: String, val text: String, val kind: String? = null, val resumed: Boolean = false) : Block
+    /**
+     * A plugin's "/" command (#100): dsh's `command/run` and its `command/done` ([state], the handler's [text]), or
+     * the app's `app/command` record of one the engine never ran ([CommandState.Failed]).
+     */
+    data class Command(override val key: String, val commandId: String?, val state: CommandState, val text: String?) : Block
 }
+
+enum class CommandState { Running, Done, Failed }
 
 /**
  * A human message. [messageId]: dsh's message id (null for a prompt that never reached the engine), the
@@ -235,6 +289,8 @@ data class Turn(
     val endReason: EndReason? get() = endReasonOf(status, outcome, todoCounts)
     /** The closing assistant reply: the final text block, shown outside the process fold. */
     val reply: Block.Text? get() = (blocks.lastOrNull() as? Block.Text)?.takeIf { status != TurnStatus.Running }
+    /** A plugin command's own entry (#100): [user] is the line typed, this its outcome. */
+    val command: Block.Command? get() = blocks.singleOrNull() as? Block.Command
     val process: List<Block> get() = if (reply != null) blocks.dropLast(1) else blocks
 }
 
@@ -289,9 +345,30 @@ object Projector {
             prev.blocks.replaceAll { b -> if (b is Block.Notice && b.kind in CONTINUATION_NOTICES) b.copy(resumed = true) else b }
         }
 
-        for (e in events) {
+        // Plugin commands run beside turns: one sent while a turn runs is listed after it.
+        val pendingCommands = mutableListOf<TurnB>()
+        fun command(key: String, line: String, e: LoggedEvent, block: Block.Command) {
+            val t = TurnB(key, null, e.time).also { it.user = UserMsg(e.seq, e.time, line, 0, 0); it.blocks += block; it.end = e.time; it.status = TurnStatus.Completed }
+            if (open() != null) pendingCommands += t else turns += t
+        }
+        val removed = Surface.removed(events)
+
+        for ((i, e) in events.withIndex()) {
             val d = e.data
+            if (pendingCommands.isNotEmpty() && open() == null) { turns += pendingCommands; pendingCommands.clear() }
+            if (i in removed) {
+                // Taken back (a rewind): not shown, but what it cost stays in the conversation's total.
+                if (e.type == "assistant/message") Usage.of(d.o("usage"))?.let { total += it }
+                continue
+            }
             when (e.type) {
+                "command/run" -> command("c${e.seq}", "/${d.s("name") ?: ""}${d.s("args") ?: ""}", e, Block.Command("c${e.seq}", d.s("commandId"), CommandState.Running, null))
+                "command/done" -> {
+                    val id = d.s("commandId") ?: continue
+                    val state = if (d.s("kind") == "error") CommandState.Failed else CommandState.Done
+                    (turns + pendingCommands).forEach { t -> t.blocks.replaceAll { b -> if (b is Block.Command && b.commandId == id) b.copy(state = state, text = d.s("text")) else b } }
+                }
+                "app/command" -> command("c${e.seq}", d.s("line") ?: "", e, Block.Command("c${e.seq}", null, CommandState.Failed, d.s("error")))
                 "turn/start" -> {
                     val into = resumeInto
                     resumeInto = null
@@ -333,6 +410,8 @@ object Projector {
                     }
                 }
                 "assistant/message" -> {
+                    // A replacement rewrites what the model sees later (a rewind marker is an empty one): not a new reply.
+                    if (e.isReplacement()) continue
                     val t = current(e.time, e.seq)
                     val content = d.o("message")?.get("content")
                     reasoningOf(content).takeIf { it.isNotBlank() }?.let { t.blocks += Block.Reasoning("r${e.seq}", it) }
@@ -424,6 +503,7 @@ object Projector {
             }
         }
         if (!running) open()?.let { t -> close(t, events.lastOrNull()?.time ?: t.start, TurnStatus.Stopped) }
+        turns += pendingCommands
         return Conversation(turns.map { it.build() }, todos, context, total, cwd)
     }
 

@@ -238,6 +238,7 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
     val model by vm.model.collectAsStateWithLifecycle()
     // Models only the engine's directory lists (a plugin's adapters): the composer's menu shows them read-only.
     val engineProviders by vm.engineModels.collectAsStateWithLifecycle()
+    val pluginCommands by vm.pluginCommands.collectAsStateWithLifecycle()
     val remote by vm.remote.collectAsStateWithLifecycle()
     // 工作目录 (#76, #92): a folder in DSH, or on shared storage (internal storage, SD card) with all-files access,
     // picked in the system folder picker.
@@ -328,6 +329,9 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             ),
             showChips = showChips,
             canSendEmpty = canSendEmpty,
+            // A computer's dsh has no android/ext (#51): its plugins' commands are not listed here.
+            pluginCommands = if (remote == null) pluginCommands else emptyList(),
+            onSlash = vm::refreshPluginCommands,
             modelChangePending = modelChangePending,
             // A computer's dsh (#51) has no session modes (plugin-mode is the phone engine's).
             mode = if (remote == null) settings.mode(live.modeId) else null,

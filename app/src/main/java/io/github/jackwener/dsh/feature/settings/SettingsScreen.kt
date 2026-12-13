@@ -577,7 +577,7 @@ private fun AboutSection(vm: SettingsViewModel) {
 }
 
 /**
- * 兼容模式 (`--jitless`, on by itself after repeated native crashes) and 引擎启动参数 (#66), an
+ * 兼容模式 (no JS JIT code, on by itself after repeated native crashes) and 引擎启动参数 (#66), an
  * advanced field behind a row: the options are checked as typed and a refused one is named.
  * Both apply when the engine next starts (an idle engine restarts for them).
  */
@@ -585,10 +585,10 @@ private fun AboutSection(vm: SettingsViewModel) {
 private fun EngineOptionRows(vm: SettingsViewModel) {
     val c = Dsh.colors
     val s by vm.settings.collectAsStateWithLifecycle()
-    val auto = s.engineJitless == null && s.engineJitlessAutoAt > 0
-    val desc = stringResource(R.string.engine_jitless_desc) + if (auto) "\n" + stringResource(R.string.engine_jitless_auto,
-        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(s.engineJitlessAutoAt))) else ""
-    SettingsRow(stringResource(R.string.engine_jitless), desc, trailing = { DSwitch(s.engineJitlessOn, { vm.setEngineJitless(it) }) })
+    val auto = s.engineCompat == null && s.engineCompatAutoAt > 0
+    val desc = stringResource(R.string.engine_compat_desc) + if (auto) "\n" + stringResource(R.string.engine_compat_auto,
+        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(s.engineCompatAutoAt))) else ""
+    SettingsRow(stringResource(R.string.engine_compat), desc, trailing = { DSwitch(s.engineCompatOn, { vm.setEngineCompat(it) }) })
     var open by rememberSaveable { mutableStateOf(s.engineNodeOptions.isNotEmpty()) }
     SettingsRow(stringResource(R.string.set_engine_options), s.engineNodeOptions.ifEmpty { stringResource(R.string.set_engine_options_none) },
         onClick = { open = !open }, trailing = { DIcon(if (open) R.drawable.dsw_chevron_up_outline else R.drawable.dsw_chevron_down_outline, size = 14.dp, tint = c.labelTertiary) })

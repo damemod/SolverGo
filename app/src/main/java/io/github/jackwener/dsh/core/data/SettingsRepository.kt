@@ -119,10 +119,10 @@ data class Settings(
     val titleEffort: String? = null,
     /** 引擎启动参数 (#66): extra Node options merged into NODE_OPTIONS at every engine start (EngineRuntimeEnv). */
     val engineNodeOptions: String = "",
-    /** 兼容模式 (#66): the engine runs with `--jitless`. null = automatic (on after repeated native crashes, [engineJitlessAutoAt]). */
-    val engineJitless: Boolean? = null,
+    /** 兼容模式 (#66): the engine runs with [EngineRuntimeEnv.COMPAT_OPTIONS]. null = automatic (on after repeated native crashes, [engineCompatAutoAt]). */
+    val engineCompat: Boolean? = null,
     /** When the app turned 兼容模式 on by itself (epoch ms; 0 = it has not). */
-    val engineJitlessAutoAt: Long = 0,
+    val engineCompatAutoAt: Long = 0,
     /** 引擎常驻 (#52): the engine stays up (foreground service) instead of stopping when idle. Off by default. */
     val engineKeepAlive: Boolean = false,
     /** A plugin ran a background session (heartbeat, bot) at some point: 设置 → 扩展 may suggest [engineKeepAlive]. */
@@ -145,9 +145,9 @@ data class Settings(
     /** The level the selected third-party route sends: the saved one while the model offers it, else none. */
     val reasoningEffort: String? get() = ReasoningLevels.effective(reasoning, reasoningChoice)
     /** 兼容模式 in effect: the user's choice, else whether repeated native crashes turned it on (#66). */
-    val engineJitlessOn: Boolean get() = engineJitless ?: (engineJitlessAutoAt > 0)
-    /** The extra Node options the engine starts with: `--jitless` for 兼容模式, then the user's own (EngineRuntimeEnv). */
-    val engineExtraNodeOptions: String get() = listOfNotNull(EngineRuntimeEnv.JITLESS.takeIf { engineJitlessOn }, engineNodeOptions.ifBlank { null }).joinToString(" ")
+    val engineCompatOn: Boolean get() = engineCompat ?: (engineCompatAutoAt > 0)
+    /** The extra Node options the engine starts with: 兼容模式's, then the user's own (EngineRuntimeEnv). */
+    val engineExtraNodeOptions: String get() = (EngineRuntimeEnv.COMPAT_OPTIONS.takeIf { engineCompatOn }.orEmpty() + listOfNotNull(engineNodeOptions.ifBlank { null })).joinToString(" ")
 
     companion object { const val DEFAULT_MODEL = "deepseek-flash" }
 }
@@ -193,8 +193,9 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val titleEffort = stringPreferencesKey("title_effort")
         val engineKeepAlive = booleanPreferencesKey("engine_keep_alive")
         val engineNodeOptions = stringPreferencesKey("engine_node_options")
-        val engineJitless = booleanPreferencesKey("engine_jitless")
-        val engineJitlessAutoAt = longPreferencesKey("engine_jitless_auto_at")
+        // Key names from when 兼容模式 was `--jitless`.
+        val engineCompat = booleanPreferencesKey("engine_jitless")
+        val engineCompatAutoAt = longPreferencesKey("engine_jitless_auto_at")
         val pluginBackgroundSeen = booleanPreferencesKey("plugin_background_seen")
         val onboardingSkipped = booleanPreferencesKey("onboarding_skipped")
         val reasoningChoices = stringPreferencesKey("reasoning_choices_json")
@@ -242,8 +243,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         titleEffort = this[K.titleEffort],
         engineKeepAlive = this[K.engineKeepAlive] ?: false,
         engineNodeOptions = this[K.engineNodeOptions] ?: "",
-        engineJitless = this[K.engineJitless],
-        engineJitlessAutoAt = this[K.engineJitlessAutoAt] ?: 0,
+        engineCompat = this[K.engineCompat],
+        engineCompatAutoAt = this[K.engineCompatAutoAt] ?: 0,
         pluginBackgroundSeen = this[K.pluginBackgroundSeen] ?: false,
         onboardingSkipped = this[K.onboardingSkipped] ?: false,
     )
@@ -320,9 +321,9 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setEngineKeepAlive(on: Boolean) = context.store.edit { it[K.engineKeepAlive] = on }
     suspend fun setEngineNodeOptions(raw: String) = context.store.edit { it[K.engineNodeOptions] = raw.trim() }
     /** The user's 兼容模式 choice; it also ends an automatic one. */
-    suspend fun setEngineJitless(on: Boolean) = context.store.edit { it[K.engineJitless] = on; it.remove(K.engineJitlessAutoAt) }
+    suspend fun setEngineCompat(on: Boolean) = context.store.edit { it[K.engineCompat] = on; it.remove(K.engineCompatAutoAt) }
     /** Repeated native crashes turned 兼容模式 on (only while the user has not chosen). */
-    suspend fun setEngineJitlessAuto(at: Long) = context.store.edit { if (it[K.engineJitless] == null) it[K.engineJitlessAutoAt] = at }
+    suspend fun setEngineCompatAuto(at: Long) = context.store.edit { if (it[K.engineCompat] == null) it[K.engineCompatAutoAt] = at }
     suspend fun setPluginBackgroundSeen() = context.store.edit { it[K.pluginBackgroundSeen] = true }
     /** 跳过首启引导: persist so later launches go straight to home. Does not create a credential. */
     suspend fun setOnboardingSkipped(on: Boolean) = context.store.edit { it[K.onboardingSkipped] = on }

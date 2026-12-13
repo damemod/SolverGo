@@ -81,6 +81,7 @@ import io.github.jackwener.dsh.core.designsystem.copyText
 import io.github.jackwener.dsh.core.designsystem.elevated
 import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.session.Block
+import io.github.jackwener.dsh.core.session.CommandState
 import io.github.jackwener.dsh.core.session.Conversation
 import io.github.jackwener.dsh.core.session.EndReason
 import io.github.jackwener.dsh.core.session.SessionLive
@@ -201,6 +202,14 @@ private fun TurnView(
         WorkDetails.Detailed -> true
     }
     var open by rememberSaveable(turn.key) { mutableStateOf(defaultOpen) }
+    turn.command?.let { cmd ->
+        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            turn.user?.let { UserMessage(it, compact, null) }
+            Spacer(Modifier.height(8.dp))
+            CommandResult(cmd, live = isLast)
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         turn.user?.let { if (DshNotice.isNotice(it.text)) DshNoticeRow(it.text) else UserMessage(it, compact, actions?.takeIf { _ -> it.messageId != null }) }
         if (process.isNotEmpty()) {
@@ -247,6 +256,29 @@ private fun ProcessBlocks(turnKey: String, blocks: List<Block>, live: Boolean, s
                 is Block.Notice -> NoticeRow(b)
                 else -> StepGroup("$turnKey/$i", seg, segLive, sessionId, onInspect)
             }
+        }
+    }
+}
+
+/**
+ * What a plugin's "/" command answered (#100): its text as the plugin wrote it (lists, usage lines), or how it
+ * stands. [live]: the newest entry, so a command without an answer yet is still running.
+ */
+@Composable
+private fun CommandResult(b: Block.Command, live: Boolean) {
+    val c = Dsh.colors
+    val failed = b.state == CommandState.Failed
+    val running = b.state == CommandState.Running && live
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (running) io.github.jackwener.dsh.core.designsystem.Spinner(10.dp)
+            else Box(Modifier.size(6.dp).clip(CircleShape).background(if (failed) c.error else c.labelTertiary))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(when { running -> R.string.command_running; failed -> R.string.command_failed; else -> R.string.command_done }),
+                style = DshType.xs13, color = if (failed) c.error else c.labelTertiary)
+        }
+        b.text?.takeIf { it.isNotBlank() }?.let { text ->
+            SelectionContainer { Text(text, style = DshType.s14, color = if (failed) c.error else c.labelPrimary) }
         }
     }
 }
