@@ -80,4 +80,22 @@ class ApprovalArgsBindingTest {
         val b = ApprovalArgsBinding()
         assertTrue(b.verify("s", "never-approved", json("""{"anything":true}""")))
     }
+
+    // Regression: approval/request carries no args and tool/call is emitted after pre-execute,
+    // so a genuinely approved call records null. It must still run once; replay/drift still fail.
+    @Test fun `args unavailable at approval time bind on first execution and still fail closed on replay`() {
+        val b = ApprovalArgsBinding()
+        b.record("s", "c", null) // approval card had no args to show
+        assertTrue(b.verify("s", "c", json("""{"command":"id"}""")))  // real first execution passes
+        assertFalse(b.verify("s", "c", json("""{"command":"rm -rf /sdcard"}"""))) // replay refused
+    }
+
+    @Test fun `a fresh approval after a pending-bind replay re-arms the call`() {
+        val b = ApprovalArgsBinding()
+        b.record("s", "c", null)
+        assertTrue(b.verify("s", "c", json("""{"command":"id"}""")))
+        assertFalse(b.verify("s", "c", json("""{"command":"id"}"""))) // settled
+        b.record("s", "c", null) // new card, new approval for same key
+        assertTrue(b.verify("s", "c", json("""{"command":"whoami"}""")))
+    }
 }

@@ -15,14 +15,22 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Replay hardening (2026-12-13): a consumed/rejected key is remembered in [settled]. Without it,
  * [verify] treated "record already removed" as "never approved", so an engine that re-submitted a
- * rejected call with the same id after the card was consumed passed automatically. Now exactly one
- * of three states exists per key, and only "never approved" passes:
+ * rejected call with the same id after the card was consumed passed automatically. States per key:
  *  - no record and not settled -> engine auto-allowed / rule step, passes (by design);
  *  - a live record -> compared once, then removed and marked settled;
+ *  - pending bind (args unavailable on the card) -> first execution binds and passes, later replays refused;
  *  - settled (consumed or rejected) -> replay, refused.
  */
 class ApprovalArgsBinding {
     private val approved = ConcurrentHashMap<String, String>()
+    /**
+     * Approved calls whose arguments were NOT available when the card was shown. The engine's
+     * `approval/request` carries no args and the `tool/call` event is emitted AFTER pre-execute,
+     * so `callArguments()` cannot find them yet: record() receives null. Such a call cannot be
+     * compared against what the user saw (nothing was shown), so we bind on the first verify
+     * instead — fail-closed on replay and on any later drift, but the first real execution passes.
+     */
+    private val pendingBind = ConcurrentHashMap.newKeySet<String>()
     /** Keys whose approval was already consumed or rejected: a second verify is a replay. */
     private val settled = ConcurrentHashMap.newKeySet<String>()
     /**
@@ -43,12 +51,20 @@ class ApprovalArgsBinding {
         else -> e.toString()
     }
 
-    /** Record the args the user approved for (session, call). Blank/unparseable binds to "{}". */
+    /** Record the args the user approved for (session, call). If unavailable, bind on first verify. */
     fun record(sessionId: String, callId: String, args: String?) = synchronized(lock) {
         val k = key(sessionId, callId)
         settled.remove(k) // a fresh approval for the same key re-arms it (new card, new call id in practice)
-        val c = if (args.isNullOrBlank()) "{}"
-            else runCatching { canonical(RpcJson.parseToJsonElement(args)) }.getOrDefault("{}")
+        if (args.isNullOrBlank()) {
+            // No args at approval time (the common case: engine sends no args + tool/call event
+            // is emitted after pre-execute). Bind on the first verify instead of pinning "{}"
+            // — otherwise EVERY approved shell call would mismatch its real arguments.
+            approved.remove(k)
+            pendingBind.add(k)
+            return@synchronized
+        }
+        val c = runCatching { canonical(RpcJson.parseToJsonElement(args)) }.getOrDefault("{}")
+        pendingBind.remove(k)
         approved[k] = c
     }
 
@@ -59,9 +75,19 @@ class ApprovalArgsBinding {
      */
     fun verify(sessionId: String, callId: String, args: JsonObject): Boolean = synchronized(lock) {
         val k = key(sessionId, callId)
+        // Replay of a consumed/rejected approval is always refused, whichever binding path it used.
+        if (settled.contains(k)) return false
+        if (pendingBind.remove(k)) {
+            // The approval card had no args to show, so there is nothing to compare against at this
+            // first execution. Bind to the real args NOW and consume: the same call cannot be
+            // replayed with different parameters later (fail-closed), but the legitimate first
+            // run — the one the user just approved — is allowed through.
+            settled.add(k)
+            return true
+        }
         val approvedForm = approved.remove(k)
-        if (approvedForm == null) return !settled.contains(k) // missing + settled => replay, fail closed
-        settled.add(k) // consume + mark settled atomically under lock: no concurrent record() re-arms between them
+        if (approvedForm == null) return true // never gated by an app-side card (engine auto-allow / rule step)
+        settled.add(k) // consume + mark settled atomically under lock
         canonical(args) == approvedForm
     }
 
@@ -69,6 +95,7 @@ class ApprovalArgsBinding {
     fun discard(sessionId: String, callId: String) = synchronized(lock) {
         val k = key(sessionId, callId)
         approved.remove(k)
+        pendingBind.remove(k)
         settled.add(k)
     }
 }
