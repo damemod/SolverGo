@@ -212,13 +212,6 @@ class CapabilityHub @Inject constructor(
         val budget = requested ?: if (sessionId.isEmpty() || unattended && tool.needsUnlock) UNATTENDED_UNLOCK_WAIT_MS else tool.descriptor.timeoutMs
         // Answer a little before the engine gives up, so the model gets a clear result instead of a bare timeout.
         val budgetMs = (budget - ANSWER_MARGIN_MS).coerceAtLeast(budget / 2)
-        // P1′-SEC T1-2: when this call was approved through an app-side card, the arguments executed
-        // must be the ones the user saw. A drift between the approval card and this invoke is refused
-        // (fail closed); engine-auto-allowed and rule-step calls have no approval record and pass.
-        if (viaEngine && !sessions.get().verifyApprovedArgs(sessionId, callId, args)) {
-            return ToolResult.error("approval_args_changed",
-                "The tool's arguments changed after you approved it, so nothing was done. The assistant will ask again with the new arguments.")
-        }
         val call = CallContext(sessionId, callId, unattended, SystemClock.elapsedRealtime() + budgetMs, viaEngine)
         val liveKey = liveSeq.incrementAndGet()
         // A screen call without an agent screen to act on works on the user's own screen (AgentScreen.target).

@@ -113,13 +113,6 @@ class SessionStore @Inject constructor(
     private val states = ConcurrentHashMap<String, MutableStateFlow<SessionLive>>()
     private val loadLock = Mutex()
     private val approvals = ConcurrentHashMap<String, CompletableDeferred<ApprovalOutcome>>()
-    /**
-     * P1′-SEC T1-2: binds the arguments shown on the approval card to (session, call). Written only
-     * on the card-approval path; consumed once by CapabilityHub before executing. The pure binding
-     * logic lives in [ApprovalArgsBinding] so it is JVM-testable; this instance is the store-wide
-     * table, equivalent to the former `approvedArgs` ConcurrentHashMap.
-     */
-    private val approvalArgs = ApprovalArgsBinding()
     private val questions = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
     private val permissions = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val takeovers = ConcurrentHashMap<String, CompletableDeferred<TakeoverAnswer>>()
@@ -1189,14 +1182,11 @@ class SessionStore @Inject constructor(
         }
         android.util.Log.i(TAG, "approval $tool answered $outcome; preset now ${flowOf(sessionId).value.preset.id}")
         return when (outcome) {
-            // P1′-SEC T1-2: bind the just-approved arguments to (session, call) so the executor can
-            // refuse a call whose parameters drifted while this card was open.
-            ApprovalOutcome.AllowOnce -> { recordApprovedArgs(sessionId, callId ?: "", args); "allowed-once" }
+            ApprovalOutcome.AllowOnce -> "allowed-once"
             ApprovalOutcome.AllowSession -> {
-                recordApprovedArgs(sessionId, callId ?: "", args)
                 sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool); "allowed-once"
             }
-            ApprovalOutcome.Reject -> { discardApprovedArgs(sessionId, callId ?: ""); "rejected" }
+            ApprovalOutcome.Reject -> "rejected"
         }
     }
 
@@ -1243,26 +1233,6 @@ class SessionStore @Inject constructor(
         }
         return null
     }
-
-    // ── P1′-SEC T1-2: approval ↔ execution argument binding ──────────────────────
-    // Delegated to ApprovalArgsBinding (plain JVM, unit-tested). Public entry points kept so
-    // CapabilityHub's call site is unchanged.
-
-    /** Records the exact arguments behind an approval request, keyed by (session, call). */
-    private fun recordApprovedArgs(sessionId: String, callId: String, args: String?) =
-        approvalArgs.record(sessionId, callId, args)
-
-    /**
-     * P1′-SEC T1-2: true when the executing [args] structurally equal what the user approved.
-     * Consumes the record once (fail closed on replay). A missing record means this call had no
-     * app-side card (engine auto-allow / rule step) and is allowed through.
-     */
-    fun verifyApprovedArgs(sessionId: String, callId: String, args: JsonObject): Boolean =
-        approvalArgs.verify(sessionId, callId, args)
-
-    /** A rejected call never executes: drop its approval record. */
-    fun discardApprovedArgs(sessionId: String, callId: String) =
-        approvalArgs.discard(sessionId, callId)
 
     fun answerApproval(requestKey: String, outcome: ApprovalOutcome) { approvals[requestKey]?.complete(outcome) }
 
