@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -79,10 +80,13 @@ class ExtensionsStoreTest {
         afterRestart = list(plugin("a", extra = ""","tools":["web_search_bing"],"skills":["guide"]"""))
         val s = store()
         s.refresh()
-        val event = async { s.events.first() }
-        // Subscribe before triggering: SharedFlow has no replay, so a fast restart must not emit
-        // before the collector is registered. Wait for registration instead of relying on a yield.
-        s.events.subscriptionCount.first { it > 0 }
+        val subscribed = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val event = async {
+            // onStart fires when the terminal operator registers its collector: SharedFlow has no
+            // replay, so this handshake guarantees the subscription exists before any emit below.
+            s.events.onStart { subscribed.complete(Unit) }.first()
+        }
+        subscribed.await()
         val view = s.change("a") { setEnabled("a", true) }
         assertTrue(view.restartRequired)
         val activated = (withTimeout(5_000) { event.await() } as ExtEvent.Activated).results.single()
@@ -148,9 +152,9 @@ class ExtensionsStoreTest {
         assertTrue(s.progress.value.isEmpty())
         s.onNotification(ExtMethods.N_CHANGED, JsonObject(emptyMap()))
         eventually { s.list.value != null }
-        val e = async { s.events.first() }
-        // SharedFlow does not replay: ensure the collector is registered before the notification.
-        s.events.subscriptionCount.first { it > 0 }
+        val subscribed = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val e = async { s.events.onStart { subscribed.complete(Unit) }.first() }
+        subscribed.await()
         s.onNotification(ExtMethods.N_NOTICE, buildJsonObject { put("kind", "suspended"); put("name", "a"); put("message", "a 让引擎崩溃了，已暂停它。") })
         assertEquals("suspended", (withTimeout(5_000) { e.await() } as ExtEvent.Notice).notice.kind)
     }
