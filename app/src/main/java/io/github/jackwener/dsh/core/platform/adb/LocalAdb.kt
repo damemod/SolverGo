@@ -234,10 +234,6 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
     val idleMinutesSetting get() = idleMinutes
     val isSilentReconnect get() = silentReconnect
 
-    /** P1-1 compatibility aliases: the old "auto-enable wifi" switch is now called silent reconnect. */
-    fun setAutoEnableWifi(enabled: Boolean) = setSilentReconnect(enabled)
-    val isAutoEnableWifi get() = silentReconnect
-
     /** P1-1: read the system wireless-debugging switch. Reading global settings needs no write permission. */
     private fun isWirelessDebuggingOn(): Boolean =
         runCatching { Settings.Global.getInt(context.contentResolver, ADB_WIFI_ENABLED, 0) == 1 }.getOrDefault(false)
