@@ -9,6 +9,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -79,9 +80,12 @@ class ExtensionsStoreTest {
         val s = store()
         s.refresh()
         val event = async { s.events.first() }
+        // Subscribe before triggering: SharedFlow has no replay, so a fast restart must not emit
+        // before the collector is registered. Wait for registration instead of relying on a yield.
+        s.events.subscriptionCount.first { it > 0 }
         val view = s.change("a") { setEnabled("a", true) }
         assertTrue(view.restartRequired)
-        val activated = (event.await() as ExtEvent.Activated).results.single()
+        val activated = (withTimeout(5_000) { event.await() } as ExtEvent.Activated).results.single()
         assertEquals(Activation("a", "T-a", ok = true, tools = listOf("web_search_bing"), skills = listOf("guide")), activated)
         assertEquals(1, restarts.get())
         eventually { s.restart.value == RestartState.Idle }
@@ -145,9 +149,10 @@ class ExtensionsStoreTest {
         s.onNotification(ExtMethods.N_CHANGED, JsonObject(emptyMap()))
         eventually { s.list.value != null }
         val e = async { s.events.first() }
-        yield()
+        // SharedFlow does not replay: ensure the collector is registered before the notification.
+        s.events.subscriptionCount.first { it > 0 }
         s.onNotification(ExtMethods.N_NOTICE, buildJsonObject { put("kind", "suspended"); put("name", "a"); put("message", "a 让引擎崩溃了，已暂停它。") })
-        assertEquals("suspended", (e.await() as ExtEvent.Notice).notice.kind)
+        assertEquals("suspended", (withTimeout(5_000) { e.await() } as ExtEvent.Notice).notice.kind)
     }
 
     @Test fun `the engine's activation notice right after our own restart is not repeated`() = runBlocking {
