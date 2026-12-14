@@ -88,14 +88,17 @@ object Surface {
             if (op.s("op") != "replace" || !marker.isEmptyMessage()) return@forEachIndexed
             val start = op.l("startSeq") ?: return@forEachIndexed
             val end = op.l("endSeq") ?: return@forEachIndexed
-            var from = events.indexOfFirst { it.seq == start }
-            val to = events.indexOfFirst { it.seq == end }
-            if (from < 0 || to < from || to >= m) return@forEachIndexed
-            // The turn the first removed message opened goes with it (its start and the inbox entry before it).
-            while (from > 0 && events[from - 1].type in TURN_OPENERS) from--
-            for (i in from until m) {
-                // Commands after the range ran later (the rewind itself): they stay.
-                if (i > to && events[i].type in COMMAND_RECORDS) continue
+            if (end < start) return@forEachIndexed
+            // Match as a seq range over engine events (seq >= 0) so unlogged boundary events
+            // (system/message, developer/message) never abort removal.
+            var from = (0 until m).firstOrNull { i -> events[i].seq in start..end } ?: return@forEachIndexed
+            var to = (m - 1 downTo from).firstOrNull { i -> events[i].seq in start..end } ?: return@forEachIndexed
+            // Walk back across the turn's openers (step/start, non-user context messages, turn/start, inbox entry).
+            while (from > 0 && isTurnOpener(events[from - 1])) from--
+            // Walk forward only across immediate turn closers (never wiping later un-rewound turns on a partial purge).
+            while (to + 1 < m && events[to + 1].type in TURN_CLOSERS) to++
+            for (i in from..to) {
+                if (events[i].type in COMMAND_RECORDS) continue
                 out += i
             }
         }
@@ -107,7 +110,13 @@ object Surface {
         if ((k == "startSeq" || k == "endSeq") && v is JsonPrimitive) v.longOrNull?.let { JsonPrimitive(it + offset) } ?: v else v
     })
 
-    private val TURN_OPENERS = setOf("turn/start", "agent/inbox/spliced")
+    private fun isTurnOpener(e: LoggedEvent): Boolean = when (e.type) {
+        "turn/start", "step/start", "agent/inbox/spliced" -> true
+        "user/message" -> e.data.o("source")?.s("kind") != "user"
+        else -> false
+    }
+
+    private val TURN_CLOSERS = setOf("step/end", "turn/end", TURN_OUTCOME, "app/stopped")
     private val COMMAND_RECORDS = setOf("command/run", "command/done", "app/command")
 
     private fun LoggedEvent.isEmptyMessage(): Boolean {
@@ -209,7 +218,8 @@ enum class ToolState { Running, Done, Error, Rejected, Stopped }
 sealed interface Block {
     val key: String
     data class Reasoning(override val key: String, val text: String) : Block
-    data class Text(override val key: String, val text: String, val interrupted: Boolean) : Block
+    /** [images]: the message's image blocks (#102; dsh's models answer in text today, so forward-compatible). */
+    data class Text(override val key: String, val text: String, val interrupted: Boolean, val images: List<AttachmentImage> = emptyList()) : Block
     data class Tool(
         override val key: String,
         val callId: String,
@@ -222,6 +232,8 @@ sealed interface Block {
         val meta: JsonElement?,
         val startTime: Long,
         val endTime: Long?,
+        /** Images the result carries (#102): read_image, a plugin's sticker. */
+        val images: List<AttachmentImage> = emptyList(),
     ) : Block
     data class Compaction(override val key: String, val live: Boolean, val count: Int, val tokens: Long, val summary: String, val failed: Boolean) : Block
     /** [kind]: a [CONTINUATION_NOTICES] kind or null; [resumed]: its continuation has started (shown in the past tense). */
@@ -243,7 +255,10 @@ enum class CommandState { Running, Done, Failed }
 data class UserMsg(
     val seq: Long, val time: Long, val text: String, val images: Int, val files: Int,
     val messageId: String? = null, val attachments: List<JsonObject> = emptyList(),
-)
+) {
+    /** The attached images (#102), shown as thumbnails. */
+    val imageRefs: List<AttachmentImage> get() = attachments.mapNotNull(AttachmentImage::of)
+}
 
 /** [Steered]: the part of a running turn before a message the user steered into it; the turn goes on in the next [Turn]. */
 enum class TurnStatus { Running, Completed, Failed, Stopped, MaxTokens, Steered }
@@ -415,7 +430,9 @@ object Projector {
                     val t = current(e.time, e.seq)
                     val content = d.o("message")?.get("content")
                     reasoningOf(content).takeIf { it.isNotBlank() }?.let { t.blocks += Block.Reasoning("r${e.seq}", it) }
-                    textOf(content).takeIf { it.isNotBlank() }?.let { t.blocks += Block.Text("x${e.seq}", it, d.b("interrupted") == true) }
+                    val text = textOf(content)
+                    val images = AttachmentImage.allOf(content)
+                    if (text.isNotBlank() || images.isNotEmpty()) t.blocks += Block.Text("x${e.seq}", text, d.b("interrupted") == true, images)
                     Usage.of(d.o("usage"))?.let { u -> t.usage += u; total += u; if (u.input > 0) context = u.input }
                 }
                 "tool/call" -> {
@@ -441,6 +458,7 @@ object Projector {
                             error = if (isError) (err?.s("reason")?.takeIf { it.isNotBlank() } ?: text.lineSequence().firstOrNull { it.isNotBlank() }) else null,
                             meta = d["meta"],
                             endTime = e.time,
+                            images = AttachmentImage.allOf(msg["content"]),
                         ) else b
                     }
                 }

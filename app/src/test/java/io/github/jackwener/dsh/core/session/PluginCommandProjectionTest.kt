@@ -83,6 +83,51 @@ class PluginCommandProjectionTest {
         assertEquals(listOf("first", "second"), kept.turns.map { it.user?.text })
     }
 
+    @Test fun `rewind with step-start, runtime-context, unlogged boundary seqs, and partial purge leaves no ghost turn`() {
+        // Real dsh turns emit runtime-context + step/start between turn/start and assistant/message,
+        // and replace boundaries may point to seqs filtered out of the DB log.
+        val realTurn1 = listOf(
+            ev(0, "agent/inbox/spliced", """{"target":"next-turn","inserted":[{"id":"m1"}]}"""),
+            ev(1, "turn/start", """{"turn":1}"""),
+            ev(2, "user/message", """{"id":"ctx1","source":{"kind":"runtime-context"},"content":[{"type":"text","text":"tz"}]}"""),
+            ev(3, "user/message", """{"id":"m1","source":{"kind":"user"},"content":[{"type":"text","text":"first"}]}"""),
+            ev(4, "step/start", """{"turn":1,"step":1}"""),
+            ev(5, "assistant/message", """{"message":{"content":[{"type":"text","text":"reply 1"}]}}"""),
+            ev(6, "step/end", """{"turn":1,"step":1}"""),
+            ev(7, "turn/end", """{"turn":1,"reason":{"kind":"completed"}}"""),
+        )
+        val realTurn2 = listOf(
+            ev(10, "agent/inbox/spliced", """{"target":"next-turn","inserted":[{"id":"m2"}]}"""),
+            ev(11, "turn/start", """{"turn":2}"""),
+            ev(12, "user/message", """{"id":"ctx2","source":{"kind":"runtime-context"},"content":[{"type":"text","text":"tz"}]}"""),
+            ev(13, "user/message", """{"id":"m2","source":{"kind":"user"},"content":[{"type":"text","text":"second"}]}"""),
+            ev(14, "step/start", """{"turn":2,"step":1}"""),
+            ev(15, "assistant/message", """{"message":{"content":[{"type":"text","text":"reply 2"}]}}"""),
+            ev(16, "step/end", """{"turn":2,"step":1}"""),
+            ev(17, "turn/end", """{"turn":2,"reason":{"kind":"completed"}}"""),
+        )
+        // Rewind turn 2: startSeq=13 (user/message), endSeq=15 (assistant/message). Turn 2's turn/start,
+        // runtime-context, step/start, step/end, turn/end must all be absorbed without leaving a ghost turn.
+        val rewind2 = listOf(
+            run(20, "r1", "rewind", " 1"),
+            ev(21, "user/message", """{"id":"rw1","source":{"kind":"user"},"content":[],"$SURFACE_OP_KEY":{"op":"replace","startSeq":13,"endSeq":15}}"""),
+            done(22, "r1", "success", "rewound"),
+        )
+        val afterTailRewind = Projector.conversation(realTurn1 + realTurn2 + rewind2, running = false)
+        assertEquals(listOf("first", "/rewind 1"), afterTailRewind.turns.map { it.user?.text })
+        assertEquals(listOf(TurnStatus.Completed, TurnStatus.Completed), afterTailRewind.turns.map { it.status })
+
+        // Non-tail partial purge with unlogged boundary seqs (startSeq=2..endSeq=6 where seq 2 is ctx and
+        // seq 6 is step/end): must remove turn 1 cleanly while keeping turn 2 intact.
+        val unloggedBoundaryPurge = ev(30, "user/message", """{"id":"rw2","source":{"kind":"user"},"content":[],"$SURFACE_OP_KEY":{"op":"replace","startSeq":2,"endSeq":6}}""")
+        val afterPartial = Projector.conversation(
+            realTurn1.filterNot { it.seq == 2L || it.seq == 6L } + realTurn2 + unloggedBoundaryPurge,
+            running = false,
+        )
+        assertEquals(listOf("second"), afterPartial.turns.map { it.user?.text })
+        assertEquals("reply 2", afterPartial.turns.single().reply?.text)
+    }
+
     @Test fun `a marker's seqs follow the log's offset`() {
         val op = Surface.shifted(RpcJson.parseToJsonElement("""{"op":"replace","startSeq":3,"endSeq":9}""") as JsonObject, 20)
         assertEquals(JsonPrimitive(23L), op["startSeq"])

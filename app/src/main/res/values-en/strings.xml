@@ -1122,4 +1122,11 @@
     <string name="ds_prices">Model prices</string>
     <string name="ds_prices_unset">Not set</string>
     <string name="ds_prices_desc">For the conversation\'s cost estimate (Usage): copy them from the official pricing page. Requests are unchanged.</string>
+    <!-- Chat images (#102) -->
+    <string name="image">Image</string>
+    <string name="image_failed">%1$s failed to load. Tap to retry</string>
+    <string name="image_unavailable">Image that can’t be shown %1$s</string>
+    <string name="image_remote">The image is on the remote computer (%1$s) and can’t be shown on the phone</string>
+    <string name="image_saved">Saved to %1$s</string>
+    <string name="image_save_failed">Could not save the image</string>
 </resources>

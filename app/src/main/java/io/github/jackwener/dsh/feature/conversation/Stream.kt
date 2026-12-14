@@ -68,6 +68,9 @@ import io.github.jackwener.dsh.core.designsystem.Chevron
 import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshMarkdown
+import io.github.jackwener.dsh.core.designsystem.LocalImageScope
+import io.github.jackwener.dsh.core.session.ImageScope
+import androidx.compose.runtime.CompositionLocalProvider
 import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.Fmt
 import io.github.jackwener.dsh.core.designsystem.HDivider
@@ -133,20 +136,27 @@ fun ChatStream(
     val scope = rememberCoroutineScope()
     var follow by rememberSaveable { mutableStateOf(true) }
     val atBottom by remember { derivedStateOf { !listState.canScrollForward } }
-    LaunchedEffect(atBottom) { if (atBottom) follow = true }
+    // A tap in the list (opening a step group, a long message) grows it under the finger: keep the view
+    // where the user looks until new content arrives or the user returns to the bottom.
+    var hold by remember { mutableStateOf(false) }
+    LaunchedEffect(atBottom) { if (atBottom) { follow = true; hold = false } }
     // One stream shown for another conversation (the quick panel): its latest.
     var shown by rememberSaveable { mutableStateOf(live.sessionId) }
-    LaunchedEffect(live.sessionId) { if (shown != live.sessionId) { shown = live.sessionId; follow = true } }
+    LaunchedEffect(live.sessionId) { if (shown != live.sessionId) { shown = live.sessionId; follow = true; hold = false } }
     // A drag stops following; where the scroll comes to rest (after any fling) decides.
     LaunchedEffect(listState) {
         var dragged = false
         launch { listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) { dragged = true; follow = false } } }
-        snapshotFlow { listState.isScrollInProgress }.collect { scrolling -> if (!scrolling && dragged) { dragged = false; follow = !listState.canScrollForward } }
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling && dragged) {
+                dragged = false
+                val bottom = !listState.canScrollForward
+                follow = bottom
+                if (bottom) hold = false
+            }
+        }
     }
-    // A tap in the list (opening a step group, a long message) grows it under the finger: keep the view
-    // where the user looks until new content arrives.
-    var hold by remember { mutableStateOf(false) }
-    val tailKey = conv.turns.lastOrNull()?.let { it.blocks.size to it.status } to (live.running to live.steers.size)
+    val tailKey = listOf(conv.turns.size, conv.turns.lastOrNull()?.key, conv.turns.lastOrNull()?.blocks?.size, conv.turns.lastOrNull()?.status, live.events.size, live.running, live.runningCommand, live.steers.size)
     LaunchedEffect(tailKey) { hold = false }
     // Keep the tail in view while following, whatever made the content grow.
     LaunchedEffect(listState) {
@@ -154,9 +164,13 @@ fun ChatStream(
             if (pin) listState.layoutInfo.totalItemsCount.takeIf { it > 0 }?.let { listState.scrollToItem(it - 1, Int.MAX_VALUE / 2) }
         }
     }
-    val lastIndex = conv.turns.size + live.steers.size
 
-    Box(modifier) {
+    // How this conversation's images resolve (#102): the local engine's files, or a remote computer's.
+    val context = LocalContext.current
+    val imageScope = remember(live.hostId, conv.cwd) {
+        ImageScope(live.hostId != null, java.io.File(context.filesDir, "dsh-home"), io.github.jackwener.dsh.core.platform.Workspace.home(context), conv.cwd)
+    }
+    CompositionLocalProvider(LocalImageScope provides imageScope) { Box(modifier) {
         LazyColumn(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); hold = true } },
             state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
@@ -178,14 +192,20 @@ fun ChatStream(
         AnimatedVisibility(!follow && !atBottom, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp), enter = fadeIn(), exit = fadeOut()) {
             val c = Dsh.colors
             Box(Modifier.size(34.dp).elevated(CircleShape, c.borderL2).clip(CircleShape).background(c.floating)
-                .pressable({ follow = true; hold = false; scope.launch { listState.animateScrollToItem(lastIndex, Int.MAX_VALUE / 2) } }, CircleShape),
+                .pressable({
+                    follow = true; hold = false
+                    scope.launch {
+                        val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                        listState.animateScrollToItem(target, Int.MAX_VALUE / 2)
+                    }
+                }, CircleShape),
                 contentAlignment = Alignment.Center) {
                 Chevron(size = 16.dp, tint = c.labelSecondary)
                 val label = stringResource(R.string.back_to_bottom)
                 Box(Modifier.matchParentSize().semantics { contentDescription = label; role = androidx.compose.ui.semantics.Role.Button })
             }
         }
-    }
+    } }
 }
 
 @Composable
@@ -206,7 +226,7 @@ private fun TurnView(
         Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             turn.user?.let { UserMessage(it, compact, null) }
             Spacer(Modifier.height(8.dp))
-            CommandResult(cmd, live = isLast)
+            CommandResult(cmd, live = isLast && (live.running || live.runningCommand))
         }
         return
     }
@@ -222,7 +242,7 @@ private fun TurnView(
         }
         turn.reply?.let { reply ->
             Spacer(Modifier.height(12.dp))
-            SelectionContainer { DshMarkdown(reply.text) }
+            AssistantText(reply, selectable = true)
         }
         val end = turn.endReason
         if (turn.status == TurnStatus.Stopped && turn.error == null && !running && end != EndReason.Budget) {
@@ -251,7 +271,7 @@ private fun ProcessBlocks(turnKey: String, blocks: List<Block>, live: Boolean, s
         segments.forEachIndexed { i, seg ->
             val segLive = live && i == segments.lastIndex
             when (val b = seg.first()) {
-                is Block.Text -> Box(Modifier.padding(vertical = 8.dp)) { DshMarkdown(b.text) }
+                is Block.Text -> Box(Modifier.padding(vertical = 8.dp)) { AssistantText(b, selectable = false) }
                 is Block.Compaction -> CompactionRow(b)
                 is Block.Notice -> NoticeRow(b)
                 else -> StepGroup("$turnKey/$i", seg, segLive, sessionId, onInspect)
@@ -320,9 +340,14 @@ private fun UserMessage(u: UserMsg, compact: Boolean, actions: TurnActions?) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         Box {
             Column(horizontalAlignment = Alignment.End) {
-                if (u.images > 0 || u.files > 0) {
+                // The attached images as thumbnails (#102); a remote conversation's are on its computer.
+                val thumbs = if (LocalImageScope.current.remote) emptyList() else u.imageRefs
+                if (thumbs.isNotEmpty()) AttachmentImages(thumbs, Modifier.widthIn(max = maxW).padding(bottom = 8.dp)
+                    .then(longPress?.let { Modifier.longPress(it) } ?: Modifier), maxHeight = 160.dp, end = true)
+                val tagged = if (thumbs.isEmpty()) u.images else 0
+                if (tagged > 0 || u.files > 0) {
                     Row(Modifier.padding(bottom = 8.dp).then(longPress?.let { Modifier.longPress(it) } ?: Modifier), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (u.images > 0) Tag(stringResource(R.string.images_n, u.images))
+                        if (tagged > 0) Tag(stringResource(R.string.images_n, tagged))
                         if (u.files > 0) Tag(stringResource(R.string.files_n, u.files))
                     }
                 }
@@ -451,6 +476,7 @@ private fun ErrorRow(e: TurnError, onRetry: (TurnError) -> Unit, onOpenSettings:
     }
     val message = when {
         e.kind == "no_credentials" || e.kind == "no_key" -> stringResource(R.string.err_no_key)
+        e.kind == io.github.jackwener.dsh.core.remote.RemoteErrors.KIND -> e.message
         needsSignIn -> ""
         accountQuota -> stringResource(R.string.acct_quota_desc)
         net != null -> stringResource(net.cause.message) + (net.cause.hint?.let { " " + stringResource(it) } ?: "")

@@ -64,6 +64,8 @@ object EngineRuntimeEnv {
         "--jitless", "--no-expose-wasm",
         "--expose-internals", "-r", "--require", "--import", "-e", "--eval", "-p", "--print",
         "--input-type", "--loader", "--experimental-loader", "--experimental-default-type",
+        "--experimental-config-file", "--experimental-default-config-file",
+        "--build-snapshot", "--build-snapshot-config", "--experimental-sea-config", "--test-global-setup",
         "-c", "--check", "-i", "--interactive", "-v", "--version", "-h", "--help", "--v8-options",
         "--test", "--watch", "--watch-path", "--run", "--env-file", "--env-file-if-exists", "--completion-bash",
     )
@@ -71,9 +73,17 @@ object EngineRuntimeEnv {
 
     private fun tokens(raw: String?) = raw.orEmpty().split(' ', '\t', '\n').map { it.trim() }.filter { it.isNotEmpty() }
 
+    /** Canonicalize Node/V8 option names (`_` → `-`, multi-char `-flag` → `--flag`) so aliases cannot bypass denylist/dedup. */
+    private fun canonicalOptionName(token: String): String {
+        val raw = token.substringBefore('=').replace('_', '-')
+        return if (raw.startsWith("-") && !raw.startsWith("--") && raw.length > 2) "-$raw" else raw
+    }
+
     private fun accepted(token: String): Boolean {
-        val name = token.substringBefore('=')
-        return FLAG.matches(token) && name !in REFUSED_EXTRA_OPTIONS && !name.startsWith("--inspect") && !name.startsWith("--debug")
+        val name = canonicalOptionName(token)
+        return FLAG.matches(token) && name !in REFUSED_EXTRA_OPTIONS &&
+            !name.startsWith("--inspect") && !name.startsWith("--debug") &&
+            !name.startsWith("--test-") && !name.startsWith("--watch-")
     }
 
     /**
@@ -151,10 +161,10 @@ object EngineRuntimeEnv {
         EngineProxy.Proxy(host, port, EngineProxy.parseNonProxyHosts(System.getProperty("http.nonProxyHosts")))
     }.onFailure { Log.w(TAG, "reading the system proxy failed; engine connects directly", it) }.getOrNull()
 
-    /** Joins option lists; a later `--flag[=value]` replaces an earlier one with the same name. */
+    /** Joins option lists; a later `--flag[=value]` replaces an earlier one with the same canonical name. */
     fun mergeNodeOptions(base: String?, extra: List<String>): String {
         val out = LinkedHashMap<String, String>()
-        (base.orEmpty().split(' ').filter { it.isNotBlank() } + extra).forEach { out[it.substringBefore('=')] = it }
+        (base.orEmpty().split(' ').filter { it.isNotBlank() } + extra).forEach { out[canonicalOptionName(it)] = it }
         return out.values.joinToString(" ")
     }
 

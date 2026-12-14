@@ -253,7 +253,12 @@ class HomeViewModel @Inject constructor(
     val remoteStates: StateFlow<Map<String, RemoteState>> = remotes.states
 
     init {
-        viewModelScope.launch { store.setHost(id, remoteHosts.workspace.first()) }
+        viewModelScope.launch {
+            remoteHosts.workspace.collect { ws ->
+                val cur = live.value
+                if (!cur.exists && !cur.running && cur.events.isEmpty() && cur.hostId != ws) store.setHost(cur.sessionId, ws)
+            }
+        }
     }
 
     override fun newSession() {

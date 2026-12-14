@@ -270,7 +270,7 @@ private fun ConfigForm(vm: ExtensionsViewModel, entryId: String) {
             s.loading -> Box(Modifier.padding(16.dp)) { Spinner(14.dp) }
             s.loadError != null -> SettingsRow(ExtText.error(LocalContext.current, s.loadError!!), divider = false, leading = { StateDot(DotKind.Warn) })
             s.fields.isEmpty() -> SettingsRow(stringResource(R.string.ext_settings_none), divider = false)
-            else -> s.fields.forEachIndexed { i, f -> FieldView(editor, s, f, divider = i > 0) }
+            else -> s.fields.forEachIndexed { i, f -> androidx.compose.runtime.key(f.path) { FieldView(editor, s, f, divider = i > 0) } }
         }
         if (s.saving || s.saved || s.errors[""] != null) Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (s.saving) { Spinner(12.dp); Spacer(Modifier.width(6.dp)) }
@@ -306,7 +306,8 @@ private fun FieldView(editor: ConfigEditor, s: ConfigEditor.State, f: FormField,
                 }
             } else {
                 var text by remember(key, s.revision) { mutableStateOf(SchemaForm.textOf(s.value, f.path)) }
-                if (enabled) DInput(text, { text = it; editor.set(f.path, it.takeIf { v -> v.isNotEmpty() }?.let(::JsonPrimitive)) },
+                // For inferred forms (no schema), keep an empty string instead of deleting the key (#88).
+                if (enabled) DInput(text, { text = it; editor.set(f.path, if (s.inferred) JsonPrimitive(it) else it.takeIf { v -> v.isNotEmpty() }?.let(::JsonPrimitive)) },
                     placeholder = f.default?.let { if (f.secret) "" else it }.orEmpty(), secret = f.secret, singleLine = !f.multiline,
                     minHeight = if (f.multiline) 80.dp else 40.dp)
                 else Text(text.ifEmpty { f.default ?: "—" }.let { if (f.secret && it.isNotEmpty()) "••••••" else it }, style = DshType.s14, color = c.labelSecondary)
@@ -333,7 +334,7 @@ private fun FieldView(editor: ConfigEditor, s: ConfigEditor.State, f: FormField,
         is FormField.Group -> {
             var open by rememberSaveable(key) { mutableStateOf(!f.collapsed) }
             SettingsRow(f.title, f.description, divider = divider, onClick = { open = !open }, trailing = { Chevron(open = open) })
-            ExpandBody(open) { Column(Modifier.padding(start = 12.dp)) { f.fields.forEachIndexed { i, sub -> FieldView(editor, s, sub, divider = true) } } }
+            ExpandBody(open) { Column(Modifier.padding(start = 12.dp)) { f.fields.forEach { sub -> androidx.compose.runtime.key(sub.path) { FieldView(editor, s, sub, divider = true) } } } }
         }
         is FormField.Raw -> RawField(editor, s, f, if (s.inferred && f.path.isEmpty()) stringResource(R.string.ext_setting_raw_all) else desc, divider)
     }
@@ -347,8 +348,8 @@ private fun RawField(editor: ConfigEditor, s: ConfigEditor.State, f: FormField.R
     val current = SchemaForm.valueAt(s.value, f.path)
     var text by remember(f.path) { mutableStateOf("") }
     var bad by remember { mutableStateOf(false) }
-    // Read when opened: other fields may have changed the value meanwhile.
-    LaunchedEffect(open) { if (open) text = current?.let { RpcJson.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), it) }.orEmpty() }
+    // Read when opened and whenever another field updates the value while open.
+    LaunchedEffect(open, current) { if (open) { text = current?.let { RpcJson.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), it) }.orEmpty(); bad = false } }
     SettingsRow(f.title.ifEmpty { stringResource(R.string.ext_setting_raw) }, desc ?: stringResource(R.string.ext_setting_raw), divider = divider, onClick = { open = !open },
         trailing = { Chevron(open = open) })
     ExpandBody(open) {
@@ -357,8 +358,11 @@ private fun RawField(editor: ConfigEditor, s: ConfigEditor.State, f: FormField.R
             if (bad) Text(stringResource(R.string.ext_setting_raw_invalid), style = DshType.xxs12, color = c.error)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 DButton(stringResource(R.string.apply), {
-                    if (text.isBlank()) editor.set(f.path, null)
-                    else runCatching { RpcJson.parseToJsonElement(text) }.onSuccess { editor.set(f.path, it) }.onFailure { bad = true }
+                    if (text.isBlank()) {
+                        if (f.path.isEmpty() && s.inferred) bad = true else editor.set(f.path, null)
+                    } else runCatching { RpcJson.parseToJsonElement(text) }
+                        .onSuccess { el -> if (f.path.isEmpty() && el !is kotlinx.serialization.json.JsonObject) bad = true else editor.set(f.path, el) }
+                        .onFailure { bad = true }
                 }, size = BtnSize.Sm, enabled = !f.locked)
             }
         }

@@ -37,9 +37,18 @@ internal object SignInRouting {
 
     fun route(uri: Uri): WebNav = when (uri.scheme?.lowercase()) {
         "http", "https", "about", "data", "blob", "javascript" -> WebNav.Load
+        "file", "content", "android-app", null, "" -> WebNav.Drop
         APP_SCHEME -> if (isCallback(uri)) WebNav.Returned else WebNav.Drop
-        "intent" -> if (isCallbackIntent(uri.toString())) WebNav.Returned else WebNav.IntentUrl
+        "intent" -> routeIntent(uri.toString())
         else -> WebNav.Outside
+    }
+
+    private fun routeIntent(url: String): WebNav {
+        val intent = runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME) }.getOrNull() ?: return WebNav.IntentUrl
+        if (isCallback(intent.data)) return WebNav.Returned
+        val innerScheme = intent.data?.scheme?.lowercase() ?: intent.scheme?.lowercase()
+        if (innerScheme == APP_SCHEME || innerScheme in BLOCKED_SCHEMES) return WebNav.Drop
+        return WebNav.IntentUrl
     }
 
     /**
@@ -51,13 +60,13 @@ internal object SignInRouting {
         intent.getStringExtra("browser_fallback_url")
             ?.takeIf { Uri.parse(it).scheme?.lowercase().let { s -> s == "http" || s == "https" } }
             ?.let { return it }
-        return intent.`package`?.takeIf { it.isNotBlank() }?.let { "market://details?id=$it" }
+        return intent.`package`?.takeIf { PACKAGE_NAME.matches(it) }?.let { "market://details?id=$it" }
     }
 
     /** `intent://account/login?…#Intent;scheme=dsh-android;package=…;end` (what the engine's completion page opens). */
     fun isCallbackIntent(url: String): Boolean {
         val intent = runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME) }.getOrNull() ?: return false
-        return isCallback(intent.data) || intent.scheme?.lowercase() == APP_SCHEME
+        return isCallback(intent.data)
     }
 
     /**
@@ -86,6 +95,8 @@ internal object SignInRouting {
     fun isGoogleAccounts(host: String?): Boolean = host?.lowercase()?.let { it == "accounts.google.com" || it.startsWith("accounts.google.") } == true
 
     private const val DISALLOWED = "disallowed_useragent"
+    private val BLOCKED_SCHEMES = setOf("file", "content", "android-app")
+    private val PACKAGE_NAME = Regex("^[A-Za-z0-9._]+$")
     private val BLOCKED_TEXT = listOf(
         DISALLOWED,
         "This browser or app may not be secure",

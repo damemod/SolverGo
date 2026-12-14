@@ -267,6 +267,10 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         if (it[K.provider] == id) { it[K.provider] = ""; it[K.model] = Settings.DEFAULT_MODEL }
         // A later provider may get the same route id: it starts from its models' defaults.
         it[K.reasoningChoices] = json.encodeToString(choiceMap, decodeChoices(it[K.reasoningChoices]).filterKeys { k -> !k.startsWith("$id/") })
+        // Strip the deleted app provider from the cached engine catalog so it never reappears as a plugin route (#97).
+        it[K.engineCatalog]?.let { raw -> runCatching { json.decodeFromString(EngineCatalog.serializer(), raw) }.getOrNull() }?.let { cat ->
+            it[K.engineCatalog] = json.encodeToString(EngineCatalog.serializer(), EngineCatalog(cat.providers.filterNot { p -> p.id == id }))
+        }
     }
     /** Adds or replaces a user mode (built-in ids are refused: built-ins are duplicated, not edited). */
     suspend fun saveMode(m: SessionMode) {

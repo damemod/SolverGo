@@ -1122,4 +1122,11 @@
     <string name="ds_prices">模型价格</string>
     <string name="ds_prices_unset">未设置</string>
     <string name="ds_prices_desc">用于估算对话花费（对话里的“用量”），按官方价格页填写即可；不影响请求，也不会按余额扣费核对。</string>
+    <!-- Chat images (#102) -->
+    <string name="image">图片</string>
+    <string name="image_failed">%1$s 加载失败，点按重试</string>
+    <string name="image_unavailable">无法显示的图片 %1$s</string>
+    <string name="image_remote">图片在远程电脑上（%1$s），手机无法显示</string>
+    <string name="image_saved">已保存到 %1$s</string>
+    <string name="image_save_failed">图片保存失败</string>
 </resources>

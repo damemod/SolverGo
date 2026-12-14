@@ -15,7 +15,7 @@
 // Every operation returns plain JSON; failures are UserError objects (errors.js), never throws
 // for an expected refusal.
 import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_INDEXES, bundlesOf, installedOf, isThirdParty, migrateIndexes, settleSafeMode, registryPlanFromEnv, paths as pathsOf, preparePnpmProject, readManifest, readState, removeTree, writeState } from './boot.js'
 import { KNOWN_WEB_ONLY } from './precheck.js'
@@ -244,7 +244,9 @@ export function apply(ctx) {
 
   // ── list ───────────────────────────────────────────────────────────────────
   async function list() {
+    await ownersReady
     const manager = await pm()
+    const newer = Object.keys(state.updates.latest ?? {}).length > 0 ? (await import('./updates.js')).newer : () => false
     settle()
     const manifest = readManifest(p) ?? {}
     const selected = bundlesOf(manifest)
@@ -332,7 +334,7 @@ export function apply(ctx) {
         overrides: (b.overrides ?? []).map(id => ({ rowId: id, label: rowLabel(id) })),
         skippedOptional: state.skippedOptional?.[nm] ?? [],
         updatable: (from?.kind ?? 'npm') === 'npm',
-        ...state.updates.latest[nm] && b.version && state.updates.latest[nm].version !== b.version ? { update: state.updates.latest[nm] } : {},
+        ...state.updates.latest[nm] && b.version && newer(state.updates.latest[nm].version, b.version) ? { update: state.updates.latest[nm] } : {},
         askBeforeCall: state.askBeforeCall.includes(nm),
         ...suspended ? { suspended } : {},
       })
@@ -514,8 +516,14 @@ export function apply(ctx) {
   /** The directory of a skill in an `.agents/skills/` root inside the app's HOME (the user's own installs), else undefined. */
   const agentsSkillDir = path => {
     const home = process.env.HOME
-    if (!home || !path.startsWith(home + '/')) return undefined
-    const dir = basename(path) === 'SKILL.md' ? dirname(path) : path
+    if (!home || typeof path !== 'string' || path.trim() === '') return undefined
+    const resolvedHome = resolve(home)
+    const resolvedPath = resolve(path)
+    if (!resolvedPath.startsWith(resolvedHome + '/')) return undefined
+    const dir = basename(resolvedPath) === 'SKILL.md' ? dirname(resolvedPath) : resolvedPath
+    if (!dir.startsWith(resolvedHome + '/')) return undefined
+    const leaf = basename(dir)
+    if (!leaf || leaf === '.' || leaf === '..') return undefined
     return dirname(dir).endsWith('/.agents/skills') ? dir : undefined
   }
 
@@ -797,7 +805,7 @@ export function apply(ctx) {
       const url = need(params, 'url')
       try { const entry = await (await market()).entry(url, need(params, 'name')); return { entry: entry ? withWebOnly(entry) : null } } catch (error) { return { error: marketError(error, url) } }
     },
-    'android/ext/commands': () => ({ commands: pluginCommands() }),
+    'android/ext/commands': async () => { await ownersReady; return { commands: pluginCommands() } },
     // skills
     'android/ext/skills/list': async () => {
       const items = (await listedSkills()).map(s => {
@@ -817,7 +825,7 @@ export function apply(ctx) {
         const name = need(params, 'name')
         // #76: a skill installed into an `.agents/skills/` root in the app's HOME (by the agent, `npx skills add`) is removable too.
         const dir = (await listedSkills()).filter(s => s.name === name).map(s => agentsSkillDir(s.path ?? '')).find(d => d !== undefined)
-        if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
+        if (dir !== undefined) { rmSync(dir, { recursive: true, force: true }); return {} }
         return (await skills()).remove(name)
       } catch (error) { return { error: skillError(error) } }
     },
@@ -863,9 +871,12 @@ export function apply(ctx) {
   try { if (existsSync(join(p.profile, 'package.json'))) preparePnpmProject(p.profile, p) } catch {}
 
   // After the tree is up: ownership table, deferred removals, notices for the app.
-  void (async () => {
+  const ownersReady = (async () => {
     try { await ctx.loader.await?.() } catch {}
     await computeRowOwners().catch(() => {})
+  })()
+  void (async () => {
+    await ownersReady
     try { ctx.emit('tools/change') } catch {}
     commandsChanged()
     for (const nm of [...state.pendingRemoval]) {

@@ -97,6 +97,8 @@ class SystemTools @Inject constructor(
 
     private companion object {
         const val SCREEN_DESC = io.github.jackwener.dsh.core.capability.SchemaBuilder.SCREEN_DESC
+        val SETTING_NAMESPACES = setOf("system", "secure", "global")
+        val SETTING_KEY = Regex("^[A-Za-z0-9_.]+$")
     }
 
     override val tools = listOf(
@@ -328,8 +330,13 @@ class SystemTools @Inject constructor(
                 string("key", "Setting key (omit to list)"); string("filter", "When listing: only keys containing this")
             }, ShellUse.Fallback, "read public keys directly (listing and hidden keys need shell access)") {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
-                val ns = args.reqStr("namespace")
-                val key = args.str("key")?.filter { it.isLetterOrDigit() || it in "_." }
+                val ns = args.reqStr("namespace").takeIf { it in SETTING_NAMESPACES }
+                    ?: throw InvalidArgsException("namespace must be one of: system, secure, global")
+                val rawKey = args.str("key")
+                val key = rawKey?.let {
+                    if (!SETTING_KEY.matches(it)) throw InvalidArgsException("invalid setting key: $it")
+                    it
+                }
                 if (key == null) {
                     val r = runCatching { run("settings list $ns") }.getOrNull()
                         ?: return ToolResult.error("shizuku_unavailable", "Listing settings needs shell access (${deviceShell.reason()}); read a specific key instead.")
@@ -381,9 +388,14 @@ class SystemTools @Inject constructor(
                 string("key", "", required = true); string("value", "", required = true)
             }, ShellUse.Required) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
+                val ns = args.reqStr("namespace").takeIf { it in SETTING_NAMESPACES }
+                    ?: throw InvalidArgsException("namespace must be one of: system, secure, global")
+                val key = args.reqStr("key").takeIf { SETTING_KEY.matches(it) }
+                    ?: throw InvalidArgsException("invalid setting key")
                 // An empty value is legitimate (e.g. clearing enabled_accessibility_services, #8).
-                val v = (args.str("value") ?: throw InvalidArgsException("missing 'value'")).replace("'", "")
-                return shell("settings put ${args.reqStr("namespace")} ${args.reqStr("key").filter { it.isLetterOrDigit() || it in "_." }} '$v'", "change setting")
+                val v = args.str("value") ?: throw InvalidArgsException("missing 'value'")
+                val quoted = "'${v.replace("'", "'\\''")}'"
+                return shell("settings put $ns $key $quoted", "change setting")
             }
         },
         object : Tool(AdbShell.NAME, ToolGroup.System, Risk.write, false, AdbShell.DESCRIPTION, {

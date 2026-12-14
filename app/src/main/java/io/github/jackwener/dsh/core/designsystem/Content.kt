@@ -186,22 +186,7 @@ fun Screenshot(file: File, modifier: Modifier = Modifier, maxHeight: Dp = 240.dp
     val c = Dsh.colors
     AsyncImage(file, stringResource(R.string.screenshot), modifier.heightIn(max = maxHeight).clip(Radius.lg).border(Hairline, c.borderL2, Radius.lg)
         .clickable { open = true }, contentScale = ContentScale.Fit)
-    if (open) Lightbox(file) { open = false }
-}
-
-/** dsh ImageLightbox: black 88 % mask, pinch to zoom, tap to close. */
-@Composable
-fun Lightbox(file: File, onDismiss: () -> Unit) {
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
-        var scale by remember { mutableFloatStateOf(1f) }
-        var offset by remember { mutableStateOf(Offset.Zero) }
-        val state = rememberTransformableState { z, p, _ -> scale = (scale * z).coerceIn(1f, 6f); offset += p }
-        Box(Modifier.fillMaxSize().background(Color(0xE0000000)).clickable { onDismiss() }, contentAlignment = Alignment.Center) {
-            AsyncImage(file, null, Modifier.fillMaxSize().transformable(state)
-                .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }, contentScale = ContentScale.Fit)
-            IconBtn(R.drawable.dsw_close_outline, onDismiss, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp), size = 40.dp, iconSize = 20.dp, tint = Color.White, contentDescription = stringResource(R.string.close))
-        }
-    }
+    if (open) ImageViewer(io.github.jackwener.dsh.core.session.ImageSource.Local(file), null) { open = false }
 }
 
 @Composable

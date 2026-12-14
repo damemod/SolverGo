@@ -113,6 +113,7 @@ class SettingsViewModel @Inject constructor(
     fun deleteProvider(p: ProviderConfig) = viewModelScope.launch {
         withContext(Dispatchers.IO) { secrets.clear(p.secretName); p.headers.filter { it.secret }.forEach { secrets.clear(p.headerSecretName(it.name)) } }
         repo.deleteProvider(p.id)
+        engine.forgetCatalogProvider(p.id)
     }
     /** Headers of the app's own requests to a provider (listing, connection test): the editor's rows or [p]'s stored ones. */
     private fun requestHeaders(existing: ProviderConfig?, rows: List<HeaderRow>?, sessionHeader: String?): Map<String, String> =

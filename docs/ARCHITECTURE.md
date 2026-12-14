@@ -156,6 +156,7 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
 - 首页 `HomeScreen`：单会话页，左侧是模态抽屉 `SessionDrawer`（新会话、自动化、会话列表、账号）。顶部在“对话 / 轨迹”两个视图之间切换。对话视图（`Stream`、`ToolRows`）把工具调用折叠成步骤行；轨迹视图（`feature/trajectory/`）移植自 dsh ui-trajectory：时间轴总览，加按轮次分组的记录，点开是检查器。
 - 输入框位置一次只显示一样东西，优先级是：授权卡片 → 审批卡片 → 问题卡片 → 输入框。运行中发送的消息默认进入队列（可在设置里改）。附件支持最多 4 张图片，文档会复制到 `home/attachments`（从“DSH”里选的文件直接引用原文件，不复制）。
 - 输入框工具栏：`+`、权限标签、会话模式标签、上下文环、模型标签、发送。
+- 对话里的图片（#102，`ChatImages.kt` / `core/designsystem/ChatImage.kt`）：回复里的 markdown 图片（https、`data:`、本机路径，相对路径按会话工作目录）从文本中取出、显示成图片；`image` 内容块（用户附件、工具结果如 read_image 或插件发的表情、模型消息）按 dsh 附件存储的固定位置 `$DSH_HOME/attachments/v1/objects/<sha256 前两位>/<sha256>` 直接读取。点开是查看器（缩放、分享、保存到 `Pictures/DSH-Android`）；网络图片走 Coil（应用自己的 HttpURLConnection 客户端，磁盘缓存），GIF/WebP 会动。远程（SSH）会话的附件和本机路径在那台电脑上，显示为说明行。
 - 设置 `SettingsScreen`：分为账号、通用、模型服务、能力（工具组开关）、会话模式（列表 + 编辑页）、用量、手机权限（`PermissionCatalog`，各项权限用到时才申请）、关于（自检 `ReliabilityDoctor`、引擎重启、崩溃记录）。
 - 视觉对齐 dsh Web：颜色、字号、圆角取自 dsh 的 ui-theme，映射到 Material 3，不启用动态取色。见 [design-tokens.md](design-tokens.md) 和 `core/designsystem/`。
 

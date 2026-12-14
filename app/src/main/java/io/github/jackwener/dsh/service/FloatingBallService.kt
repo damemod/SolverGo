@@ -96,6 +96,8 @@ class FloatingBallService : Service() {
     private var shotHides = 0
     private var hiddenAt = 0L
     private var destroyed = false
+    private var singleTapCb: Runnable? = null
+    private var longPressCb: Runnable? = null
     private val appInFront = object : DefaultLifecycleObserver {
         override fun onStart(owner: LifecycleOwner) { inFront = true; render() }
         override fun onStop(owner: LifecycleOwner) { inFront = false; render() }
@@ -104,11 +106,13 @@ class FloatingBallService : Service() {
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate() {
         super.onCreate()
-        startForeground(Notifications.ID_BALL, NotificationCompat.Builder(this, Notifications.CHANNEL_MONITOR)
-            .setSmallIcon(R.drawable.ic_stat_dsh).setContentTitle(getString(R.string.ball_running)).setOngoing(true).setSilent(true)
-            .setContentIntent(Notifications.openRunning(this)).build(),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        if (!Settings.canDrawOverlays(this)) { stopSelf(); return }
+        val fgsOk = runCatching {
+            startForeground(Notifications.ID_BALL, NotificationCompat.Builder(this, Notifications.CHANNEL_MONITOR)
+                .setSmallIcon(R.drawable.ic_stat_dsh).setContentTitle(getString(R.string.ball_running)).setOngoing(true).setSilent(true)
+                .setContentIntent(Notifications.openRunning(this)).build(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        }.isSuccess
+        if (!fgsOk || !Settings.canDrawOverlays(this)) { stopSelf(); return }
         wm = getSystemService(WindowManager::class.java)
         val size = (48 * resources.displayMetrics.density).toInt()
         val margin = (8 * resources.displayMetrics.density).toInt()
@@ -125,11 +129,15 @@ class FloatingBallService : Service() {
         }
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
         var lastTap = 0L
-        val singleTap = Runnable { open() }
+        val singleTap = Runnable { if (!destroyed) open() }.also { singleTapCb = it }
         val doubleTapMs = ViewConfiguration.getDoubleTapTimeout().toLong()
         // A long press opens the quick panel already listening: speak a task in one step.
         var longPressed = false
-        val longPress = Runnable { longPressed = true; v.removeCallbacks(singleTap); lastTap = 0; v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); openVoice() }
+        val longPress = Runnable {
+            if (destroyed) return@Runnable
+            longPressed = true; v.removeCallbacks(singleTap); lastTap = 0
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); openVoice()
+        }.also { longPressCb = it }
         v.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -138,7 +146,8 @@ class FloatingBallService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    lp.x = startX + (e.rawX - downX).toInt(); lp.y = startY + (e.rawY - downY).toInt(); wm.updateViewLayout(v, lp)
+                    lp.x = startX + (e.rawX - downX).toInt(); lp.y = startY + (e.rawY - downY).toInt()
+                    runCatching { wm.updateViewLayout(v, lp) }
                     if (!dragging && (abs(e.rawX - downX) >= 12 || abs(e.rawY - downY) >= 12)) { dragging = true; v.removeCallbacks(longPress); render() }
                     true
                 }
@@ -155,7 +164,8 @@ class FloatingBallService : Service() {
                     else {
                         // Re-read the size on every drop: rotation and fold changes move the far edge.
                         val screenW = screenSize(wm).first
-                        lp.x = if (lp.x + size / 2 < screenW / 2) margin else screenW - size - margin; wm.updateViewLayout(v, lp)
+                        lp.x = if (lp.x + size / 2 < screenW / 2) margin else screenW - size - margin
+                        runCatching { wm.updateViewLayout(v, lp) }
                     }
                     placeCapsule(); render()
                     true
@@ -163,7 +173,7 @@ class FloatingBallService : Service() {
                 else -> false
             }
         }
-        wm.addView(v, lp)
+        if (runCatching { wm.addView(v, lp) }.isFailure) { stopSelf(); return }
         view = v
         addCapsule()
         active = this
@@ -205,7 +215,7 @@ class FloatingBallService : Service() {
         }
         val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, dp(32), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
-        wm.addView(c, lp)
+        if (runCatching { wm.addView(c, lp) }.isFailure) return
         capsule = c
         placeCapsule()
     }
@@ -409,6 +419,8 @@ class FloatingBallService : Service() {
     override fun onDestroy() {
         destroyed = true
         if (active === this) active = null
+        singleTapCb?.let { view?.removeCallbacks(it) }; singleTapCb = null
+        longPressCb?.let { view?.removeCallbacks(it) }; longPressCb = null
         scope.cancel()
         pulse?.cancel(); pulse = null
         borderPulse?.cancel(); borderPulse = null
@@ -463,7 +475,7 @@ class FloatingBallService : Service() {
 
         fun setEnabled(context: Context, on: Boolean) {
             val i = Intent(context, FloatingBallService::class.java)
-            if (on && Settings.canDrawOverlays(context)) context.startForegroundService(i) else context.stopService(i)
+            if (on && Settings.canDrawOverlays(context)) runCatching { context.startForegroundService(i) } else context.stopService(i)
         }
     }
 }

@@ -58,6 +58,11 @@ class EngineNodeOptionsTest {
         // --jitless removes WebAssembly: undici's HTTP/1 parser (every model request) and sharp fail.
         assertEquals(false, "--jitless" in EngineRuntimeEnv.COMPAT_OPTIONS)
         assertEquals(listOf("--jitless", "--no-expose-wasm"), EngineRuntimeEnv.rejectedNodeOptions("--jitless --no-expose-wasm --no-maglev"))
+        // Underscore, single-dash V8 aliases, and Node 24 config/snapshot/test-setup flags are also refused.
+        assertEquals(
+            listOf("--experimental_loader=/tmp/x.mjs", "-jitless", "--no_expose_wasm", "--experimental-config-file=/tmp/c.json", "--build-snapshot", "--test-global-setup=/tmp/s.js"),
+            EngineRuntimeEnv.rejectedNodeOptions("--experimental_loader=/tmp/x.mjs -jitless --no_expose_wasm --experimental-config-file=/tmp/c.json --build-snapshot --test-global-setup=/tmp/s.js --no-maglev"),
+        )
     }
 
     @Test fun `crash times from every import are kept sorted, once, and bounded`() {

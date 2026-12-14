@@ -106,7 +106,7 @@ fun ToolRow(t: Block.Tool, sessionId: String, onInspect: (String) -> Unit) {
         else -> c.labelTertiary
     }
     // Directory listing off the main thread (one per tool row).
-    val shots by androidx.compose.runtime.produceState(emptyList<java.io.File>(), t.callId, t.state) {
+    val shots by androidx.compose.runtime.produceState(emptyList<java.io.File>(), sessionId, t.callId, t.state) {
         value = if (t.state == ToolState.Done) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ShotStore.files(context, sessionId, t.callId) } else emptyList()
     }
     Column {
@@ -121,6 +121,8 @@ fun ToolRow(t: Block.Tool, sessionId: String, onInspect: (String) -> Unit) {
         }
         // Screenshots are the point of capture tools: keep them visible without expanding.
         if (!open && shots.isNotEmpty() && info.body == BodyKind.Screen) Box(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) { Screenshot(shots.first(), maxHeight = 200.dp) }
+        // Images the result carries (#102: read_image, a plugin's sticker): shown without expanding.
+        if (t.images.isNotEmpty()) AttachmentImages(t.images, Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp), maxHeight = 200.dp)
     }
 }
 

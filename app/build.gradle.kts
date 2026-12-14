@@ -134,6 +134,10 @@ dependencies {
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
     implementation(libs.coil.compose)
+    // Chat images (#102): Coil's network fetcher over the app's own HttpURLConnection client (ImageLoading.kt;
+    // no OkHttp), and animated GIF / WebP through ImageDecoder.
+    implementation(libs.coil.network.core)
+    implementation(libs.coil.gif)
     implementation(libs.markdown.m3)
     testImplementation(libs.junit)
     // Back-stack tests: the real nav graph on a TestNavHostController (Robolectric for the Android framework bits).

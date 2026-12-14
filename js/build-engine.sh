@@ -121,8 +121,8 @@ find "$NM" \( -name '*.rej' -o -name '*.orig' \) -print -quit | grep -q . && die
 log "pruning"
 before_kb=$(du -sk "$NM" | cut -f1)
 rm_pkg() { for d in "$@"; do [[ -e "$NM/$d" ]] && rm -rf "${NM:?}/$d"; done; return 0; }
-# Big optional payloads the android profile never loads.
-rm_pkg @deepseek-ai/libreoffice-kit-wasm
+# Big optional payloads the android profile never loads (including macOS/Windows host optionalDeps when built on non-Linux hosts).
+for d in "$NM"/@deepseek-ai/libreoffice-kit-* "$NM"/@deepseek-ai/dsh-experimental-cua-*; do [[ -e "$d" ]] && rm -rf "$d"; done
 # The profile disables `llm-pi-ai` (DeepSeek-only product): pi-ai and the provider SDKs only it
 # reaches (openai, @anthropic-ai, @google/genai, @aws-sdk, @smithy, …; computed from the lockfile).
 mapfile -t pi_only < <(node "$JS_DIR/scripts/unreachable.mjs" "$STAGE/package-lock.json" @earendil-works/pi-ai)

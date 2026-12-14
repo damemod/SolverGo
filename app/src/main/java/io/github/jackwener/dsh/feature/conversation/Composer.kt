@@ -315,6 +315,7 @@ fun Composer(
     val noRecognizer = (voice?.state as? io.github.jackwener.dsh.feature.voice.VoiceState.Failed)?.error == io.github.jackwener.dsh.feature.voice.VoiceError.NoRecognizer
     androidx.compose.runtime.LaunchedEffect(noRecognizer) { if (noRecognizer) toKeyboard() }
     androidx.compose.runtime.LaunchedEffect(state.focusRequest) { if (state.focusRequest > 0) toKeyboard() }
+    androidx.compose.runtime.LaunchedEffect(state.editing) { if (state.editing != null) voice?.cancel() }
     androidx.compose.runtime.DisposableEffect(voice) { onDispose { voice?.cancel() } }
     // A preset change from elsewhere (session switch, approval) drops any half-finished choice.
     androidx.compose.runtime.LaunchedEffect(preset) { presetOpen = false; confirmFull = false }
@@ -331,7 +332,7 @@ fun Composer(
         // Not the result code: some camera apps report it wrongly; a written file is the photo.
         val f = photoPath?.let(::File)
         photoPath = null
-        if (f != null) scope.launch { if (f.length() > 0) addImages(context, state, listOf(Uri.fromFile(f))); f.delete() }
+        if (f != null) scope.launch { try { if (f.length() > 0) addImages(context, state, listOf(Uri.fromFile(f))) } finally { f.delete() } }
     }
 
     // The "+" menu and the "/" commands are the same list.
@@ -367,13 +368,13 @@ fun Composer(
     }
     // "/" + a word: the matching commands, listed in the card above the editor (#76). Not a popup: a popup
     // takes the keyboard's taps as taps outside it and closed (and cleared the "/") on the next key.
-    val slashQuery = SlashCommands.query(state.text)
+    val slashQuery = if (state.editing != null) null else SlashCommands.query(state.text)
     androidx.compose.runtime.LaunchedEffect(slashQuery != null) { if (slashQuery != null) onSlash() }
-    // A plugin's command runs once sent (with its input after it), so picking one only writes "/name ".
+    // A plugin's command runs once sent (with its input after it), so picking one writes "/name " (dismissing the "/" list).
     val pluginEntries = pluginCommands.map { p ->
         ComposerCommand(p.name, "/${p.name}", R.drawable.dsw_cordis_plugin_outline,
             listOfNotNull(p.description.takeIf { it.isNotBlank() }, p.hint, stringResource(R.string.slash_plugin_command, p.plugin)).joinToString(" · ")) {
-            state.text = "/${p.name}" + if (p.hint != null) " " else ""
+            state.text = "/${p.name} "
         }
     }
     val slash = slashQuery?.let { q -> (commands + pluginEntries).filter { SlashCommands.matches(q, it.id, it.label) } }.orEmpty()
@@ -382,9 +383,9 @@ fun Composer(
         modifier.fillMaxWidth().elevated(Radius.panel, c.borderL2, 8.dp).clip(Radius.panel).background(c.inputMajor).padding(top = 8.dp),
     ) {
         if (slash.isNotEmpty()) Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp)) {
-            slash.forEach { cmd -> MenuItem(cmd.label, { state.text = ""; cmd.run() }, cmd.icon, cmd.description) }
+            slash.forEach { cmd -> MenuItem(cmd.label, { voice?.cancel(); state.text = ""; cmd.run() }, cmd.icon, cmd.description) }
         }
-        state.editing?.let { e -> EditStrip(e, onCancel = { state.editing = null; state.text = "" }, onDropAttachments = { state.editing = e.copy(attachments = emptyList()) }) }
+        state.editing?.let { e -> EditStrip(e, onCancel = { state.clear() }, onDropAttachments = { state.editing = e.copy(attachments = emptyList()) }) }
         if (state.images.isNotEmpty() || state.files.isNotEmpty() || state.pending > 0) Row(Modifier.padding(horizontal = 10.dp, vertical = 2.dp).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val removeLabel = stringResource(R.string.remove_attachment)
@@ -734,20 +735,29 @@ suspend fun addImages(context: Context, state: ComposerState, uris: List<Uri>) {
     val room = MAX_IMAGES - state.images.size - state.pending
     if (uris.size > room) android.widget.Toast.makeText(context, context.getString(R.string.images_limit, MAX_IMAGES), android.widget.Toast.LENGTH_SHORT).show()
     val take = uris.take(room.coerceAtLeast(0))
-    state.pending += take.size
-    take.forEach { u ->
-        val img = loadImage(context, u)
-        state.pending -= 1
-        if (img != null) state.images += img
-        else android.widget.Toast.makeText(context, R.string.file_import_failed, android.widget.Toast.LENGTH_SHORT).show()
+    var remaining = take.size
+    state.pending += remaining
+    try {
+        take.forEach { u ->
+            val img = loadImage(context, u)
+            state.pending = (state.pending - 1).coerceAtLeast(0)
+            remaining -= 1
+            if (img != null) state.images += img
+            else android.widget.Toast.makeText(context, R.string.file_import_failed, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    } finally {
+        if (remaining > 0) state.pending = (state.pending - remaining).coerceAtLeast(0)
     }
 }
 
 /** Copies a picked/shared document into the agent's home and adds it as a file chip. */
 suspend fun addFile(context: Context, state: ComposerState, uri: Uri) {
     state.pending += 1
-    val f = withContext(Dispatchers.IO) { importFile(context, uri) }
-    state.pending -= 1
+    val f = try {
+        withContext(Dispatchers.IO) { importFile(context, uri) }
+    } finally {
+        state.pending = (state.pending - 1).coerceAtLeast(0)
+    }
     if (f != null) state.files += f
     else android.widget.Toast.makeText(context, R.string.file_import_failed, android.widget.Toast.LENGTH_SHORT).show()
 }
@@ -756,11 +766,14 @@ private suspend fun loadImage(context: Context, uri: Uri): ImageAttachment? = wi
     runCatching {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return@runCatching null
         var sample = 1
         while (maxOf(opts.outWidth, opts.outHeight) / sample > 1600) sample *= 2
         val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) } ?: return@runCatching null
         val orientation = context.contentResolver.openInputStream(uri)?.use { runCatching { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }.getOrNull() }
-        encodeImage(upright(bmp, orientation ?: ExifInterface.ORIENTATION_NORMAL))
+        val oriented = upright(bmp, orientation ?: ExifInterface.ORIENTATION_NORMAL)
+        if (oriented !== bmp) bmp.recycle()
+        try { encodeImage(oriented) } finally { oriented.recycle() }
     }.getOrNull()
 }
 
@@ -797,13 +810,17 @@ private fun encodeImage(bmp: Bitmap): ImageAttachment {
 suspend fun addBitmap(state: ComposerState, bmp: Bitmap) {
     if (state.images.size + state.pending >= MAX_IMAGES) return
     state.pending += 1
-    val img = withContext(Dispatchers.Default) {
-        runCatching {
-            val scale = 1600f / maxOf(bmp.width, bmp.height)
-            encodeImage(if (scale < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp)
-        }.getOrNull()
+    val img = try {
+        withContext(Dispatchers.Default) {
+            runCatching {
+                val scale = 1600f / maxOf(bmp.width, bmp.height)
+                val scaled = if (scale < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
+                try { encodeImage(scaled) } finally { if (scaled !== bmp) scaled.recycle() }
+            }.getOrNull()
+        }
+    } finally {
+        state.pending = (state.pending - 1).coerceAtLeast(0)
     }
-    state.pending -= 1
     if (img != null) state.images += img
 }
 

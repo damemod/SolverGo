@@ -375,11 +375,15 @@ const val DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
  */
 fun resolveChoice(provider: String, model: String, providers: List<ProviderConfig>, engine: EngineCatalog = EngineCatalog.Empty): ModelChoice {
     if (provider.isNotEmpty()) {
-        val p = providers.firstOrNull { it.id == provider && it.enabled }
-        if (p != null && model in p.models) return ModelChoice(p, model)
-        // A route a plugin registered in the engine: no app-side provider entry, only the directory's entry.
-        val e = engine.provider(provider)?.takeIf { it.model(model) != null }
-        if (e != null) return ModelChoice(null, model, e)
+        val appProvider = providers.firstOrNull { it.id == provider }
+        if (appProvider != null) {
+            if (appProvider.enabled && model in appProvider.models) return ModelChoice(appProvider, model)
+            // Disabled app provider or deleted model (#64): never fall through to stale cached engineCatalog.
+        } else if (provider !in io.github.jackwener.dsh.core.engine.EngineManager.DEEPSEEK_ROUTES) {
+            // A route a plugin registered in the engine: no app-side provider entry, only the directory's entry.
+            val e = engine.provider(provider)?.takeIf { it.model(model) != null }
+            if (e != null) return ModelChoice(null, model, e)
+        }
     }
     return ModelChoice(null, model.takeIf { m -> DEEPSEEK_MODELS.any { it.first == m } } ?: DEFAULT_DEEPSEEK_MODEL)
 }

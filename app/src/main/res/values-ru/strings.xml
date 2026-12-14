@@ -1119,4 +1119,11 @@
     <string name="ds_prices">Цены моделей</string>
     <string name="ds_prices_unset">Не заданы</string>
     <string name="ds_prices_desc">Для оценки стоимости разговора (Расход): перенесите их со страницы официальных цен. Запросы не меняются.</string>
+    <!-- Chat images (#102) -->
+    <string name="image">Изображение</string>
+    <string name="image_failed">%1$s: не удалось загрузить. Нажмите, чтобы повторить</string>
+    <string name="image_unavailable">Изображение нельзя показать %1$s</string>
+    <string name="image_remote">Изображение находится на удалённом компьютере (%1$s), на телефоне его не показать</string>
+    <string name="image_saved">Сохранено в %1$s</string>
+    <string name="image_save_failed">Не удалось сохранить изображение</string>
 </resources>

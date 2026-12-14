@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltAndroidApp
-class DshApp : Application() {
+class DshApp : Application(), coil3.SingletonImageLoader.Factory {
     @Inject lateinit var triggers: dagger.Lazy<TriggerHub>
     @Inject lateinit var settings: dagger.Lazy<SettingsRepository>
     @Inject lateinit var secrets: dagger.Lazy<io.github.jackwener.dsh.core.data.SecretStore>
@@ -47,6 +47,14 @@ class DshApp : Application() {
             runCatching { engine.get().keepAlive() }
         }
     }
+
+    /** Coil for every image in the app; chat images (#102) also come from the web and animate. */
+    override fun newImageLoader(context: coil3.PlatformContext): coil3.ImageLoader = coil3.ImageLoader.Builder(context)
+        .components {
+            add(coil3.network.NetworkFetcher.Factory({ io.github.jackwener.dsh.core.designsystem.UrlConnectionClient() }))
+            add(coil3.gif.AnimatedImageDecoder.Factory())
+        }
+        .build()
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)

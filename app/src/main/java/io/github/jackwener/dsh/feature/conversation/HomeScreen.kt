@@ -134,7 +134,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     LaunchedEffect(prefill, live.sessionId) {
         if (live.sessionId == vm.id) prefill?.let { composer.text = it; vm.prefill.value = null }
     }
-    val empty = conv.isEmpty && !live.running
+    val empty = conv.isEmpty && !live.running && !live.runningCommand
     // …and 轨迹, a view of the same session (not a page): Back returns to 对话.
     BackHandler(view == SessionView.Trajectory) { vm.view.value = SessionView.Chat }
     // While the run waits on the user (approval / question / permission / takeover card) nothing is
@@ -172,9 +172,13 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                     isEmpty -> EmptyHero(vm, composer, settings, live, conv, onAutomation, onSettings)
                     // One list state per session, so positions never leak across sessions.
                     else -> streams.SaveableStateProvider("chat/$sid") {
-                        ChatStream(conv, live, settings.workDetails, rememberLazyListState(), onInspect = vm::inspect, onRetry = vm::retry, onContinue = { vm.continueTask() }, onOpenSettings = { onSettings(it) }, modifier = Modifier.fillMaxSize(),
+                        // Freeze outgoing pane's snapshot during crossfade so switching sessions never overwrites its saved scroll state (#76).
+                        var snap by remember { mutableStateOf(Triple(conv, live, lineage)) }
+                        if (live.sessionId == sid) snap = Triple(conv, live, lineage)
+                        val (paneConv, paneLive, paneLineage) = snap
+                        ChatStream(paneConv, paneLive, settings.workDetails, rememberLazyListState(), onInspect = vm::inspect, onRetry = vm::retry, onContinue = { vm.continueTask() }, onOpenSettings = { onSettings(it) }, modifier = Modifier.fillMaxSize(),
                             // A computer's stock dsh has no fork (android/session/fork, #51): no 编辑 / 重试 / 分叉 there.
-                            actions = actions.takeIf { live.hostId == null }, lineage = lineage, onOpenSession = vm::open)
+                            actions = actions.takeIf { paneLive.hostId == null }, lineage = paneLineage, onOpenSession = vm::open)
                     }
                 }
             }

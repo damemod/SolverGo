@@ -145,6 +145,8 @@ class QuickActivity : ComponentActivity() {
                         Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                             ComposerSlot(vm, composer, settings, live, conv, hero = false, prepare = { text ->
                                 PanelSession.remember(this@QuickActivity, vm.id)
+                                // Leave plugin slash commands intact (#100): prepending screen context turns them into plain chat text.
+                                if (io.github.jackwener.dsh.core.extensions.PluginCommand.nameOf(text) != null) return@ComposerSlot text
                                 val ctx = if (useContext && ScreenContext.text != null)
                                     "[The user summoned you while looking at ${ScreenContext.packageName}. Screen content:]\n${ScreenContext.text}\n" else ""
                                 useContext = false
@@ -162,7 +164,8 @@ class QuickActivity : ComponentActivity() {
         setIntent(intent)
         captureContext(intent)
         useContext = ScreenContext.text != null
-        handleIntent(intent, freshPanel = false, reopened = true)
+        val reopened = if (!isShareOrTask(intent) && !intent.hasExtra(EXTRA_SESSION) && !vm.live.value.running && draftFor(vm.id).isEmpty) reopenRecent() else false
+        handleIntent(intent, freshPanel = false, reopened = reopened || true)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

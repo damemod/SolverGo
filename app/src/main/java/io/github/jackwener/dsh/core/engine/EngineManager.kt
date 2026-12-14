@@ -166,6 +166,11 @@ class EngineManager @Inject constructor(
      */
     fun catalog(st: io.github.jackwener.dsh.core.data.Settings): EngineCatalog = EngineCatalog.effective(_catalog.value, st.engineCatalog)
 
+    /** Removes a deleted app provider from the in-memory engine catalog so it never reappears as a plugin route (#97). */
+    fun forgetCatalogProvider(id: String) {
+        _catalog.value = EngineCatalog(_catalog.value.providers.filterNot { it.id == id })
+    }
+
     /**
      * Ask the engine for its model directory now (the composer's model menu opened): a plugin's catalog changes
      * from day to day, so the menu does not trust an answer from an earlier start. Nothing while stopped.
@@ -329,10 +334,16 @@ class EngineManager @Inject constructor(
         runCatching { settings.setEngineCatalog(catalog) }.onFailure { Log.w(TAG, "could not store the engine's models", it) }
     }
 
-    private suspend fun startLocked(st: io.github.jackwener.dsh.core.data.Settings, hasKey: Boolean): JsonRpcPeer {
+    private suspend fun startLocked(initialSettings: io.github.jackwener.dsh.core.data.Settings, hasKey: Boolean): JsonRpcPeer {
         _state.value = EngineState.Starting
         val t0 = System.currentTimeMillis()
         val gen = generation + 1
+        // After a recent crash, collect exit records before computing Node options so auto compat mode (#66)
+        // applies BEFORE retry #3 instead of racing the backoff timer.
+        val st = if (restarts.recentFailures > 0) {
+            runCatching { collectExits() }
+            settings.current()
+        } else initialSettings
         try {
             var service = bind(gen, st.engineKeepAlive)
             if (runCatching { service.isRunning() }.getOrDefault(false)) {
@@ -407,6 +418,8 @@ class EngineManager @Inject constructor(
             val detail = engineLogTail()
             teardown(gen)
             killEngineProcess()
+            // Capture startup native crashes (before sdk/generation were published, #66) for compat auto-switch.
+            scope.launch { delay(2_000); runCatching { collectExits() } }
             _state.value = EngineState.Failed(listOfNotNull(e.message ?: e.javaClass.simpleName, detail).joinToString("\n"))
             throw EngineStartException(e.message ?: e.javaClass.simpleName, detail, e)
         }
