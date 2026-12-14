@@ -34,6 +34,8 @@ export function paths(env = process.env) {
     engineDir,
     android,
     profile: join(home, 'profiles', 'android'),
+    /** 本地安装源 tgz 的稳定目录（DSH_HOME 下，非 cache）：pnpm file: 依赖要求原文件长期存在。 */
+    sourceDir: join(home, 'plugin-sources'),
     state: join(android, 'extensions-state.json'),
     journal: join(android, 'boot-journal.json'),
     crash: join(android, 'last-crash.json'),

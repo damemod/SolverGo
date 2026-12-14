@@ -143,6 +143,9 @@ function fromArchive(bytes, staging, label) {
 export async function resolveSource(input, options = {}) {
   const text = String(input ?? '').trim()
   const staging = options.staging
+  // 本地安装源的稳定目录：pnpm file: 依赖要求 tgz 长期存在，cache 会被清。
+  // 没有传入时退回 staging（旧行为/测试环境），保证向后兼容。
+  const sourceDir = options.sourceDir ?? staging
   const fetchImpl = options.fetchImpl ?? fetch
   if (text === '') throw new SourceError('bad-input', { input: text })
   if (/^(git\+ssh:|ssh:|git:|git@)/i.test(text)) throw new SourceError('needs-git')
@@ -167,7 +170,12 @@ export async function resolveSource(input, options = {}) {
       const staged = stage(readLocalTree(local), staging, basename(local))
       return { spec: `file:${staged.file}`, kind: 'file', display: staged.manifest.name, updatable: false, note: 'directory repacked' }
     }
-    if (/\.(tgz|tar\.gz|tar)$/i.test(local)) return { spec: `file:${local}`, kind: 'file', display: basename(local), updatable: false }
+    if (/\.(tgz|tar\.gz|tar)$/i.test(local)) {
+      // 不再透传易失的 cache 路径：repack 到稳定 sourceDir（内容hash命名）。
+      // 原 cache 文件之后被清也不影响 file: 依赖；生命周期由 index.js 的 pruneSources 管理。
+      const staged = fromArchive(readFileSync(local), sourceDir, basename(local))
+      return { spec: `file:${staged.file}`, kind: 'file', display: staged.manifest.name, updatable: false, note: 'local tgz repacked to stable source' }
+    }
     const staged = fromArchive(readFileSync(local), staging, basename(local))
     return { spec: `file:${staged.file}`, kind: 'file', display: staged.manifest.name, updatable: false, note: 'archive repacked' }
   }

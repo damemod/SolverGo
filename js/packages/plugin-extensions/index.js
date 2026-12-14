@@ -454,7 +454,7 @@ export function apply(ctx) {
   async function resolveInput(input) {
     const { resolveSource, SourceError } = await import('./sources.js')
     try {
-      return { source: { ...await resolveSource(input, { registry: plan()[0], staging: p.staging }), input: String(input) } }
+      return { source: { ...await resolveSource(input, { registry: plan()[0], staging: p.staging, sourceDir: p.sourceDir }), input: String(input) } }
     } catch (error) {
       if (error instanceof SourceError) return { error: userError(error.code, { input: String(input).slice(0, 200), ...error.params }) }
       return { error: userError('unknown', { reason: firstLine(error) }) }
@@ -487,6 +487,8 @@ export function apply(ctx) {
     state.askBeforeCall = state.askBeforeCall.filter(k => k !== bundle)
     state.pendingRemoval = state.pendingRemoval.filter(n => n !== bundle)
     save()
+    // 卸载成功后清理不再被引用的稳定源 tgz（本插件的 file: 源已无 lockfile 引用）。
+    try { const { pruneSources } = await import('./plugin-sources.js'); pruneSources(p.sourceDir, [p.profile]) } catch {}
     settle()
     changed()
     return changeView(result)
@@ -869,6 +871,20 @@ export function apply(ctx) {
 
   // A first boot creates the profile inside dsh's boot, after main.mjs prepared it.
   try { if (existsSync(join(p.profile, 'package.json'))) preparePnpmProject(p.profile, p) } catch {}
+
+  // 启动自愈 + 生命周期：剔除 file: 源已消失的坏依赖（防整 profile pnpm 卡死），
+  // 然后清理不再被任何 profile 引用的稳定源 tgz（防 sourceDir 无限堆积）。
+  void (async () => {
+    const { stripBrokenFileRefs, pruneSources } = await import('./plugin-sources.js')
+    try {
+      const stripped = stripBrokenFileRefs(p.profile)
+      if (stripped.length > 0) log('warn', `stripped ${stripped.length} broken file: dependency (source tgz missing): ${stripped.join(', ')}`)
+    } catch (error) { log('warn', `stripBrokenFileRefs failed: ${error?.message ?? error}`) }
+    try {
+      const removed = pruneSources(p.sourceDir, [p.profile])
+      if (removed.length > 0) log('info', `pruned ${removed.length} unreferenced plugin source tgz`)
+    } catch (error) { log('warn', `pruneSources failed: ${error?.message ?? error}`) }
+  })()
 
   // After the tree is up: ownership table, deferred removals, notices for the app.
   const ownersReady = (async () => {
