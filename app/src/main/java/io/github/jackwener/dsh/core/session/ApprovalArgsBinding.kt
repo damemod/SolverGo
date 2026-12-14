@@ -24,11 +24,10 @@ import java.util.concurrent.ConcurrentHashMap
 class ApprovalArgsBinding {
     private val approved = ConcurrentHashMap<String, String>()
     /**
-     * Approved calls whose arguments were NOT available when the card was shown. The engine's
-     * `approval/request` carries no args and the `tool/call` event is emitted AFTER pre-execute,
-     * so `callArguments()` cannot find them yet: record() receives null. Such a call cannot be
-     * compared against what the user saw (nothing was shown), so we bind on the first verify
-     * instead — fail-closed on replay and on any later drift, but the first real execution passes.
+     * Approved calls whose arguments were NOT available when the card was shown: the engine's
+     * approval/request carries no args, and the tool/call notification can still be queued when
+     * approve() runs (notifications are serial, requests concurrent). The card then shows no
+     * args, so there is nothing for the user to have compared. Bind on the first verify instead.
      */
     private val pendingBind = ConcurrentHashMap.newKeySet<String>()
     /** Keys whose approval was already consumed or rejected: a second verify is a replay. */
