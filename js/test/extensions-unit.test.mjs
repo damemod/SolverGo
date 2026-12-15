@@ -304,6 +304,45 @@ test('sources: resolution against fake GitHub / jsDelivr / registry endpoints', 
   }
 })
 
+test('sources: the GitHub source-tree repack lands in the stable sourceDir, not the cache staging', async () => {
+  // 真机上 staging 位于 Android cacheDir（ExtensionsRepository.kt:102 / EngineManager.kt:610 的 TMPDIR），
+  // 系统清缓存后 file: 依赖即失效。GitHub 源码树由 codeload 下载解包后 repack，同样必须落到
+  // DSH_HOME 下的 sourceDir；旧实现写进 staging，本测试会真红。
+  // （本地目录/zip 分支的落点与之一致，但其入口受 sources.js 既有的 `/` 绝对路径判据限制，
+  //   在 Windows 开发机上无法直达，故此处以 GitHub 分支为可复现代表。）
+  const { resolveSource } = await import('../packages/plugin-extensions/sources.js')
+  const staging = tmp()
+  const sourceDir = tmp()
+  const repoTgz = (files) => writeTgz(Object.entries(files).map(([path, data]) => ({ path, data: Buffer.from(data) })))
+  const builtRepo = repoTgz({ 'package.json': JSON.stringify({ name: 'built-plugin', version: '0.2.0', main: 'index.js', dsh: { bundle: { patch: './p.yml' } } }), 'index.js': 'export {}', 'p.yml': '[]' })
+  const routes = { '/api/repos/o/built': { default_branch: 'main' } }
+  const codeload = (tgz, top) => writeTgz(readTar(tgz).map(e => ({ ...e, path: `${top}/${e.path.replace(/^package\//, '')}` })), '')
+  const binary = { '/codeload/o/built/tar.gz/main': codeload(builtRepo, 'built-main') }
+  const server = createServer((req, res) => {
+    const u = req.url
+    if (binary[u]) { res.writeHead(200); res.end(binary[u]); return }
+    if (routes[u]) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(routes[u])); return }
+    res.writeHead(404); res.end('{}')
+  })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const env = { DSH_ANDROID_GITHUB_API: `${base}/api`, DSH_ANDROID_GITHUB_CODELOAD: `${base}/codeload` }
+  const saved = { ...process.env }
+  Object.assign(process.env, env)
+  try {
+    const opts = { registry: `${base}/registry/`, staging, sourceDir }
+    const fromGh = await resolveSource('https://github.com/o/built', opts)
+    assert.match(fromGh.spec, /^file:/)
+    assert.ok(fromGh.spec.slice(5).startsWith(sourceDir), `GitHub 源码树应落到 sourceDir，实际 ${fromGh.spec}`)
+    assert.ok(readdirSync(sourceDir).some(f => f.endsWith('.tgz')), 'sourceDir 应含 repack 产物')
+    assert.equal(readdirSync(staging).filter(f => f.endsWith('.tgz')).length, 0, 'staging 不应再有 repack 产物')
+  } finally {
+    for (const k of Object.keys(env)) delete process.env[k]
+    Object.assign(process.env, saved)
+    server.closeAllConnections?.(); server.close()
+  }
+})
+
 test('mcp: pasted configurations are classified', () => {
   const servers = classifyText(JSON.stringify({ mcpServers: {
     fs: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp'] },
