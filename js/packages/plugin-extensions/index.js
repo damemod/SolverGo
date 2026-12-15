@@ -488,7 +488,7 @@ export function apply(ctx) {
     state.pendingRemoval = state.pendingRemoval.filter(n => n !== bundle)
     save()
     // 卸载成功后清理不再被引用的稳定源 tgz（本插件的 file: 源已无 lockfile 引用）。
-    try { const { pruneSources } = await import('./plugin-sources.js'); pruneSources(p.sourceDir, [p.profile]) } catch {}
+    try { const { pruneSources } = await import('./plugin-sources.js'); pruneSources(p.sourceDir, [p.profile, p.mcpServers]) } catch {}
     settle()
     changed()
     return changeView(result)
@@ -881,7 +881,7 @@ export function apply(ctx) {
       if (stripped.length > 0) log('warn', `stripped ${stripped.length} broken file: dependency (source tgz missing): ${stripped.join(', ')}`)
     } catch (error) { log('warn', `stripBrokenFileRefs failed: ${error?.message ?? error}`) }
     try {
-      const removed = pruneSources(p.sourceDir, [p.profile])
+      const removed = pruneSources(p.sourceDir, [p.profile, p.mcpServers])
       if (removed.length > 0) log('info', `pruned ${removed.length} unreferenced plugin source tgz`)
     } catch (error) { log('warn', `pruneSources failed: ${error?.message ?? error}`) }
   })()
