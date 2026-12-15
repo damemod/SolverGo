@@ -149,6 +149,7 @@
     <string name="translation_err_other">翻译失败：%1$s</string>
     <string name="inspect">查看</string>
     <string name="copied">已复制</string>
+    <string name="math_copy">复制公式</string>
     <string name="screenshot">截图</string>
     <string name="images_n">图片 ×%1$d</string>
     <string name="files_n">文件 ×%1$d</string>
