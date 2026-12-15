@@ -1,0 +1,144 @@
+name: 发布 Release（构建 + 打 tag + 上传资产）
+
+# 安全约束（在 build-release.yml 的门禁之上，只增加「发布」这一步）：
+# - 本 workflow 不碰签名密钥：构建与签名全部复用 build-release.yml（同一套门禁）。
+# - 版本号由触发者填写；勾选 auto 则从上一个 v* tag 递增，都不填则用仓库中的值。
+# - 发布前校验签名证书指纹与 Secret RELEASE_SIGNER_SHA256 一致；缺失或不符一律不发布
+#   （fail-closed）：换签名会让所有用户无法升级（docs/RELEASE.md）。
+# - 只创建/覆盖 tag 与 GitHub Release，绝不回写 main、绝不推 update/latest.json：
+#   清单必须在 Release 公开后由人确认再提交（docs/RELEASE.md 第 6 步）。
+# - 同名 tag 会先删除再重建；同名 Release 覆盖为最新构建。默认创建草稿，App 检测不到。
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: '版本名（如 0.4.0）。留空则按 auto 递增或取仓库值'
+        required: false
+        type: string
+      version_code:
+        description: 'versionCode（整数，须大于上一版）。留空则由 auto 计算或取仓库值'
+        required: false
+        type: string
+      auto_bump:
+        description: '自动递增：以上一个 v* tag 的次版本号 +1、versionCode +1（填写值优先）'
+        required: false
+        default: false
+        type: boolean
+      draft:
+        description: '创建为草稿 Release（不公开、App 检测不到），确认后再手动发布'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read # 顶层最小权限；只有 publish job 单独提权到 write
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      name: ${{ steps.v.outputs.name }}
+      code: ${{ steps.v.outputs.code }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: 解析版本号
+        id: v
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_NAME: ${{ inputs.version_name }}
+          IN_CODE: ${{ inputs.version_code }}
+          AUTO: ${{ inputs.auto_bump }}
+        run: |
+          set -euo pipefail
+          NAME="$IN_NAME"
+          CODE="$IN_CODE"
+          LAST="$(git tag -l 'v*' --sort=-v:refname | head -1 || true)"
+          if [ -n "$LAST" ]; then
+            LAST_NAME="${LAST#v}"
+            # 上一版的 versionCode 以 Release 里的 update.json 为准（build.gradle.kts 里的值可能已过期）
+            LAST_CODE="$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/$LAST/update.json" 2>/dev/null \
+              | python3 -c 'import json,sys; print(json.load(sys.stdin)["versionCode"])' 2>/dev/null || true)"
+          fi
+          if [ "$AUTO" = "true" ] && [ -n "$LAST" ]; then
+            [ -n "$NAME" ] || NAME="$(printf '%s' "${LAST_NAME}" | awk -F. '{printf "%d.%d.0", $1, $2+1}')"
+            [ -n "$CODE" ] || CODE="$( [ -n "${LAST_CODE:-}" ] && echo $((LAST_CODE + 1)) )"
+          fi
+          [ -n "$NAME" ] || NAME="$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | head -1 | cut -d'"' -f2)"
+          [ -n "$CODE" ] || CODE="$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | head -1 | awk '{print $3}')"
+          case "$NAME" in *[!0-9.]*|"") echo "::error::版本名不合法: $NAME"; exit 1;; esac
+          case "$CODE" in *[!0-9]*|"") echo "::error::versionCode 不合法: $CODE"; exit 1;; esac
+          echo "版本 versionName=$NAME versionCode=$CODE（上一版 ${LAST:-无}）"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=v$NAME" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    uses: ./.github/workflows/build-release.yml
+    with:
+      version_name: ${{ needs.resolve.outputs.name }}
+      version_code: ${{ needs.resolve.outputs.code }}
+    secrets: inherit
+
+  publish:
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # 仅此 job 需要：创建/覆盖 tag 与 Release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: solvergo-release
+          path: dist
+
+      - name: 生成 update.json 并校验签名指纹（fail-closed）
+        env:
+          EXPECTED_SIGNER: ${{ secrets.RELEASE_SIGNER_SHA256 }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test -n "$EXPECTED_SIGNER" || { echo "::error::缺少 Secret RELEASE_SIGNER_SHA256，拒绝发布（无法确认签名未被更换）"; exit 1; }
+          APK="$(ls dist/*.apk | head -1)"
+          test -n "$APK" || { echo "::error::产物中没有 APK"; exit 1; }
+          python3 tools/make-update-manifest.py "$APK" \
+            --tag "$TAG" --expect-signer "$EXPECTED_SIGNER" \
+            --repo "${{ github.repository }}" -o dist/update.json
+          (cd dist && sha256sum *.apk update.json sbom.json > SHA256SUMS && cat SHA256SUMS)
+
+      - name: 覆盖同名 tag 并创建/更新 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          git tag -d "$TAG" 2>/dev/null || true
+          git push origin ":refs/tags/$TAG" 2>/dev/null || true
+          git tag -a "$TAG" -m "Release $TAG" "$GITHUB_SHA"
+          git push origin "$TAG"
+          gh release delete "$TAG" --yes --cleanup-tag=false 2>/dev/null || true
+          FLAGS=""
+          [ "$DRAFT" = "true" ] && FLAGS="--draft"
+          gh release create "$TAG" dist/*.apk dist/update.json dist/sbom.json dist/SHA256SUMS \
+            --title "$TAG" --notes "资产含 APK / update.json（format 1）/ sbom.json / SHA256SUMS。发布后按 docs/RELEASE.md 第 6 步提交 update/latest.json 并刷新 jsDelivr 缓存。" $FLAGS
+
+      - name: 提示人工收尾
+        run: echo "::notice::Release ${{ needs.resolve.outputs.tag }} 已创建。按 docs/RELEASE.md 第 6 步提交 update/latest.json 到 main 并推送。"
