@@ -149,6 +149,7 @@
     <string name="translation_err_other">Translation failed: %1$s</string>
     <string name="inspect">Inspect</string>
     <string name="copied">Copied</string>
+    <string name="math_copy">Copy formula</string>
     <string name="screenshot">Screenshot</string>
     <string name="images_n">Images ×%1$d</string>
     <string name="files_n">Files ×%1$d</string>

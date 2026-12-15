@@ -157,6 +157,7 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
 - 输入框位置一次只显示一样东西，优先级是：授权卡片 → 审批卡片 → 问题卡片 → 输入框。运行中发送的消息默认进入队列（可在设置里改）。附件支持最多 4 张图片，文档会复制到 `home/attachments`（从“DSH”里选的文件直接引用原文件，不复制）。
 - 输入框工具栏：`+`、权限标签、会话模式标签、上下文环、模型标签、发送。
 - 对话里的图片（#102，`ChatImages.kt` / `core/designsystem/ChatImage.kt`）：回复里的 markdown 图片（https、`data:`、本机路径，相对路径按会话工作目录）从文本中取出、显示成图片；`image` 内容块（用户附件、工具结果如 read_image 或插件发的表情、模型消息）按 dsh 附件存储的固定位置 `$DSH_HOME/attachments/v1/objects/<sha256 前两位>/<sha256>` 直接读取。点开是查看器（缩放、分享、保存到 `Pictures/DSH-Android`）；网络图片走 Coil（应用自己的 HttpURLConnection 客户端，磁盘缓存），GIF/WebP 会动。远程（SSH）会话的附件和本机路径在那台电脑上，显示为说明行。
+- 对话里的数学公式（#104，`ChatMath.kt` / `core/designsystem/Math.kt`）：`$…$`、`\(…\)` 行内，`$$…$$`、`\[…\]` 独立成块；`$` 按 pandoc 规则（开 `$` 后不接空白，闭 `$` 前不接空白、后不接数字），价格与 `$HOME` 不误判，代码与 `\$` 不动，未闭合（流式中）先显示源码。公式在 markdown 解析前换成私用区占位符（LaTeX 不被当 markdown），渲染器关掉 GFM 自带的 `$` 数学（`DshFlavour`）。排版用 RaTeX（Rust 实现的 KaTeX 兼容引擎，Canvas 绘制，不用 WebView），按源码+模式+字号+颜色缓存；行内公式是与文字基线对齐的 inline content，顶层块公式居中、过宽横向滚动，列表/引用里的块公式独占一行；长按复制 LaTeX，解析失败显示源码。
 - 设置 `SettingsScreen`：分为账号、通用、模型服务、能力（工具组开关）、会话模式（列表 + 编辑页）、用量、手机权限（`PermissionCatalog`，各项权限用到时才申请）、关于（自检 `ReliabilityDoctor`、引擎重启、崩溃记录）。
 - 视觉对齐 dsh Web：颜色、字号、圆角取自 dsh 的 ui-theme，映射到 Material 3，不启用动态取色。见 [design-tokens.md](design-tokens.md) 和 `core/designsystem/`。
 
@@ -201,4 +202,4 @@ js/build-engine.sh                # engine.zip + engine.sha256 → $OUT_DIR
 - 原生库：`native/build.sh` 交叉编译 Node 24.22.1（`--shared --dest-os=android`，Termux 补丁加少量自有补丁）、JNI 包装 `libdshengine.so`、flock 和 node-pty 两个插件（打包为 `libdsh_flock.so`、`libdsh_pty.so`）。产物以 GitHub Release 发布，tag 是 `native-node<版本>-<输入哈希>`。`librg.so` 是上游的 ripgrep 二进制。
 - 引擎包：用 npm 按 lockfile 安装锁定版本的 dsh，复制 `js/packages/*`（含 vendored 的 `@snnh/dsh-llm-service-lite`，其依赖必须已在 lockfile 树里且版本满足），打 `js/patches/*`，裁剪掉用不到的包，校验没有符号链接，生成确定性的 zip。
 - Gradle 属性：`dsh.nativeOut`（默认 `toolchains/out/jniLibs`）、`dsh.engineOut`（默认 `toolchains/out/engine`，即 build-engine.sh 的输出目录）、`dsh.thirdPartyOut`（Shizuku APK，默认 `toolchains/out/third-party`）、`dsh.fetchShizuku=false`（不内置 Shizuku）。在 arm64 Linux 主机上构建时需要传 `-Pandroid.aapt2FromMavenOverride=<arm64 aapt2>`。`toolchains/` 已被 gitignore。
-- 技术栈：Kotlin、Compose + Material 3、Hilt、Room、DataStore、kotlinx.serialization、Coil 3、multiplatform-markdown-renderer、Shizuku API、Play services location（只用于地理围栏）、pdfbox-android、Apache MINA SSHD + net.i2p eddsa（远程模式，约 +2.3 MB dex，不带 BouncyCastle）。
+- 技术栈：Kotlin、Compose + Material 3、Hilt、Room、DataStore、kotlinx.serialization、Coil 3、multiplatform-markdown-renderer、Shizuku API、Play services location（只用于地理围栏）、pdfbox-android、Apache MINA SSHD + net.i2p eddsa（远程模式，约 +2.3 MB dex，不带 BouncyCastle）、RaTeX（公式排版，arm64 .so + KaTeX 字体，约 +1.8 MB）。

@@ -146,6 +146,7 @@
     <string name="translation_err_other">Не удалось перевести: %1$s</string>
     <string name="inspect">Просмотр</string>
     <string name="copied">Скопировано</string>
+    <string name="math_copy">Копировать формулу</string>
     <string name="screenshot">Снимок экрана</string>
     <string name="images_n">Изображения ×%1$d</string>
     <string name="files_n">Файлы ×%1$d</string>
