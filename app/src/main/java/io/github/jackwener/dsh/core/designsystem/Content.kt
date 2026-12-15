@@ -58,6 +58,15 @@ import com.mikepenz.markdown.model.markdownAnnotator
 import com.mikepenz.markdown.model.markdownAnnotatorConfig
 import com.mikepenz.markdown.model.markdownPadding
 import io.github.jackwener.dsh.R
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
+import com.mikepenz.markdown.model.markdownInlineContent
+import io.github.jackwener.dsh.core.session.DshFlavour
+import io.github.jackwener.dsh.core.session.MathMarkdown
+import io.github.jackwener.dsh.core.session.MathPart
+import io.github.jackwener.dsh.core.session.MathSpan
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -75,14 +84,49 @@ fun copyText(context: Context, text: String) {
  * dsh MarkdownText: 14/24 body, h1 21/30 … h4 14/24, R16 code blocks on the code-block fill,
  * inline code on the inline-code fill. [compact] is the thinking style (13/20 tertiary).
  * [breaks]: every line break is kept (what people type, e.g. a user's message), not only paragraph breaks.
+ * LaTeX formulas (#104, [MathMarkdown]) are typeset: inline ones in the line, display ones as blocks.
  */
 @Composable
 fun DshMarkdown(text: String, modifier: Modifier = Modifier, compact: Boolean = false, color: Color = if (compact) Dsh.colors.labelTertiary else Dsh.colors.labelPrimary,
                 breaks: Boolean = false) {
+    val doc = remember(text) { MathMarkdown.prepare(text) }
+    if (doc.math.isEmpty()) return MarkdownBody(text, modifier, compact, color, breaks)
+    val body = bodyStyle(compact, color)
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val argb = color.toArgb()
+    val formulas = remember(doc.math, body.fontSize, argb, density) { typeset(context, density, doc.math, body, argb) }
+    BoxWithConstraints(modifier) {
+        val width = maxWidth
+        val inline = mathInlineContent(doc.math, formulas, body, width)
+        val math = remember(formulas, inline) { MathText(doc.math, formulas, inline) }
+        Column {
+            doc.parts.forEach { p ->
+                when (p) {
+                    is MathPart.Markdown -> MarkdownBody(p.text, Modifier, compact, color, breaks, math)
+                    is MathPart.Block -> MathBlock(doc.math[p.index], formulas[p.index], width, body)
+                }
+            }
+        }
+    }
+}
+
+/** A text's typeset formulas, for the renderer: inline content and the annotator that puts it in. */
+private class MathText(val math: List<MathSpan>, val formulas: List<Formula?>, val inline: Map<String, InlineTextContent>)
+
+private fun bodyStyle(compact: Boolean, color: Color) = (if (compact) DshType.xs13 else DshType.body).copy(color = color)
+
+@Composable
+private fun MarkdownBody(text: String, modifier: Modifier, compact: Boolean, color: Color, breaks: Boolean, math: MathText? = null) {
     val c = Dsh.colors
-    val body = (if (compact) DshType.xs13 else DshType.body).copy(color = color)
+    val body = bodyStyle(compact, color)
     fun h(size: Int, line: Int, w: Int) = body.copy(fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight(w))
     val code = DshType.mono12.copy(fontSize = 11.sp, lineHeight = 19.sp, color = c.labelPrimary)
+    val annotator = remember(math, breaks) {
+        val config = markdownAnnotatorConfig(eolAsNewLine = breaks)
+        if (math == null) markdownAnnotator(config)
+        else markdownAnnotator(config) { content, child -> annotateMath(content, child, math.math, math.formulas) }
+    }
     Markdown(
         text,
         colors = markdownColor(text = color, codeBackground = c.codeBlock, inlineCodeBackground = c.inlineCode, dividerColor = c.borderL2, tableBackground = c.bgModule),
@@ -97,7 +141,10 @@ fun DshMarkdown(text: String, modifier: Modifier = Modifier, compact: Boolean = 
             table = body.copy(fontSize = 13.sp, lineHeight = 22.sp),
         ),
         padding = markdownPadding(block = if (compact) 2.dp else 6.dp, codeBlock = androidx.compose.foundation.layout.PaddingValues(14.dp, 10.dp)),
-        annotator = markdownAnnotator(markdownAnnotatorConfig(eolAsNewLine = breaks)),
+        flavour = DshFlavour,
+        parser = DshFlavour.parser,
+        annotator = annotator,
+        inlineContent = markdownInlineContent(math?.inline ?: emptyMap()),
         components = markdownComponents(
             checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) },
             table = { DshTable(it.content, it.node, it.typography.table) },
