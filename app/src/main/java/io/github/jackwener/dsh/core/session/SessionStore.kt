@@ -1172,8 +1172,9 @@ class SessionStore @Inject constructor(
             // P0′-SEC T0-3: Ask also confirms outward egress; only pure on-device reads auto-pass.
             PermissionPreset.Ask -> if (!outward && (risk == Risk.sensitive || risk == Risk.read)) return "allowed-once"
         }
-        // An outward tool or a dangerous tool is never covered by a per-session "always allow".
-        if (!outward && risk != Risk.dangerous && sessionGrants[sessionId]?.contains(tool) == true) return "allowed-once"
+        // A dangerous tool is never covered by a per-session "always allow" (two-stage delete relies on
+        // this). Outward tools ARE: the user decides that risk by tapping "always allow" on the card.
+        if (risk != Risk.dangerous && sessionGrants[sessionId]?.contains(tool) == true) return "allowed-once"
         val key = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<ApprovalOutcome>()
         approvals[key] = deferred
