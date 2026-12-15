@@ -62,7 +62,7 @@ jobs:
           IN_NAME: ${{ inputs.version_name }}
           IN_CODE: ${{ inputs.version_code }}
         run: |
-          set -euo pipefail
+          set -eu
           NAME="$IN_NAME"
           CODE="$IN_CODE"
           # 仓库中的默认值写在 build.gradle.kts 的 orNull ?: 右侧

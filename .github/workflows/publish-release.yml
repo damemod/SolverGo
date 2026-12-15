@@ -61,10 +61,11 @@ jobs:
           IN_CODE: ${{ inputs.version_code }}
           AUTO: ${{ inputs.auto_bump }}
         run: |
-          set -euo pipefail
+          set -eu
           NAME="$IN_NAME"
           CODE="$IN_CODE"
-          LAST="$(git tag -l 'v*' --sort=-v:refname | head -1 || true)"
+          # head 提前关闭管道会让 git 收到 SIGPIPE，配合 pipefail 会误判为失败，故不启用 pipefail
+          LAST="$(git tag -l 'v*' --sort=-v:refname 2>/dev/null | head -1 || true)"
           if [ -n "$LAST" ]; then
             LAST_NAME="${LAST#v}"
             # 上一版的 versionCode 以 Release 里的 update.json 为准（build.gradle.kts 里的值可能已过期）
@@ -75,8 +76,8 @@ jobs:
             [ -n "$NAME" ] || NAME="$(printf '%s' "${LAST_NAME}" | awk -F. '{printf "%d.%d.0", $1, $2+1}')"
             [ -n "$CODE" ] || CODE="$( [ -n "${LAST_CODE:-}" ] && echo $((LAST_CODE + 1)) )"
           fi
-          [ -n "$NAME" ] || NAME="$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | head -1 | cut -d'"' -f2)"
-          [ -n "$CODE" ] || CODE="$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | head -1 | awk '{print $3}')"
+          [ -n "$NAME" ] || NAME="$(grep -oE 'versionName = providers.*\?: "[^"]+"' app/build.gradle.kts | sed -E 's/.*\?: "([^"]+)".*/\1/')"
+          [ -n "$CODE" ] || CODE="$(grep -oE 'versionCode = providers.*\?: [0-9]+' app/build.gradle.kts | sed -E 's/.*\?: ([0-9]+).*/\1/')"
           case "$NAME" in *[!0-9.]*|"") echo "::error::版本名不合法: $NAME"; exit 1;; esac
           case "$CODE" in *[!0-9]*|"") echo "::error::versionCode 不合法: $CODE"; exit 1;; esac
           echo "版本 versionName=$NAME versionCode=$CODE（上一版 ${LAST:-无}）"
