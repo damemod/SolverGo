@@ -50,6 +50,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitAllPointersUp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
@@ -137,8 +138,13 @@ fun ChatStream(
     var follow by rememberSaveable { mutableStateOf(true) }
     val atBottom by remember { derivedStateOf { !listState.canScrollForward } }
     // A tap in the list (opening a step group, a long message) grows it under the finger: keep the view
-    // where the user looks until new content arrives or the user returns to the bottom.
+    // where the user looks until the user returns to the bottom or a new turn starts. Streaming events
+    // must NOT end the hold: they arrive every few ms and the pin below would then yank the list back
+    // to the tail, out from under a finger that is still reading what it just opened.
     var hold by remember { mutableStateOf(false) }
+    // A finger on the list: while it is down the pin below never runs, so a streaming tail cannot
+    // scroll the list out from under the gesture.
+    var touching by remember { mutableStateOf(false) }
     LaunchedEffect(atBottom) { if (atBottom) { follow = true; hold = false } }
     // One stream shown for another conversation (the quick panel): its latest.
     var shown by rememberSaveable { mutableStateOf(live.sessionId) }
@@ -156,11 +162,15 @@ fun ChatStream(
             }
         }
     }
-    val tailKey = listOf(conv.turns.size, conv.turns.lastOrNull()?.key, conv.turns.lastOrNull()?.blocks?.size, conv.turns.lastOrNull()?.status, live.events.size, live.running, live.runningCommand, live.steers.size)
+    // A new turn starts, the conversation is switched, or the user returns to the bottom: the hold
+    // ends. Streaming events deliberately do not clear it (see [hold]).
+    val tailKey = listOf(conv.turns.size, conv.turns.lastOrNull()?.key, conv.turns.lastOrNull()?.status, live.running, live.runningCommand)
     LaunchedEffect(tailKey) { hold = false }
-    // Keep the tail in view while following, whatever made the content grow.
+    // Keep the tail in view while following, whatever made the content grow — but never while a finger
+    // is on the list or a drag is in flight: scrollToItem cancels an in-progress drag, which is what
+    // made the list feel stuck for seconds after a tap.
     LaunchedEffect(listState) {
-        snapshotFlow { follow && !hold && listState.canScrollForward && !listState.isScrollInProgress }.collect { pin ->
+        snapshotFlow { follow && !hold && !touching && !listState.isScrollInProgress && listState.canScrollForward }.collect { pin ->
             if (pin) listState.layoutInfo.totalItemsCount.takeIf { it > 0 }?.let { listState.scrollToItem(it - 1, Int.MAX_VALUE / 2) }
         }
     }
@@ -171,7 +181,15 @@ fun ChatStream(
         ImageScope(live.hostId != null, java.io.File(context.filesDir, "dsh-home"), io.github.jackwener.dsh.core.platform.Workspace.home(context), conv.cwd)
     }
     CompositionLocalProvider(LocalImageScope provides imageScope) { Box(modifier) {
-        LazyColumn(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); hold = true } },
+        LazyColumn(Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                hold = true
+                touching = true
+                // Released (or cancelled) ends the touch; the pin may resume after this.
+                try { awaitAllPointersUp(pass = PointerEventPass.Initial) } finally { touching = false }
+            }
+        },
             state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
             // Forking needs the conversation at rest (no turn running, no fork being made).
