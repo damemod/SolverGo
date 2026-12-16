@@ -61,4 +61,32 @@ class InputRedactorTest {
         val twice = InputRedactor.redact(once)
         assertEquals(once, twice)
     }
+
+    @Test fun `PKCS8 private key block without type prefix is masked`() {
+        // CodeRabbit PR#12: `[A-Z ]+PRIVATE KEY` required a type word, so the most common
+        // `-----BEGIN PRIVATE KEY-----` (PKCS#8) slipped through. RSA/EC still covered.
+        val pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----"
+        val out = InputRedactor.redact(pem)
+        assertTrue("body gone: $out", !out.contains("MIIEvQIBADANBgkq"))
+        assertTrue("block masked: $out", out.contains("<redacted private key>"))
+    }
+
+    @Test fun `URL credential matching stays inside the authority`() {
+        // CodeRabbit PR#12: the value class did not exclude '?', so a query like
+        // `?next=user:pass@host` ate the original host and changed the target.
+        val url = "https://example.com?next=user:pass@example.org"
+        assertEquals(url, InputRedactor.redact(url)) // untouched: '?' is not an authority boundary
+        // A genuine userinfo credential is still masked.
+        assertEquals("https://<redacted>@example.org/path", InputRedactor.redact("https://user:pass@example.org/path"))
+    }
+
+    @Test fun `quoted named credential is fully masked`() {
+        // CodeRabbit PR#12: `[^\s"&,;}]+` stopped at the first space, leaking the rest of a
+        // quoted password; a value starting with '&' was not matched at all.
+        assertEquals("password=\"<redacted>\"", InputRedactor.redact("password=\"hello world\""))
+        assertEquals("token='<redacted>'", InputRedactor.redact("token='a&b,c;d'"))
+        assertEquals("secret=\"<redacted>\"", InputRedactor.redact("secret=\"&leading-amp\""))
+        // Unquoted values keep their original delimiters and still stop at '&'.
+        assertEquals("password=<redacted>&next=1", InputRedactor.redact("password=hunter2&next=1"))
+    }
 }

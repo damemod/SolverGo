@@ -488,17 +488,19 @@ class SessionStore @Inject constructor(
      * engine problems: a failure becomes an `app/error` record in the log (shown as a failed
      * turn with a retry affordance) and the session goes back to idle.
      */
-    suspend fun prompt(sessionId: String, text: String, ruleId: Long? = null, images: List<Pair<String, String>> = emptyList(), attachments: List<JsonObject> = emptyList()) {
+    suspend fun prompt(sessionId: String, text: String, ruleId: Long? = null, images: List<Pair<String, String>> = emptyList(), attachments: List<JsonObject> = emptyList(), fromApp: Boolean = false) {
         val now = System.currentTimeMillis()
         val existing = dao.get(sessionId)
         val live = flowOf(sessionId).value
         attempts.merge(sessionId, 1, Int::plus)
-        val appPrompt = text.startsWith(APP_PROMPT_PREFIX)
+        // 来源由调用方证明，不能靠正文前缀：APP_PROMPT_PREFIX 是普通字符串 "[DSH] "，用户若在闲置
+        // 会话输入 "[DSH] password=hunter2" 曾能冒充 App 提示词、跳过脱敏，明文进标题和引擎请求；
+        // 同一文本走 steer() 却会被脱敏。只有 App 内部发出的 CONTINUE_* 控制消息传 fromApp=true。
+        // 文本里的前缀仍保留（投影折叠语义靠它），但脱敏豁免/能力守卫不依赖这个可伪造的前缀。
+        val appPrompt = fromApp
         // 发送前脱敏：用户贴进聊天框的凭据（sk-… / ghp_… / Bearer … / 私钥块 / api_key=…）不送进模型。
         // 在这里（prompt 入口）一次处理，后面的会话标题、retryText、送引擎都自然用脱敏后的值；
         // 若只在送引擎那一步做，标题会把密钥明文存进会话列表，重试又会把原文再送一次。
-        // onUserPrompt 与 appPrompt 判定仍用原文：那是 App 内的知识/经验匹配与"是否 App 代发"的判断，
-        // 脱敏后的文本会让它们匹配不上。
         val sentText = if (appPrompt) text else InputRedactor.redact(text)
         // Steering a running turn (also a queued message sent now) stays part of the same task.
         if (!appPrompt && (!live.running || live.waitingForNetwork)) autoContinued.remove(sessionId)
@@ -666,7 +668,7 @@ class SessionStore @Inject constructor(
         if (flowOf(sessionId).value.running) return
         autoContinued.remove(sessionId)
         appendLocal(sessionId, "app/notice", buildJsonObject { put("kind", USER_CONTINUE); put("text", context.getString(R.string.user_continue_notice)) })
-        prompt(sessionId, CONTINUE_TASK, ruleIdOfSession(sessionId))
+        prompt(sessionId, CONTINUE_TASK, ruleIdOfSession(sessionId), fromApp = true)
     }
 
     private suspend fun fail(sessionId: String, kind: String, message: String, code: String?, retryText: String?) {
@@ -1437,7 +1439,7 @@ class SessionStore @Inject constructor(
             combine(Connectivity.onlineFlow(context), flow) { online, s -> online || !s.waitingForNetwork }.first { it }
             if (!flow.value.waitingForNetwork) return@launch
             mutate(sessionId) { it.copy(waitingForNetwork = false) }
-            prompt(sessionId, CONTINUE_AFTER_NETWORK, ruleIdOfSession(sessionId))
+            prompt(sessionId, CONTINUE_AFTER_NETWORK, ruleIdOfSession(sessionId), fromApp = true)
         }
         return true
     }
@@ -1495,7 +1497,7 @@ class SessionStore @Inject constructor(
         scope.launch {
             delay(retryInMs)
             // Skip sessions the user stopped during the backoff.
-            resume.filter { flowOf(it).value.running }.forEach { id -> scope.launch { prompt(id, if (remote) CONTINUE_AFTER_DISCONNECT else CONTINUE_AFTER_CRASH, ruleIdOfSession(id)) } }
+            resume.filter { flowOf(it).value.running }.forEach { id -> scope.launch { prompt(id, if (remote) CONTINUE_AFTER_DISCONNECT else CONTINUE_AFTER_CRASH, ruleIdOfSession(id), fromApp = true) } }
         }
     }
 

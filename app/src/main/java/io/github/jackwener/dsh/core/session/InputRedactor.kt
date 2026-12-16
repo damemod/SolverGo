@@ -40,8 +40,9 @@ object InputRedactor {
 
     private val rules: List<Pair<Regex, String>> = listOf(
         // 整块的私钥：从 BEGIN 到 END，跨行。必须放最前，否则内部的 base64 会被别的规则切碎。
+        // 类型前缀用 *（不是 +）：PKCS#8 的 `-----BEGIN PRIVATE KEY-----` 没有类型词，最常见，必须命中。
         Regex(
-            "-----BEGIN [A-Z ]+PRIVATE KEY-----.*?-----END [A-Z ]+PRIVATE KEY-----",
+            "-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
             setOf(RegexOption.DOT_MATCHES_ALL)
         ) to "<redacted private key>",
         // GitHub token：ghp_/gho_/ghu_/ghs_/ghr_ 与细粒度 pat。
@@ -54,10 +55,15 @@ object InputRedactor {
         Regex("\\beyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{6,}(?:\\.[A-Za-z0-9_-]*)?") to MASK,
         // Authorization: Bearer …
         Regex("(?i)\\b(bearer)\\s+[A-Za-z0-9._~+/=-]{6,}") to "$1 $MASK",
-        // URL 里的 user:pass@
-        Regex("(?<=://)[^/\\s:@]+:[^/\\s@]+@") to "$MASK@",
-        // 具名凭据：api_key=… / "token": "…" / password: …（名字整体匹配，max_tokens 不命中）
-        Regex("""(?i)(\b$CRED_NAME)(?![A-Za-z])("?\s*[=:]\s*"?)([^\s"&,;}]+)""") to "$1$2$MASK",
+        // URL 里的 user:pass@。字符类排除 ? 与 #，匹配限定在 authority 内——
+        // 否则 https://example.com?next=user:pass@evil.org 会跨过 '?' 吞掉原主机、改变目标。
+        Regex("(?<=://)[^/\\s:@?#]+:[^/\\s@?#]+@") to "$MASK@",
+        // 具名凭据：api_key=… / "token": "…" / password: …（名字整体匹配，max_tokens 不命中）。
+        // 值分三种：双引号、单引号、无引号。引号分支完整吃到未转义的结束引号，允许空格/&/逗号/分号/转义字符，
+        // 避免 password="hello world" 只遮前半、后缀泄露；替换时保留引号本身。无引号分支保留原有边界。
+        Regex("(?i)(\\b$CRED_NAME)(?![A-Za-z])(\"?\\s*[=:]\\s*\")((?:[^\"\\\\]|\\\\.)*)\"") to "$1$2$MASK\"",
+        Regex("""(?i)(\b$CRED_NAME)(?![A-Za-z])("?\s*[=:]\s*')((?:[^'\\]|\\.)*)'""") to "$1$2$MASK'",
+        Regex("""(?i)(\b$CRED_NAME)(?![A-Za-z])("?\s*[=:]\s*"?)([^\s"&,;}'#]+)""") to "$1$2$MASK",
     )
 
     /**
