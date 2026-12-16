@@ -2,6 +2,7 @@ package io.github.jackwener.dsh.core.capability.tools
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -22,6 +23,17 @@ object ProtectedPaths {
      * SettingsRepository 在键缺失时用它作升级后的默认保护。
      */
     val DEFAULT: List<String> = listOf("DCIM", "Pictures", "Movies", "Android/media", ".thumbnails", ".trash")
+
+    /**
+     * 字符串数组参数解析，必须与 [io.github.jackwener.dsh.core.capability.strs] 同源：接受单个非空
+     * 字符串，并从数组里保留有效原语、跳过非原语值。工具体用 strs() 读取路径，门控若只认 JsonArray，
+     * 单字符串 `paths="..."` 或混入 `{}` 的畸形数组都会绕过门控——两者解析规则不一致即是安全绕过。
+     */
+    private fun JsonObject.ss(name: String): List<String> = when (val v = this[name]) {
+        is JsonArray -> v.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        is JsonPrimitive -> listOfNotNull(v.contentOrNull?.takeIf { it.isNotEmpty() })
+        else -> emptyList()
+    }
 
     internal val ALIASES = listOf(
         "/mnt/sdcard" to "/storage/emulated/0",
@@ -96,7 +108,6 @@ object ProtectedPaths {
      */
     fun ancestorTargetsOf(tool: String, args: JsonObject): List<String> = runCatching {
         fun JsonObject.s(name: String) = this[name]?.jsonPrimitive?.contentOrNull
-        fun JsonObject.ss(name: String) = (this[name] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
         when (tool) {
             "archive_create", "file_delete_probe", "file_delete_confirm", "file_stat" -> args.ss("paths")
             "file_move" -> (args["items"] as? JsonArray)?.flatMap { el ->
@@ -112,7 +123,6 @@ object ProtectedPaths {
      */
     fun targetsOf(tool: String, args: JsonObject): List<String> = runCatching {
         fun JsonObject.s(name: String) = this[name]?.jsonPrimitive?.contentOrNull
-        fun JsonObject.ss(name: String) = (this[name] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
         when (tool) {
             "file_read", "file_list", "file_write" -> listOfNotNull(args.s("path"))
             "file_search" -> listOfNotNull(args.s("dir"))

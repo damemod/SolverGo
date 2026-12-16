@@ -3,6 +3,7 @@ package io.github.jackwener.dsh.core.capability.tools
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -141,5 +142,27 @@ class ProtectedPathsTest {
         // AppTools.share_to_app passes `paths` straight to canonicalFile + FileProvider; without
         // this entry protectedHit returns null and the file's read grant leaks to the target app.
         assertTrue(ProtectedPaths.targetsOf("share_to_app", obj("paths" to arr("/sdcard/DCIM/a.jpg"))).contains("/sdcard/DCIM/a.jpg"))
+    }
+
+    @Test fun `ss parses the same forms as Tool dot strs`() {
+        fun obj(vararg pairs: Pair<String, kotlinx.serialization.json.JsonElement>) =
+            buildJsonObject { pairs.forEach { (k, v) -> put(k, v) } }
+        fun arr(vararg values: String) = buildJsonArray { values.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+        // share_to_app reads paths with Tool.strs(), which accepts a single string. The gate's ss()
+        // used to accept only JsonArray, so a single string slipped past protectedHit entirely.
+        assertTrue(ProtectedPaths.targetsOf("share_to_app", obj(
+            "paths" to kotlinx.serialization.json.JsonPrimitive("/sdcard/DCIM/a.jpg"))).contains("/sdcard/DCIM/a.jpg"))
+        // A mixed array with a non-primitive element used to make jsonPrimitive throw, and the
+        // enclosing runCatching swallowed the whole call into an empty list. strs() keeps the valid
+        // primitive and skips the non-primitive; ss() must do the same.
+        val mixed = buildJsonArray {
+            add(kotlinx.serialization.json.JsonPrimitive("/sdcard/DCIM/a.jpg"))
+            add(buildJsonObject {})
+            add(kotlinx.serialization.json.JsonPrimitive("/sdcard/Pictures/b.png"))
+        }
+        assertEquals(listOf("/sdcard/DCIM/a.jpg", "/sdcard/Pictures/b.png"),
+            ProtectedPaths.targetsOf("share_to_app", obj("paths" to mixed)))
+        // Normal array still works.
+        assertTrue(ProtectedPaths.targetsOf("file_stat", obj("paths" to arr("/sdcard/DCIM"))).contains("/sdcard/DCIM"))
     }
 }
