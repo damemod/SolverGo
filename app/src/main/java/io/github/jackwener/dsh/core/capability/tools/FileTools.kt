@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.webkit.MimeTypeMap
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.capability.CallContext
 import io.github.jackwener.dsh.core.capability.InvalidArgsException
 import io.github.jackwener.dsh.core.capability.PermissionMissingException
@@ -25,8 +26,12 @@ import io.github.jackwener.dsh.core.platform.ShellFiles
 import io.github.jackwener.dsh.core.platform.ShizukuShell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.io.InputStream
@@ -45,11 +50,38 @@ import javax.inject.Singleton
  * service instead ([PrivateStorage], ShellFiles), with the same limits and the same risk levels.
  */
 @Singleton
-class FileTools @Inject constructor(@ApplicationContext private val context: Context, private val shizuku: ShizukuShell) : ToolSet {
+class FileTools @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val shizuku: ShizukuShell,
+    private val settings: SettingsRepository,
+) : ToolSet {
     private val root: File = Environment.getExternalStorageDirectory()
+    private val externalRoot: String get() = root.canonicalPath
 
     /** Session-scoped one-shot deletion tokens (SAF two-stage confirm); survives across invokes. */
     private val deletions = DeleteConfirmation()
+
+    /** 归一化的受保护根，随设置变化刷新；@Volatile 供跨线程读。 */
+    @Volatile private var protectedRoots: List<String> = ProtectedPaths.normalizeRoots(ProtectedPaths.DEFAULT, root.canonicalPath)
+    private val gateScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    init {
+        gateScope.launch {
+            settings.settings.map { it.protectedPaths }.distinctUntilChanged().collect { paths ->
+                protectedRoots = ProtectedPaths.normalizeRoots(paths, externalRoot)
+            }
+        }
+    }
+
+    /** 受保护路径判定（用当前缓存的根）；入口门与遍历过滤共用。 */
+    private fun isProtected(path: String): Boolean = ProtectedPaths.isProtected(path, protectedRoots, externalRoot)
+
+    /**
+     * 公共兜底门：给出一次 file_* 调用里首个命中的受保护路径（若没有则 null），
+     * 供 CapabilityHub.invoke() 在所有设备工具入口统一拦截（含规则步骤直调）。
+     */
+    fun protectedHit(tool: String, args: JsonObject): String? =
+        ProtectedPaths.targetsOf(tool, args).firstOrNull { isProtected(it) }
 
     private fun need() { if (!hasAllFilesAccess(context)) throw PermissionMissingException("All files access") }
 
@@ -61,6 +93,7 @@ class FileTools @Inject constructor(@ApplicationContext private val context: Con
         val allowed = listOf(root.canonicalPath, "/storage", "/sdcard")
         if (allowed.none { f.path.startsWith(it) })
             throw InvalidArgsException("Path outside shared storage is not accessible: ${f.path}")
+        if (isProtected(f.path)) throw ProtectedPathException(f.path)
         return f
     }
 
@@ -140,8 +173,10 @@ class FileTools @Inject constructor(@ApplicationContext private val context: Con
                 val dir = resolve(args.str("dir") ?: root.path)
                 val limit = (args.int("limit") ?: 100).coerceIn(1, 1000)
                 if (viaShell(dir)) {
-                    val r = rows(shell().fsSearch(dir.path, args.str("name"), args.str("content")?.takeIf { it.isNotEmpty() }, args.bool("regex") == true, limit, args.str("sort")))
-                    val total = r.total ?: r.rows.size
+                    val raw = rows(shell().fsSearch(dir.path, args.str("name"), args.str("content")?.takeIf { it.isNotEmpty() }, args.bool("regex") == true, limit, args.str("sort")))
+                    // 遍历级门：命中路径逐个判定，受保护目录内的条目不返回（不泄露其存在，也不读内容）。
+                    val r = Rows(raw.rows.filterNot { isProtected(it.path) }, raw.total, raw.note)
+                    val total = r.total?.minus(raw.rows.size - r.rows.size)?.coerceAtLeast(r.rows.size) ?: r.rows.size
                     return@io ToolResult.text((if (r.rows.isEmpty()) "No files found." else
                         "$total match(es)${if (total > r.rows.size) ", showing ${r.rows.size}" else ""} (via Shizuku):\n" + r.rows.joinToString("\n") { it.describe() }) +
                         (r.note?.let { "\n(note: $it)" } ?: ""))
@@ -153,7 +188,9 @@ class FileTools @Inject constructor(@ApplicationContext private val context: Con
                 // Literal by default (a model's "a.b(c" is not meant as a regex); -e keeps a leading '-' from reading as a flag.
                 val cmd = if (content != null) listOf(rg, "-l", "-i") + (if (args.bool("regex") == true) emptyList() else listOf("-F")) + filters + listOf("-e", content, "--", dir.path)
                     else listOf(rg, "--files") + filters + listOf("--", dir.path)
-                val (files, problem) = run(cmd)
+                val (allFiles, problem) = run(cmd)
+                // 遍历级门：rg 的命中逐个判定，受保护目录内的文件不出现在结果里。
+                val files = allFiles.filterNot { isProtected(it.path) }
                 if (problem != null && files.isEmpty()) return@io ToolResult.error("failed", problem)
                 val sorted = when (args.str("sort")) {
                     "largest" -> files.sortedByDescending { it.length() }

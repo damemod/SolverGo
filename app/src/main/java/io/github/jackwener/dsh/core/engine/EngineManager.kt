@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Bundle
+import android.os.Environment
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -12,6 +13,7 @@ import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.account.AccountRepository
 import io.github.jackwener.dsh.core.capability.CapabilityHub
+import io.github.jackwener.dsh.core.capability.tools.ProtectedPaths
 import io.github.jackwener.dsh.core.data.SecretStore
 import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.provider.EngineCatalog
@@ -359,7 +361,7 @@ class EngineManager @Inject constructor(
             val tBound = System.currentTimeMillis()
             val fingerprint = profileFingerprint(st, hasKey)
             withContext(Dispatchers.IO) { writeProfilePatch(profilePatch(st, hasKey)) }
-            val handles = withContext(Dispatchers.IO) { service.start(environment(secrets.read(), providerKeys(st), st.engineExtraNodeOptions)) }
+            val handles = withContext(Dispatchers.IO) { service.start(environment(secrets.read(), providerKeys(st), st.engineExtraNodeOptions, st.protectedPaths)) }
             val sdkIn = ParcelFileDescriptor.AutoCloseOutputStream(handles.pfd("sdk_in"))
             val sdkOut = ParcelFileDescriptor.AutoCloseInputStream(handles.pfd("sdk_out"))
             val bridgeFd = handles.pfd("bridge")
@@ -615,7 +617,7 @@ class EngineManager @Inject constructor(
         check(tmp.renameTo(f)) { "could not write ${f.path}" }
     }
 
-    private fun environment(apiKey: String?, providerKeys: Map<String, String>, extraNodeOptions: String) = Bundle().apply {
+    private fun environment(apiKey: String?, providerKeys: Map<String, String>, extraNodeOptions: String, protectedPaths: List<String>) = Bundle().apply {
         startedNodeOptions = extraNodeOptions
         startedTz = TimeZone.getDefault().id
         startedLocale = Locale.getDefault().toLanguageTag()
@@ -633,6 +635,9 @@ class EngineManager @Inject constructor(
         providerKeys.forEach { (env, key) -> putString(env, key) }
         putString("DSH_ANDROID_PACKAGE", context.packageName)
         putString("DSH_ANDROID_LOCALE", startedLocale)
+        // 受保护路径门（批次1）：规范化清单以换行分隔注入引擎侧 plugin-guard，与 App 侧同一批配置。
+        // 引擎侧只拦结构化文件工具（read/read_image/write/edit/glob/grep），shell 不在范围内。
+        putString("DSH_PROTECTED_PATHS", ProtectedPaths.normalizeRoots(protectedPaths, Environment.getExternalStorageDirectory().canonicalPath).joinToString("\n"))
         // Node otherwise runs in UTC (local time for the model, daily budget at local midnight).
         // DSH_ANDROID_TZ lets the bundle's preload re-apply it where AT_SECURE makes Node drop TZ.
         putString("TZ", startedTz)

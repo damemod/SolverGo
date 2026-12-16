@@ -13,6 +13,7 @@ import io.github.jackwener.dsh.core.capability.tools.FileTools
 import io.github.jackwener.dsh.core.capability.tools.KnowledgeTools
 import io.github.jackwener.dsh.core.capability.tools.MediaTools
 import io.github.jackwener.dsh.core.capability.tools.NotificationTools
+import io.github.jackwener.dsh.core.capability.tools.ProtectedPathException
 import io.github.jackwener.dsh.core.capability.tools.RuleTools
 import io.github.jackwener.dsh.core.capability.tools.ScreenTools
 import io.github.jackwener.dsh.core.capability.tools.SystemTools
@@ -73,7 +74,7 @@ class CapabilityHub @Inject constructor(
     private val rules: RuleDao,
     private val lock: LockState,
     private val sessions: Lazy<SessionStore>,
-    files: FileTools, apps: AppTools, screen: ScreenTools, system: SystemTools, notifications: NotificationTools,
+    private val files: FileTools, apps: AppTools, screen: ScreenTools, system: SystemTools, notifications: NotificationTools,
     comms: CommsTools, media: MediaTools, clipboard: ClipboardTools, browser: BrowserTools, ruleTools: RuleTools,
     knowledge: KnowledgeTools,
     private val shellGate: ShellGate,
@@ -194,6 +195,12 @@ class CapabilityHub @Inject constructor(
         val callId = params["callId"]?.jsonPrimitive?.contentOrNull ?: ""
         val args = (params["args"] as? JsonObject) ?: JsonObject(emptyMap())
         val tool = allTools[name] ?: return ToolResult.error("invalid_args", "unknown tool $name")
+        // 受保护路径公共兜底门：所有设备工具入口（含规则步骤直调）统一拦截 file_* 里的隐私目录。
+        // FileTools.resolve() 内也有一道门；这里覆盖任何绕过 ToolSet 直调的路径，双保险。
+        files.protectedHit(name, args)?.let { hit ->
+            return ToolResult.error("protected_path",
+                "Path '$hit' is in a protected privacy folder. Access is refused; nothing was read or changed.")
+        }
         val group = ToolGroup.of(tool.descriptor.group)
         if (group !in settings.current().enabledGroups) return ToolResult.error("not_authorized",
             "The '${tool.descriptor.group}' capability is turned off. Ask the user to enable it in DSH → Settings → Agent.")
@@ -295,6 +302,8 @@ class CapabilityHub @Inject constructor(
             ToolResult.error("failed", "The step timed out internally (${e.message}); check the current state before retrying.")
         } catch (e: InvalidArgsException) {
             ToolResult.error("invalid_args", e.message ?: "invalid arguments")
+        } catch (e: ProtectedPathException) {
+            ToolResult.error("protected_path", e.message ?: "path is protected")
         } catch (e: Exception) {
             Log.w(TAG, "tool $name failed", e)
             ToolResult.error("failed", "${e.javaClass.simpleName}: ${e.message}")
