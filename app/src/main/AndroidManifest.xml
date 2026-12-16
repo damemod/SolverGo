@@ -297,6 +297,9 @@
         <receiver android:name=".core.platform.TermuxResultReceiver" android:exported="false" />
         <!-- The wireless-debugging pairing notification's code reply and 取消 (#71). -->
         <receiver android:name=".core.platform.adb.AdbPairingReceiver" android:exported="false" />
+        <!-- 审批通知的「允许这一次 / 拒绝」按钮。exported=false + FLAG_IMMUTABLE：别的应用既不能伪造也不能改写它；
+             只有读类且非外传的审批才会挂这两个按钮（core/session/NotificationApproval）。 -->
+        <receiver android:name=".core.platform.ApprovalActionReceiver" android:exported="false" />
         <receiver android:name=".core.trigger.BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

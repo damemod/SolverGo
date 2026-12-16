@@ -1190,8 +1190,16 @@ class SessionStore @Inject constructor(
         val key = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<ApprovalOutcome>()
         approvals[key] = deferred
+        // A read/sensitive, non-outward approval may be answered from the notification's two buttons:
+        // those are the cases whose consequence is reversible and whose context (command, path, amount)
+        // is not the thing being decided. Anything else keeps its full card — the notification carries
+        // no room for that context, and a one-tap allow on a write, a dangerous action or an egress is
+        // exactly the mistake the card exists to prevent.
+        val quickAnswer = if (NotificationApproval.allowsQuickAnswer(risk, outward)) key else null
         val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, risk != Risk.dangerous), key, approvals, deferred) {
-            if (!AppVisibility.isForeground) announceWaiting(sessionId, context.getString(R.string.notif_approval_title), context.getString(R.string.notif_approval_text, tool))
+            if (!AppVisibility.isForeground) announceWaiting(
+                sessionId, context.getString(R.string.notif_approval_title),
+                context.getString(R.string.notif_approval_text, tool), requestKey = quickAnswer)
         }
         android.util.Log.i(TAG, "approval $tool answered $outcome; preset now ${flowOf(sessionId).value.preset.id}")
         return when (outcome) {
@@ -1235,7 +1243,15 @@ class SessionStore @Inject constructor(
             return deferred.await()
         } finally {
             registry.remove(key)
-            withContext(NonCancellable) { mutate(owner) { it.withoutPending(key) } }
+            withContext(NonCancellable) {
+                mutate(owner) { it.withoutPending(key) }
+                // The card is gone, so its notification must go too — whichever way it was answered
+                // (the in-app card, the notification's quick-answer buttons, a cancel, or a timeout).
+                // The notification is posted with the conversation as its tag and ID_SESSION as its
+                // slot, so cancelling that pair clears it; a quick answer from the notification
+                // otherwise leaves a tappable card that can no longer do anything.
+                Notifications.cancelSession(context, owner, Notifications.ID_SESSION)
+            }
         }
     }
 
@@ -1353,10 +1369,14 @@ class SessionStore @Inject constructor(
     /**
      * A card of [sessionId]'s conversation waits for the user: its notification in slot [id] (SessionNotices:
      * only for the user's own sessions, muted or not). Also the unlock wait of a device call (CapabilityHub).
+     *
+     * [requestKey] non-null adds the notification's quick-answer buttons (see NotificationApproval);
+     * only the approval path passes one, and only when that gate allows it.
      */
-    suspend fun announceWaiting(sessionId: String, headline: String, detail: String?, id: Int = Notifications.ID_SESSION) {
+    suspend fun announceWaiting(sessionId: String, headline: String, detail: String?, id: Int = Notifications.ID_SESSION,
+                                requestKey: String? = null) {
         val owner = rootOf(sessionId)
-        SessionNotices.waiting(context, owner, dao.get(owner), flowOf(owner).value.title, headline, detail, id)
+        SessionNotices.waiting(context, owner, dao.get(owner), flowOf(owner).value.title, headline, detail, id, requestKey)
     }
 
     /** The wait announced in slot [id] is over. */

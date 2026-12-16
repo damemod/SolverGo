@@ -83,6 +83,24 @@ object Notifications {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+    /**
+     * 审批卡在通知上的「允许这一次 / 拒绝」按钮。
+     *
+     * 只带 [ApprovalActionReceiver.EXTRA_REQUEST_KEY] 与决策，**不带工具名、参数、路径或理由**：
+     * 通知栏上的按钮是最小权限入口，多带一个字段就多一条从系统进程读回内容的路径。
+     * `FLAG_IMMUTABLE` 让别的应用无法改写它；requestCode 用 requestKey 的哈希，保证同一会话里
+     * 不同审批的按钮互不覆盖。
+     *
+     * 调用方（`SessionStore.approve`）只在 NotificationApproval.allowsQuickAnswer 为真时才挂这两个按钮。
+     */
+    fun approvalAnswer(context: Context, requestKey: String, allow: Boolean): PendingIntent =
+        PendingIntent.getBroadcast(context, (requestKey + if (allow) ":allow" else ":reject").hashCode(),
+            Intent(context, ApprovalActionReceiver::class.java)
+                .setAction(ApprovalActionReceiver.ACTION)
+                .putExtra(ApprovalActionReceiver.EXTRA_REQUEST_KEY, requestKey)
+                .putExtra(ApprovalActionReceiver.EXTRA_ALLOW, allow),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
     /** [open] overrides the tap target ([sessionId]'s conversation otherwise). */
     fun post(context: Context, channel: String, id: Int, title: String, text: String, sessionId: String?, open: PendingIntent? = null) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
@@ -100,8 +118,12 @@ object Notifications {
     /**
      * [sessionId]'s notification in slot [id]: titled with the conversation, replacing its previous one,
      * in the conversations group. Callers decide whether the session may notify at all (SessionVisibility).
+     *
+     * [requestKey] non-null attaches the quick-answer buttons; the caller decides that with
+     * NotificationApproval.allowsQuickAnswer (read/sensitive, not outward).
      */
-    fun postSession(context: Context, channel: String, sessionId: String, title: String, text: String, id: Int = ID_SESSION) {
+    fun postSession(context: Context, channel: String, sessionId: String, title: String, text: String, id: Int = ID_SESSION,
+                    requestKey: String? = null) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         val b = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_stat_dsh)
@@ -112,6 +134,11 @@ object Notifications {
             .setGroup(GROUP_SESSIONS)
             .setContentIntent(openSession(context, sessionId))
             .setAutoCancel(true)
+        if (requestKey != null) {
+            // Same wording as the card's buttons (allow_once / reject), already translated in every locale.
+            b.addAction(0, context.getString(R.string.allow_once), approvalAnswer(context, requestKey, true))
+            b.addAction(0, context.getString(R.string.reject), approvalAnswer(context, requestKey, false))
+        }
         @Suppress("MissingPermission")
         NotificationManagerCompat.from(context).notify(sessionId, id, b.build())
         updateSessionsSummary(context)
