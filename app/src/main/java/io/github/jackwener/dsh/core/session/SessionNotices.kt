@@ -34,12 +34,16 @@ object SessionNotices {
     /**
      * A card in [owner] waits for the user: "[headline]：[detail]" in the conversation's slot [id] (also
      * when muted, see above). False for a session that is not the user's.
+     *
+     * [requestKey] non-null attaches the notification's quick-answer buttons. The caller decides
+     * whether that is safe (NotificationApproval.allowsQuickAnswer): only a read/sensitive, non-outward
+     * approval gets them, because a notification has no room for the command, the path or the amount.
      */
     fun waiting(context: Context, owner: String, row: SessionEntity?, liveTitle: String, headline: String, detail: String?,
-                id: Int = Notifications.ID_SESSION): Boolean {
+                id: Int = Notifications.ID_SESSION, requestKey: String? = null): Boolean {
         if (!SessionVisibility.userFacing(owner, row)) return false
         val text = detail?.trim()?.takeIf { it.isNotEmpty() }?.let { context.getString(R.string.notif_attention, headline, it) } ?: headline
-        Notifications.postSession(context, Notifications.CHANNEL_ATTENTION, owner, title(context, row, liveTitle), text, id)
+        Notifications.postSession(context, Notifications.CHANNEL_ATTENTION, owner, title(context, row, liveTitle), text, id, requestKey)
         return true
     }
 
