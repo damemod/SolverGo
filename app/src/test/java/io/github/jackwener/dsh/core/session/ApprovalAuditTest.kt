@@ -98,4 +98,16 @@ class ApprovalAuditTest {
         assertTrue("audit catch must rethrow CancellationException",
             Regex("""if \(t is kotlinx\.coroutines\.CancellationException\) throw t""").containsMatchIn(src))
     }
+
+    @Test fun `approval audit source has balanced block comments`() {
+        // Kotlin 块注释可嵌套：KDoc 里的字面量 app + 星号 会开启一个永不闭合的嵌套注释，
+        // 使文件在 EOF 报 "Unclosed comment" —— 正是 CI 在 ApprovalAudit.kt:76 遇到的。
+        // 源码守卫：注释符计数必须配对，且不得再出现该字面量；退回旧写法此测试会真红。
+        val src = java.io.File("src/main/java/io/github/jackwener/dsh/core/session/ApprovalAudit.kt").readText()
+        val opens = Regex(Regex.escape("/" + "*")).findAll(src).count()
+        val closes = Regex(Regex.escape("*" + "/")).findAll(src).count()
+        assertEquals("unbalanced block-comment delimiters cause a nested-comment compile error", opens, closes)
+        assertFalse("a KDoc must not contain an app-star literal (it opens a nested comment)",
+            src.contains("app/" + "*"))
+    }
 }

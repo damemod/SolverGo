@@ -11,7 +11,7 @@ import kotlinx.serialization.json.put
  * 会话、工具、风险、outward、授权模式、范围、结果与执行点判定结果，**本地存储、不上传**。
  *
  * 落点是既有的 [SessionStore.appendLocal]（`SessionStore.kt:674`）：负序号只增、随会话持久化、
- * 无需新建表。事件类型 [TYPE] 沿用 `app/*` 命名空间。
+ * 无需新建表。事件类型 [TYPE] 沿用 `app/` 命名空间下的 app/audit 事件。
  *
  * 两条硬约束（写成纯函数以便单测，见 `ApprovalAuditTest`）：
  *
@@ -28,7 +28,7 @@ import kotlinx.serialization.json.put
  * `result` 取值：`allowed-once` / `allow-session` / `rejected`。
  */
 object ApprovalAudit {
-    /** 事件类型；与 `app/error`、`app/notice` 等同属 `app/*` 本地事件命名空间。 */
+    /** 事件类型；与 `app/error`、`app/notice` 等同属 `app/` 本地事件命名空间。 */
     const val TYPE = "app/audit"
 
     /** 判定发生在审批层（不是执行点）。执行点判定若接入，另记 `stage = "execute"`。 */
