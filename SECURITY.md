@@ -58,7 +58,7 @@ DSH-Android 让 AI 模型在你的手机上执行动作：读写文件、操作 
 
 请**不要**在公开 Issue 中贴漏洞细节、密钥、真实用户数据或完整诊断包。
 
-1. 打开本仓库的 [Security Advisories](security/advisories) 页面；
+1. 打开本仓库的 [Security Advisories](https://github.com/damemod/SolverGo/security/advisories) 页面；
 2. 若存在 **Report a vulnerability** 入口，用它私下提交；
 3. 若没有该入口，先开一个只问「如何私下联系维护者」的 Issue，等待回复，**不要在公开 Issue 里描述细节**。
 
