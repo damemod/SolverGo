@@ -79,4 +79,23 @@ class ApprovalAuditTest {
         assertEquals("app/audit", ApprovalAudit.TYPE)
         assertEquals("approve", ApprovalAudit.STAGE_APPROVE)
     }
+
+    @Test fun `audit write result gates session grant and cancellation propagates`() {
+        // CodeRabbit PR#9: appendLocal silently returns when the session was deleted mid-approval;
+        // audit() must pass that through so AllowSession never creates a grant with no ledger entry,
+        // and a CancellationException during the Room write must propagate (not become a verdict).
+        // This store class needs Hilt/Room, so lock the two source-level invariants directly.
+        val src = java.io.File("src/main/java/io/github/jackwener/dsh/core/session/SessionStore.kt").readText()
+        // 1. appendLocal returns a Boolean and its early-exit/deleted path returns false.
+        assertTrue("appendLocal must report whether the event was written",
+            Regex("""private suspend fun appendLocal\([^)]*\): Boolean""").containsMatchIn(src))
+        assertTrue("deleted-session skip must return false (not a silent Unit return)",
+            Regex("""if \(sessionId in deletedIds\) return false""").containsMatchIn(src))
+        // 2. AllowSession gates the persistent grant on the audit result.
+        assertTrue("session grant must be gated on a successful audit write",
+            Regex("""val recorded = audit\([^\n]*\)\s*\n\s*if \(recorded\) sessionGrants""").containsMatchIn(src))
+        // 3. Cancellation is rethrown before the generic write-failure catch logs and returns false.
+        assertTrue("audit catch must rethrow CancellationException",
+            Regex("""if \(t is kotlinx\.coroutines\.CancellationException\) throw t""").containsMatchIn(src))
+    }
 }

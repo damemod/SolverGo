@@ -671,16 +671,18 @@ class SessionStore @Inject constructor(
         if (!hasRunning(hostId)) engineOf(hostId).scheduleIdleShutdown()
     }
 
-    private suspend fun appendLocal(sessionId: String, type: String, data: JsonObject, forcePersist: Boolean = false) {
+    private suspend fun appendLocal(sessionId: String, type: String, data: JsonObject, forcePersist: Boolean = false): Boolean {
         // A decision made just before deletion must not re-create a ledger entry for a session the
         // user already removed (the in-flight approval is not cancelled by delete()).
-        if (sessionId in deletedIds) return
+        // Return whether an event was actually recorded: the audit ledger uses this to avoid
+        // granting an authorization with no backing entry when the session was deleted mid-approval.
+        if (sessionId in deletedIds) return false
         flowOf(sessionId)
         if (type == "app/error") {
             // One prompt attempt reports one error: the prompt's own failure and the engine-loss
             // callback can both describe the same crash. A retry is a new attempt and shows again.
             val attempt = attempts[sessionId] ?: 0
-            if (errorReported.put(sessionId, attempt) == attempt) return
+            if (errorReported.put(sessionId, attempt) == attempt) return false
         }
         val lastLocalTime = states[sessionId]?.value?.events?.lastOrNull { it.seq < 0 }?.time ?: 0L
         val time = maxOf(System.currentTimeMillis(), lastLocalTime + 1L)
@@ -691,6 +693,7 @@ class SessionStore @Inject constructor(
         // can be stored under its session id without creating a sessions row or a migration.
         if (forcePersist || dao.get(sessionId) != null) dao.insertEvent(EventEntity(sessionId, e.seq, type, data.toString(), e.time))
         mutate(sessionId) { s -> if (s.events.any { it.seq == e.seq }) s else s.copy(events = s.events + e) }
+        return true
     }
 
     /** Per-runtime set while this store stops a runtime itself; unrelated runtimes still handle losses (#51). */
@@ -1190,8 +1193,10 @@ class SessionStore @Inject constructor(
                 outward = outward,
                 callId = callId,
             ), forcePersist = true)
-            true
         } catch (t: Throwable) {
+            // A cancelled approval (engine exiting mid-write) must propagate cancellation, not be
+            // turned into an ordinary result; every other write failure is a non-fatal ledger miss.
+            if (t is kotlinx.coroutines.CancellationException) throw t
             android.util.Log.w(TAG, "audit write failed for $tool/$sessionId", t)
             false
         }
