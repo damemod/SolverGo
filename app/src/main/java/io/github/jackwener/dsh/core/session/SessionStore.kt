@@ -1161,32 +1161,63 @@ class SessionStore @Inject constructor(
         // approval policy is pinned to `never`); a child id would resolve to its root here.
         val sessionId = rootOf(p.s("sessionId") ?: return "rejected")
         val tool = p.s("toolName") ?: return "rejected"
+        // A malformed request (no sessionId or no toolName) returns before the ledger exists: there
+        // is no session to attribute the record to. Every well-formed decision below is recorded.
         val ruleId = ruleIdOfSession(sessionId)
+        val callId = p.s("callId")
+        // P1′-SEC 批次2: every decision writes exactly one `app/audit` record (local, append-only,
+        // never uploaded). Metadata only — never the call arguments or the model's reason, so a
+        // credential or a privacy path cannot leak through the ledger. `scope` says how the call
+        // was allowed, `stage` is "approve" (the execution-point verdict is a separate record).
+        suspend fun audit(scope: String, result: String, risk: Risk?, outward: Boolean?, preset: String) {
+            appendLocal(sessionId, ApprovalAudit.TYPE, ApprovalAudit.record(
+                tool = tool,
+                scope = scope,
+                result = result,
+                preset = preset,
+                risk = risk?.name,
+                outward = outward,
+                callId = callId,
+            ))
+        }
         if (ruleId != null) {
             // Unattended: never prompt; allow only what the rule's owner approved.
             val spec = rules.get(ruleId)?.let { RpcJson.decodeFromString(RuleSpec.serializer(), it.specJson) }
-            return if (spec != null && tool in spec.allowedTools) "allowed-once" else "rejected"
+            val allowed = spec != null && tool in spec.allowedTools
+            audit(ApprovalAudit.SCOPE_UNATTENDED, if (allowed) ApprovalAudit.RESULT_ALLOWED_ONCE else ApprovalAudit.RESULT_REJECTED, null, null, "rule")
+            return if (allowed) "allowed-once" else "rejected"
         }
         val live = flowOf(sessionId).value
         val risk = capabilities.descriptor(tool)?.risk ?: Risk.write
-        val callId = p.s("callId")
         // P0′-SEC T0-3: arguments are needed to classify outward egress (e.g. file_write to shared storage).
         val args = callArguments(sessionId, p.s("sessionId"), callId)
         val outward = isOutward(tool, args)
         android.util.Log.i(TAG, "approval $tool (risk $risk, outward $outward) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
         when (live.preset) {
-            PermissionPreset.ReadOnly -> return "rejected"
+            PermissionPreset.ReadOnly -> {
+                audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_REJECTED, risk, outward, live.preset.id)
+                return "rejected"
+            }
             // P0′-SEC T0-3 + review: Full auto-allows only non-outward, non-dangerous tools. A
             // dangerous tool (e.g. file_delete_confirm, whose probe token the model can obtain)
             // must always show its approval card, otherwise two-stage deletion never reaches the
             // user and the risk classification is meaningless.
-            PermissionPreset.Full -> if (!outward && risk != Risk.dangerous) return "allowed-once"
+            PermissionPreset.Full -> if (!outward && risk != Risk.dangerous) {
+                audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
+                return "allowed-once"
+            }
             // P0′-SEC T0-3: Ask also confirms outward egress; only pure on-device reads auto-pass.
-            PermissionPreset.Ask -> if (!outward && (risk == Risk.sensitive || risk == Risk.read)) return "allowed-once"
+            PermissionPreset.Ask -> if (!outward && (risk == Risk.sensitive || risk == Risk.read)) {
+                audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
+                return "allowed-once"
+            }
         }
         // A dangerous tool is never covered by a per-session "always allow" (two-stage delete relies on
         // this). Outward tools ARE: the user decides that risk by tapping "always allow" on the card.
-        if (risk != Risk.dangerous && sessionGrants[sessionId]?.contains(tool) == true) return "allowed-once"
+        if (risk != Risk.dangerous && sessionGrants[sessionId]?.contains(tool) == true) {
+            audit(ApprovalAudit.SCOPE_SESSION_GRANT, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
+            return "allowed-once"
+        }
         val key = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<ApprovalOutcome>()
         approvals[key] = deferred
@@ -1195,11 +1226,19 @@ class SessionStore @Inject constructor(
         }
         android.util.Log.i(TAG, "approval $tool answered $outcome; preset now ${flowOf(sessionId).value.preset.id}")
         return when (outcome) {
-            ApprovalOutcome.AllowOnce -> "allowed-once"
-            ApprovalOutcome.AllowSession -> {
-                sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool); "allowed-once"
+            ApprovalOutcome.AllowOnce -> {
+                audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, flowOf(sessionId).value.preset.id)
+                "allowed-once"
             }
-            ApprovalOutcome.Reject -> "rejected"
+            ApprovalOutcome.AllowSession -> {
+                sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool)
+                audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOW_SESSION, risk, outward, flowOf(sessionId).value.preset.id)
+                "allowed-once"
+            }
+            ApprovalOutcome.Reject -> {
+                audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_REJECTED, risk, outward, flowOf(sessionId).value.preset.id)
+                "rejected"
+            }
         }
     }
 
