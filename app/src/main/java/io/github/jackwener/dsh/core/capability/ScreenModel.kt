@@ -74,8 +74,20 @@ class Frame(val seq: Int, val packageName: String?, val elements: List<UiElement
         }
     }
 
-    private companion object {
+    companion object {
         const val SHADE_DELTA = 3
+
+        /**
+         * Whether an action left the screen unchanged, judged from the node-tree fingerprint (and,
+         * on a sparse/custom-drawn screen, the recognised text). [forceEffective] is set by a
+         * successful password-field typing: that field's text is blanked before it reaches the tree,
+         * so the fingerprint cannot change even though the input succeeded — reporting NoEffect
+         * would wrongly inflate the loop guard's no-op counter. No secret enters this decision.
+         */
+        fun noEffectOf(before: Frame?, after: Frame, shade: Boolean, spill: Boolean, sparse: Boolean,
+                       textBefore: List<String>, textAfter: List<String>, forceEffective: Boolean): Boolean =
+            !forceEffective && before != null && before.fingerprint == after.fingerprint && !shade && !spill &&
+                (!sparse || (textBefore.isNotEmpty() && textBefore == textAfter))
     }
 }
 

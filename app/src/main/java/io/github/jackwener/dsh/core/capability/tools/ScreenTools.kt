@@ -176,7 +176,7 @@ class ScreenTools @Inject constructor(
      * back from the user's screen), then only the differences from the read the model last saw,
      * unless the page changed.
      */
-    private suspend fun after(call: CallContext, t: ScreenTarget, before: Frame?, done: String, watch: AgentScreen.Watch? = null): ToolResult {
+    private suspend fun after(call: CallContext, t: ScreenTarget, before: Frame?, done: String, watch: AgentScreen.Watch? = null, forceEffective: Boolean = false): ToolResult {
         settle()
         val spill = agent.pullBack(call.sessionId, watch)
         if (t.agent && agent.showsProtected(t.displayId)) return protectedScreen(call, t, "screen")
@@ -203,8 +203,7 @@ class ScreenTools @Inject constructor(
             }
         } else null
         val screenText = screen ?: "Screen now — ${full(call, t, r, 6000, forceOcr = false)}"
-        val noEffect = before != null && before.fingerprint == r.frame.fingerprint && !shade && spill == null &&
-            (!sparse || (textBefore.isNotEmpty() && textBefore == v.ocr.map { it.text }))
+        val noEffect = Frame.noEffectOf(before, r.frame, shade, spill != null, sparse, textBefore, v.ocr.map { it.text }, forceEffective)
         val effects = buildList {
             if (noEffect) add("Effect: nothing changed on screen.")
             LimitNotice.find(before, r.frame)?.let {
@@ -472,6 +471,9 @@ class ScreenTools @Inject constructor(
                     "No input field has focus on this screen and no keyboard is showing, so nothing was typed. " +
                         "Tap the field first (screen_tap), or pass its id as node, then call screen_type again.")
                 val target = hit?.node ?: focused
+                // Capture before typing (the node may be recycled afterwards); a password field's
+                // successful input must not be reported as NoEffect — see after(forceEffective).
+                val passwordField = target?.isPassword == true
                 val before = target?.takeUnless { it.isPassword }?.let { TextInput.shownText(it) }
                 val out = textInput.type(svc(), target, text, append, d)
                     ?: return ToolResult.error("input_failed", if (target == null) "No focused input field; tap the field first, then call screen_type again."
@@ -485,7 +487,9 @@ class ScreenTools @Inject constructor(
                         " — this differs from the requested text (the field may have rejected, reformatted or truncated it, or kept old text); check and correct it" else ""
                 } ?: ""
                 val submitted = if (args.bool("submit") == true) " and pressed " + (pressEnter(false, d, r) ?: "Enter (failed: no method worked)") else ""
-                return after(call, t, r.frame, listOfNotNull(hit?.note, "Entered text (${out.method})$submitted$readBack").joinToString("\n"), watch)
+                // out is non-null here: type() returns null on total failure and we returned above.
+                return after(call, t, r.frame, listOfNotNull(hit?.note, "Entered text (${out.method})$submitted$readBack").joinToString("\n"), watch,
+                    forceEffective = passwordField)
             }
 
             private fun focusedInput(d: Int, r: Read): AccessibilityNodeInfo? =

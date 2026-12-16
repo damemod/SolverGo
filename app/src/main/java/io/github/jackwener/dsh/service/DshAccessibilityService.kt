@@ -132,10 +132,11 @@ class DshAccessibilityService : AccessibilityService() {
 
     private fun walk(n: AccessibilityNodeInfo, depth: Int, system: Boolean, out: MutableList<AccessibilityNodeInfo>, els: MutableList<UiElement>) {
         if (!n.isVisibleToUser) return
-        // A password field's text/description never leaves this node: blanking it here means the
-        // secret cannot reach the model through any downstream path (screen_read, OCR, diffs,
-        // fingerprints, the trajectory view). The `password` flag still marks the element so the
-        // projection can say a field exists without saying what is in it.
+        // A password field's text/description never leaves this node: blanking it keeps the secret
+        // out of the node tree and every output built from it (screen_read, diffs, fingerprints,
+        // the trajectory view). Screenshot pixels are NOT covered by this blanking — the OCR path
+        // reads the whole screenshot, not the node tree. The `password` flag still marks the element
+        // so the projection can say a field exists without saying what is in it.
         val secret = n.isPassword
         val text = if (secret) null else n.text?.toString()?.take(120)
         val desc = if (secret) null else n.contentDescription?.toString()?.take(120)

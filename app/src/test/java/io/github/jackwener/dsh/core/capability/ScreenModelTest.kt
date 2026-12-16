@@ -154,7 +154,7 @@ class ScreenModelTest {
         // is in it.
         val pw = UiElement("EditText", null, null, null, 10, 20, flags = listOf("edit"), editable = true, password = true)
         val line = pw.line("e7")
-        assertTrue(line.contains("<password field>"), line)
+        assertTrue(line, line.contains("<password field>"))
         assertFalse("no quotes of real content", line.contains("\"\"\""))
         // Identity stays stable across reads so an edit field keeps its id, as for any editable node.
         val again = UiElement("EditText", null, null, null, 10, 20, flags = listOf("edit"), editable = true, password = true)
@@ -171,5 +171,26 @@ class ScreenModelTest {
         val line = leaked.line("e8")
         assertFalse("the secret must not be printed", line.contains("hunter2"))
         assertTrue(line.contains("<password field>"))
+    }
+
+    @Test fun `password input success is not reported as no effect`() {
+        // CodeRabbit PR#10: a password field's text is blanked in the node tree, so its fingerprint
+        // is identical before and after a successful typing. Without the force-effective flag the
+        // action would be counted as NoEffect and inflate the loop guard's no-op counter.
+        val ids = StableIds()
+        val before = ids.assign("app", listOf(el("Login", y = 50), el(null, cls = "EditText", y = 200)))
+        val after = ids.assign("app", listOf(el("Login", y = 50), el(null, cls = "EditText", y = 200)))
+        // Same node tree (the password field never carries text) => fingerprint is equal.
+        assertTrue(before.fingerprint == after.fingerprint)
+        // Default: unchanged fingerprint with no shade/spill on a dense screen => NoEffect.
+        assertTrue(Frame.noEffectOf(before, after, shade = false, spill = false, sparse = false,
+            textBefore = emptyList(), textAfter = emptyList(), forceEffective = false))
+        // Successful password typing forces Effective even though the fingerprint did not move.
+        assertFalse(Frame.noEffectOf(before, after, shade = false, spill = false, sparse = false,
+            textBefore = emptyList(), textAfter = emptyList(), forceEffective = true))
+        // A real change is still Effective regardless of the flag.
+        val changed = ids.assign("app", listOf(el("Login", y = 50), el("Welcome", cls = "EditText", y = 200)))
+        assertFalse(Frame.noEffectOf(before, changed, shade = false, spill = false, sparse = false,
+            textBefore = emptyList(), textAfter = emptyList(), forceEffective = false))
     }
 }
