@@ -198,7 +198,11 @@ class CapabilityHub @Inject constructor(
         // 受保护路径公共兜底门：所有设备工具入口（含规则步骤直调）统一拦截 file_* 里的隐私目录。
         // FileTools.resolve() 内也有一道门；这里覆盖任何绕过 ToolSet 直调的路径，双保险。
         files.protectedHit(name, args)?.let { hit ->
-            return ToolResult.error("protected_path",
+            // The gate also fires while the protected-path setting is still loading; that is not a
+            // path refusal and must not be reported as one. Retry is the actionable advice there.
+            return if (hit == io.github.jackwener.dsh.core.capability.tools.FileTools.NOT_READY_HIT) ToolResult.error("not_ready",
+                "The privacy-folder list is still loading; nothing was read or changed. Try again in a moment.")
+            else ToolResult.error("protected_path",
                 "Path '$hit' is in a protected privacy folder. Access is refused; nothing was read or changed.")
         }
         val group = ToolGroup.of(tool.descriptor.group)

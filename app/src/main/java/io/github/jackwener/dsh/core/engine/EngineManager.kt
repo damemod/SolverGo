@@ -213,6 +213,11 @@ class EngineManager @Inject constructor(
         val md = java.security.MessageDigest.getInstance("SHA-256")
         md.update(profilePatch(st, hasKey).toByteArray())
         providerKeys(st).toSortedMap().forEach { (k, v) -> md.update("$k=$v\n".toByteArray()) }
+        // The protected-path list is baked into the engine process as DSH_PROTECTED_PATHS. The App side
+        // follows the setting live (FileTools observes the flow), but the engine only reads it at start —
+        // so without this the two halves would disagree after the user edits the list, and plugin-guard
+        // would keep enforcing the old roots. Include it so a change restarts the engine when idle.
+        st.protectedPaths.sorted().forEach { md.update("protected=$it\n".toByteArray()) }
         return md.digest().joinToString("") { "%02x".format(it) }
     }
     @Volatile private var activeFingerprint: String? = null

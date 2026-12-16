@@ -61,8 +61,19 @@ class FileTools @Inject constructor(
     /** Session-scoped one-shot deletion tokens (SAF two-stage confirm); survives across invokes. */
     private val deletions = DeleteConfirmation()
 
-    /** 归一化的受保护根，随设置变化刷新；@Volatile 供跨线程读。 */
-    @Volatile private var protectedRoots: List<String> = ProtectedPaths.normalizeRoots(ProtectedPaths.DEFAULT, root.canonicalPath)
+    /**
+     * 归一化的受保护根，随设置变化刷新；@Volatile 供跨线程读。
+     *
+     * null 表示「设置尚未加载完成」——这个状态**不是**「没有受保护目录」。用它区分两件事：
+     * 首值是 [ProtectedPaths.DEFAULT] 时它已经加载过（可以照常放行默认清单之外的文件），
+     * 而 null 意味着还不知道用户存过什么，此时任何 file_* 调用都必须 fail-closed。
+     * 否则启动后那一小段时间会用默认清单判定，用户存过 `Download` 之类额外目录就被绕过。
+     *
+     * 窗口在实践中不可达：FileTools 随 CapabilityHub 在 App 启动时构造，而 DataStore 首值在
+     * 毫秒级到达；第一次 file_* 调用要等引擎启动、会话建立（秒级）之后。但「不可达」不是
+     * 「不会发生」，所以按 fail-closed 处理，宁可让一次早期调用报错，也不放行未知目录。
+     */
+    @Volatile private var protectedRoots: List<String>? = null
     private val gateScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     init {
@@ -73,15 +84,37 @@ class FileTools @Inject constructor(
         }
     }
 
-    /** 受保护路径判定（用当前缓存的根）；入口门与遍历过滤共用。 */
-    private fun isProtected(path: String): Boolean = ProtectedPaths.isProtected(path, protectedRoots, externalRoot)
+    /**
+     * 受保护路径判定（用当前缓存的根）；入口门与遍历过滤共用。
+     *
+     * 设置未加载完成时返回 true（视为受保护）。代价是启动瞬间的 file_* 会被拒一次，
+     * 收益是绝不用默认清单去判定一个可能已被用户扩展的清单。
+     */
+    private fun isProtected(path: String): Boolean {
+        val roots = protectedRoots ?: return true
+        return ProtectedPaths.isProtected(path, roots, externalRoot)
+    }
+
+    /** 设置是否已加载完成；入口门据此给出可行动的错误而不是笼统拒绝。 */
+    private val rootsLoaded: Boolean get() = protectedRoots != null
 
     /**
      * 公共兜底门：给出一次 file_* 调用里首个命中的受保护路径（若没有则 null），
      * 供 CapabilityHub.invoke() 在所有设备工具入口统一拦截（含规则步骤直调）。
+     *
+     * 设置尚未加载完成时**必须返回非 null**：调用方是 `protectedHit(...)?.let { 拒绝 }`，
+     * 返回 null 等于放行，那正是要防的绕过。此时返回 [NOT_READY_HIT]，让调用方报一条
+     * "还没准备好、稍后重试" 的错误，而不是把它当成一个受保护路径展示给用户。
      */
-    fun protectedHit(tool: String, args: JsonObject): String? =
-        ProtectedPaths.targetsOf(tool, args).firstOrNull { isProtected(it) }
+    fun protectedHit(tool: String, args: JsonObject): String? {
+        if (!rootsLoaded) return NOT_READY_HIT
+        return ProtectedPaths.targetsOf(tool, args).firstOrNull { isProtected(it) }
+    }
+
+    companion object {
+        /** 设置未加载完成时 [protectedHit] 返回的哨兵；调用方据此区分"未就绪"与"路径受保护"。 */
+        const val NOT_READY_HIT = "<settings-not-loaded>"
+    }
 
     private fun need() { if (!hasAllFilesAccess(context)) throw PermissionMissingException("All files access") }
 
@@ -183,7 +216,12 @@ class FileTools @Inject constructor(
                     // 遍历级门：命中路径逐个判定，受保护目录内的条目不返回（不泄露其存在，也不读内容）。
                     val kept = raw.rows.filterNot { isProtected(it.path) }
                     val r = Rows(kept.take(limit), raw.total, raw.note)
-                    val total = r.total?.minus(raw.rows.size - r.rows.size)?.coerceAtLeast(r.rows.size) ?: r.rows.size
+                    // Only rows removed by the protected filter may be subtracted from the total;
+                    // rows hidden by take(limit) are allowed matches that still count. Without
+                    // this, a folder with two allowed files and limit=1 reported "1 match(es)"
+                    // instead of "2 match(es), showing 1".
+                    val filtered = raw.rows.size - kept.size
+                    val total = r.total?.minus(filtered)?.coerceAtLeast(r.rows.size) ?: r.rows.size
                     return@io ToolResult.text((if (r.rows.isEmpty()) "No files found." else
                         "$total match(es)${if (total > r.rows.size) ", showing ${r.rows.size}" else ""} (via Shizuku):\n" + r.rows.joinToString("\n") { it.describe() }) +
                         (r.note?.let { "\n(note: $it)" } ?: ""))

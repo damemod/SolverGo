@@ -63,6 +63,17 @@ class ProtectedPathsTest {
         assertFalse(ProtectedPaths.isProtected("/sdcard/DCIM/a.jpg", emptyList(), root))
     }
 
+    @Test fun `a user-extended list protects folders the default does not`() {
+        // FileTools only applies the saved list once the settings flow has emitted; until then it
+        // treats every path as protected (fail-closed). This test pins the other half of that
+        // contract: with the extended list applied, Download really is refused, which is exactly
+        // what a default-list check would have let through.
+        val extended = ProtectedPaths.normalizeRoots(ProtectedPaths.DEFAULT + "Download", root)
+        assertTrue(ProtectedPaths.isProtected("/sdcard/Download/receipt.pdf", extended, root))
+        // And a folder outside both lists stays allowed.
+        assertFalse(ProtectedPaths.isProtected("/sdcard/Music/a.mp3", extended, root))
+    }
+
     @Test fun `targetsOf extracts real file tool arguments`() {
         fun obj(vararg pairs: Pair<String, kotlinx.serialization.json.JsonElement>) =
             buildJsonObject { pairs.forEach { (k, v) -> put(k, v) } }
