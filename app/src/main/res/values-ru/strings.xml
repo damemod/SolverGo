@@ -1029,6 +1029,8 @@
     <string name="adb_auto_close">Выключать отладку по Wi‑Fi при простое</string>
     <string name="adb_silent_reconnect">Тихое переподключение (без нажатия «Подключить»)</string>
     <string name="adb_close_wifi_without_conn">Всегда выключать отладку по Wi‑Fi при простое</string>
+    <string name="adb_lifecycle_summary_auto">Выключать отладку по Wi‑Fi после простоя %1$d мин</string>
+    <string name="adb_lifecycle_summary_always_on">Не отключать: соединение и отладка по Wi‑Fi остаются включёнными</string>
     <string name="adb_idle_minutes">Таймаут простоя</string>
     <string name="adb_idle_minutes_value">%1$d мин</string>
     <string name="adb_always_on_hint">В режиме «не отключать» соединение и отладка по Wi‑Fi остаются включёнными.</string>

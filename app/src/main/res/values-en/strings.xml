@@ -1041,6 +1041,8 @@
     <string name="adb_auto_close">Turn off Wireless debugging when idle</string>
     <string name="adb_silent_reconnect">Silent reconnect (no manual connect tap)</string>
     <string name="adb_close_wifi_without_conn">Always turn off system Wireless debugging when idle</string>
+    <string name="adb_lifecycle_summary_auto">Turn off Wireless debugging after %1$d min idle</string>
+    <string name="adb_lifecycle_summary_always_on">Never disconnect: connection and Wireless debugging stay on</string>
     <string name="adb_idle_minutes">Idle timeout</string>
     <string name="adb_idle_minutes_value">%1$d min</string>
     <string name="adb_always_on_hint">In “never disconnect” mode, the connection and Wireless debugging stay on.</string>
