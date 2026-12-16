@@ -450,9 +450,12 @@ class SessionStore @Inject constructor(
      */
     private suspend fun steer(sessionId: String, text: String, images: List<Pair<String, String>> = emptyList()) {
         val id = UUID.randomUUID().toString()
+        // pending bubble 用原文：用户该看到自己输入的内容；送引擎的副本才脱敏。
         mutate(sessionId) { it.withSteer(SteerMessage(id, text, images.size)) }
         // The user spoke: the capability guards start again, as for a prompt (steering stays the same task).
         capabilities.onUserPrompt(sessionId, text)
+        // 发送前脱敏，与 prompt() 同一套规则：插话同样会把凭据送进模型。
+        val sentText = InputRedactor.redact(text)
         try {
             // Use this conversation's own model route, exactly as prompt() does (#53). The default route
             // can demand DeepSeek credentials even when the session runs on a third-party/plugin model,
@@ -461,7 +464,7 @@ class SessionStore @Inject constructor(
             val result = engine.sdk(engine.sessionRoute(model)).request("session/prompt", buildJsonObject {
                 put("sessionId", sessionId)
                 putJsonArray("contentBlocks") {
-                    addJsonObject { put("type", "text"); put("text", text) }
+                    addJsonObject { put("type", "text"); put("text", sentText) }
                     images.forEach { (mime, data) -> addJsonObject { put("type", "image"); put("mimeType", mime); put("data", data) } }
                 }
                 put("mode", "steer")
@@ -491,16 +494,22 @@ class SessionStore @Inject constructor(
         val live = flowOf(sessionId).value
         attempts.merge(sessionId, 1, Int::plus)
         val appPrompt = text.startsWith(APP_PROMPT_PREFIX)
+        // 发送前脱敏：用户贴进聊天框的凭据（sk-… / ghp_… / Bearer … / 私钥块 / api_key=…）不送进模型。
+        // 在这里（prompt 入口）一次处理，后面的会话标题、retryText、送引擎都自然用脱敏后的值；
+        // 若只在送引擎那一步做，标题会把密钥明文存进会话列表，重试又会把原文再送一次。
+        // onUserPrompt 与 appPrompt 判定仍用原文：那是 App 内的知识/经验匹配与"是否 App 代发"的判断，
+        // 脱敏后的文本会让它们匹配不上。
+        val sentText = if (appPrompt) text else InputRedactor.redact(text)
         // Steering a running turn (also a queued message sent now) stays part of the same task.
         if (!appPrompt && (!live.running || live.waitingForNetwork)) autoContinued.remove(sessionId)
         if (!appPrompt) capabilities.onUserPrompt(sessionId, text)
         // A prompt the app sent for the user is not re-sent verbatim by 重试 (that asks to continue).
-        val retryText = text.takeUnless { appPrompt }
+        val retryText = sentText.takeUnless { appPrompt }
         if (existing?.parentId == null) ownedRoots += sessionId
         // A conversation the user starts keeps its own model from now on (#53): the one picked in the
         // composer, else a copy of the default. Automation runs keep following the default.
         val ownModel = live.model ?: settings.current().takeIf { existing == null && ruleId == null && ruleIdOfSession(sessionId) == null && live.hostId == null }?.let(SessionModels::default)
-        if (existing == null) dao.upsert(SessionEntity(sessionId, text.lineSequence().first().take(40), now, now, ruleId, running = true, preset = live.preset.id, modeId = live.modeId,
+        if (existing == null) dao.upsert(SessionEntity(sessionId, sentText.lineSequence().first().take(40), now, now, ruleId, running = true, preset = live.preset.id, modeId = live.modeId,
             modelProvider = ownModel?.provider, modelId = ownModel?.model, modelEffort = ownModel?.effort, hostId = live.hostId))
         else dao.setRunning(sessionId, true)
         // Steering a running session keeps it an engine run (no startingEngine): see hasEngineRuns.
@@ -547,7 +556,8 @@ class SessionStore @Inject constructor(
             val request = buildJsonObject {
                 put("sessionId", sessionId)
                 putJsonArray("contentBlocks") {
-                    addJsonObject { put("type", "text"); put("text", text) }
+                    // sentText: credentials the user pasted are already masked (see the top of prompt()).
+                    addJsonObject { put("type", "text"); put("text", sentText) }
                     // An edited / retried message's own attachments (#2): dsh's durable references, sent as they were stored.
                     attachments.forEach { add(it) }
                     images.forEach { (mime, data) -> addJsonObject { put("type", "image"); put("mimeType", mime); put("data", data) } }
