@@ -16,6 +16,13 @@ data class UiElement(
     val editable: Boolean = false,
     /** Status bar / notification shade (listed under its own header, ignored by diffs and fingerprints). */
     val system: Boolean = false,
+    /**
+     * A password field (`AccessibilityNodeInfo.isPassword`). Its text and description are already
+     * blanked at the read site, so this flag does not carry the secret — it only lets the projection
+     * say "a password field is here" instead of dropping the element, which would hide the field the
+     * model may legitimately need to focus or type into.
+     */
+    val password: Boolean = false,
 ) {
     /** What makes two reads' elements "the same": an edit field keeps its identity while its text changes. */
     val identity: String get() = if (editable) "$cls\u0000\u0000$desc\u0000$resId" else "$cls\u0000$text\u0000$desc\u0000$resId"
@@ -25,8 +32,15 @@ data class UiElement(
     /** `[e3] Button "OK" desc="…" #res {flags} @x,y`, without indentation. */
     fun line(id: String): String = buildString {
         append('[').append(id).append("] ").append(cls)
-        if (!text.isNullOrBlank()) append(" \"").append(text.replace('\n', ' ')).append('"')
-        if (!desc.isNullOrBlank() && desc != text) append(" desc=\"").append(desc.replace('\n', ' ')).append('"')
+        // A password field prints neither its text nor its description, whatever they hold. The
+        // read site already blanks them, but the flag is what decides: a future read path (or a
+        // fixture) that hands over an unblanked node must still not print the secret.
+        if (password) {
+            append(" \"<password field>\"")
+        } else {
+            if (!text.isNullOrBlank()) append(" \"").append(text.replace('\n', ' ')).append('"')
+            if (!desc.isNullOrBlank() && desc != text) append(" desc=\"").append(desc.replace('\n', ' ')).append('"')
+        }
         resId?.let { append(" #").append(it) }
         if (flags.isNotEmpty()) append(" {").append(flags.joinToString(",")).append('}')
         append(" @").append(x).append(',').append(y)
@@ -60,8 +74,20 @@ class Frame(val seq: Int, val packageName: String?, val elements: List<UiElement
         }
     }
 
-    private companion object {
+    companion object {
         const val SHADE_DELTA = 3
+
+        /**
+         * Whether an action left the screen unchanged, judged from the node-tree fingerprint (and,
+         * on a sparse/custom-drawn screen, the recognised text). [forceEffective] is set by a
+         * successful password-field typing: that field's text is blanked before it reaches the tree,
+         * so the fingerprint cannot change even though the input succeeded — reporting NoEffect
+         * would wrongly inflate the loop guard's no-op counter. No secret enters this decision.
+         */
+        fun noEffectOf(before: Frame?, after: Frame, shade: Boolean, spill: Boolean, sparse: Boolean,
+                       textBefore: List<String>, textAfter: List<String>, forceEffective: Boolean): Boolean =
+            !forceEffective && before != null && before.fingerprint == after.fingerprint && !shade && !spill &&
+                (!sparse || (textBefore.isNotEmpty() && textBefore == textAfter))
     }
 }
 

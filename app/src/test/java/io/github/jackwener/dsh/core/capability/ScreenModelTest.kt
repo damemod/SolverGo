@@ -147,4 +147,50 @@ class ScreenModelTest {
         listOf(null, "", "设置", "Posts", "Sender info", "这是一段很长的说明文字里提到了发送").forEach { assertFalse("$it", OutwardAction.matches(it)) }
         listOf("已关注", "取消关注", "查看3条回复", "查看全部评论", "发送验证码", "获取验证码").forEach { assertFalse(it, OutwardAction.matches(it)) }
     }
+
+    @Test fun `a password field keeps its identity but never shows its text`() {
+        // The read site blanks text/desc for an isPassword node and marks it; the projection must
+        // still name the field (the model may need to focus or type into it) without echoing what
+        // is in it.
+        val pw = UiElement("EditText", null, null, null, 10, 20, flags = listOf("edit"), editable = true, password = true)
+        val line = pw.line("e7")
+        assertTrue(line, line.contains("<password field>"))
+        assertFalse("no quotes of real content", line.contains("\"\"\""))
+        // Identity stays stable across reads so an edit field keeps its id, as for any editable node.
+        val again = UiElement("EditText", null, null, null, 10, 20, flags = listOf("edit"), editable = true, password = true)
+        assertEquals(pw.identity, again.identity)
+        // And it is not counted as readable text (it must not suppress OCR on a sparse screen).
+        assertFalse(pw.readable)
+    }
+
+    @Test fun `a password field with leaked text still projects the placeholder`() {
+        // Defence in depth: even if a caller hands the model a UiElement whose text was not blanked
+        // (a future read path, a test fixture), the projection must not print it. The flag, not the
+        // absence of text, is what decides.
+        val leaked = UiElement("EditText", "hunter2", null, null, 10, 20, editable = true, password = true)
+        val line = leaked.line("e8")
+        assertFalse("the secret must not be printed", line.contains("hunter2"))
+        assertTrue(line.contains("<password field>"))
+    }
+
+    @Test fun `password input success is not reported as no effect`() {
+        // CodeRabbit PR#10: a password field's text is blanked in the node tree, so its fingerprint
+        // is identical before and after a successful typing. Without the force-effective flag the
+        // action would be counted as NoEffect and inflate the loop guard's no-op counter.
+        val ids = StableIds()
+        val before = ids.assign("app", listOf(el("Login", y = 50), el(null, cls = "EditText", y = 200)))
+        val after = ids.assign("app", listOf(el("Login", y = 50), el(null, cls = "EditText", y = 200)))
+        // Same node tree (the password field never carries text) => fingerprint is equal.
+        assertTrue(before.fingerprint == after.fingerprint)
+        // Default: unchanged fingerprint with no shade/spill on a dense screen => NoEffect.
+        assertTrue(Frame.noEffectOf(before, after, shade = false, spill = false, sparse = false,
+            textBefore = emptyList(), textAfter = emptyList(), forceEffective = false))
+        // Successful password typing forces Effective even though the fingerprint did not move.
+        assertFalse(Frame.noEffectOf(before, after, shade = false, spill = false, sparse = false,
+            textBefore = emptyList(), textAfter = emptyList(), forceEffective = true))
+        // A real change is still Effective regardless of the flag.
+        val changed = ids.assign("app", listOf(el("Login", y = 50), el("Welcome", cls = "EditText", y = 200)))
+        assertFalse(Frame.noEffectOf(before, changed, shade = false, spill = false, sparse = false,
+            textBefore = emptyList(), textAfter = emptyList(), forceEffective = false))
+    }
 }
