@@ -450,9 +450,12 @@ class SessionStore @Inject constructor(
      */
     private suspend fun steer(sessionId: String, text: String, images: List<Pair<String, String>> = emptyList()) {
         val id = UUID.randomUUID().toString()
+        // pending bubble 用原文：用户该看到自己输入的内容；送引擎的副本才脱敏。
         mutate(sessionId) { it.withSteer(SteerMessage(id, text, images.size)) }
         // The user spoke: the capability guards start again, as for a prompt (steering stays the same task).
         capabilities.onUserPrompt(sessionId, text)
+        // 发送前脱敏，与 prompt() 同一套规则：插话同样会把凭据送进模型。
+        val sentText = InputRedactor.redact(text)
         try {
             // Use this conversation's own model route, exactly as prompt() does (#53). The default route
             // can demand DeepSeek credentials even when the session runs on a third-party/plugin model,
@@ -461,7 +464,7 @@ class SessionStore @Inject constructor(
             val result = engine.sdk(engine.sessionRoute(model)).request("session/prompt", buildJsonObject {
                 put("sessionId", sessionId)
                 putJsonArray("contentBlocks") {
-                    addJsonObject { put("type", "text"); put("text", text) }
+                    addJsonObject { put("type", "text"); put("text", sentText) }
                     images.forEach { (mime, data) -> addJsonObject { put("type", "image"); put("mimeType", mime); put("data", data) } }
                 }
                 put("mode", "steer")
@@ -485,22 +488,30 @@ class SessionStore @Inject constructor(
      * engine problems: a failure becomes an `app/error` record in the log (shown as a failed
      * turn with a retry affordance) and the session goes back to idle.
      */
-    suspend fun prompt(sessionId: String, text: String, ruleId: Long? = null, images: List<Pair<String, String>> = emptyList(), attachments: List<JsonObject> = emptyList()) {
+    suspend fun prompt(sessionId: String, text: String, ruleId: Long? = null, images: List<Pair<String, String>> = emptyList(), attachments: List<JsonObject> = emptyList(), fromApp: Boolean = false) {
         val now = System.currentTimeMillis()
         val existing = dao.get(sessionId)
         val live = flowOf(sessionId).value
         attempts.merge(sessionId, 1, Int::plus)
-        val appPrompt = text.startsWith(APP_PROMPT_PREFIX)
+        // 来源由调用方证明，不能靠正文前缀：APP_PROMPT_PREFIX 是普通字符串 "[DSH] "，用户若在闲置
+        // 会话输入 "[DSH] password=hunter2" 曾能冒充 App 提示词、跳过脱敏，明文进标题和引擎请求；
+        // 同一文本走 steer() 却会被脱敏。只有 App 内部发出的 CONTINUE_* 控制消息传 fromApp=true。
+        // 文本里的前缀仍保留（投影折叠语义靠它），但脱敏豁免/能力守卫不依赖这个可伪造的前缀。
+        val appPrompt = fromApp
+        // 发送前脱敏：用户贴进聊天框的凭据（sk-… / ghp_… / Bearer … / 私钥块 / api_key=…）不送进模型。
+        // 在这里（prompt 入口）一次处理，后面的会话标题、retryText、送引擎都自然用脱敏后的值；
+        // 若只在送引擎那一步做，标题会把密钥明文存进会话列表，重试又会把原文再送一次。
+        val sentText = if (appPrompt) text else InputRedactor.redact(text)
         // Steering a running turn (also a queued message sent now) stays part of the same task.
         if (!appPrompt && (!live.running || live.waitingForNetwork)) autoContinued.remove(sessionId)
         if (!appPrompt) capabilities.onUserPrompt(sessionId, text)
         // A prompt the app sent for the user is not re-sent verbatim by 重试 (that asks to continue).
-        val retryText = text.takeUnless { appPrompt }
+        val retryText = sentText.takeUnless { appPrompt }
         if (existing?.parentId == null) ownedRoots += sessionId
         // A conversation the user starts keeps its own model from now on (#53): the one picked in the
         // composer, else a copy of the default. Automation runs keep following the default.
         val ownModel = live.model ?: settings.current().takeIf { existing == null && ruleId == null && ruleIdOfSession(sessionId) == null && live.hostId == null }?.let(SessionModels::default)
-        if (existing == null) dao.upsert(SessionEntity(sessionId, text.lineSequence().first().take(40), now, now, ruleId, running = true, preset = live.preset.id, modeId = live.modeId,
+        if (existing == null) dao.upsert(SessionEntity(sessionId, sentText.lineSequence().first().take(40), now, now, ruleId, running = true, preset = live.preset.id, modeId = live.modeId,
             modelProvider = ownModel?.provider, modelId = ownModel?.model, modelEffort = ownModel?.effort, hostId = live.hostId))
         else dao.setRunning(sessionId, true)
         // Steering a running session keeps it an engine run (no startingEngine): see hasEngineRuns.
@@ -547,7 +558,8 @@ class SessionStore @Inject constructor(
             val request = buildJsonObject {
                 put("sessionId", sessionId)
                 putJsonArray("contentBlocks") {
-                    addJsonObject { put("type", "text"); put("text", text) }
+                    // sentText: credentials the user pasted are already masked (see the top of prompt()).
+                    addJsonObject { put("type", "text"); put("text", sentText) }
                     // An edited / retried message's own attachments (#2): dsh's durable references, sent as they were stored.
                     attachments.forEach { add(it) }
                     images.forEach { (mime, data) -> addJsonObject { put("type", "image"); put("mimeType", mime); put("data", data) } }
@@ -656,7 +668,7 @@ class SessionStore @Inject constructor(
         if (flowOf(sessionId).value.running) return
         autoContinued.remove(sessionId)
         appendLocal(sessionId, "app/notice", buildJsonObject { put("kind", USER_CONTINUE); put("text", context.getString(R.string.user_continue_notice)) })
-        prompt(sessionId, CONTINUE_TASK, ruleIdOfSession(sessionId))
+        prompt(sessionId, CONTINUE_TASK, ruleIdOfSession(sessionId), fromApp = true)
     }
 
     private suspend fun fail(sessionId: String, kind: String, message: String, code: String?, retryText: String?) {
@@ -1509,7 +1521,7 @@ class SessionStore @Inject constructor(
             combine(Connectivity.onlineFlow(context), flow) { online, s -> online || !s.waitingForNetwork }.first { it }
             if (!flow.value.waitingForNetwork) return@launch
             mutate(sessionId) { it.copy(waitingForNetwork = false) }
-            prompt(sessionId, CONTINUE_AFTER_NETWORK, ruleIdOfSession(sessionId))
+            prompt(sessionId, CONTINUE_AFTER_NETWORK, ruleIdOfSession(sessionId), fromApp = true)
         }
         return true
     }
@@ -1567,7 +1579,7 @@ class SessionStore @Inject constructor(
         scope.launch {
             delay(retryInMs)
             // Skip sessions the user stopped during the backoff.
-            resume.filter { flowOf(it).value.running }.forEach { id -> scope.launch { prompt(id, if (remote) CONTINUE_AFTER_DISCONNECT else CONTINUE_AFTER_CRASH, ruleIdOfSession(id)) } }
+            resume.filter { flowOf(it).value.running }.forEach { id -> scope.launch { prompt(id, if (remote) CONTINUE_AFTER_DISCONNECT else CONTINUE_AFTER_CRASH, ruleIdOfSession(id), fromApp = true) } }
         }
     }
 
