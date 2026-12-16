@@ -179,6 +179,7 @@
     <string name="err_engine_title">智能体引擎启动失败</string>
     <string name="err_engine_lost_title">引擎连接已断开</string>
     <string name="err_engine_lost">智能体引擎意外退出，本轮已中断。</string>
+    <string name="err_permission_sync">无法向智能体引擎确认本会话的权限档位，为避免越权本轮已中断。请重试；若反复出现请重启引擎。</string>
     <string name="err_no_key_title">尚未登录或设置 API Key</string>
     <string name="err_no_key">登录 DeepSeek 账号，或在 设置 › 模型 中添加 API Key 后再试。</string>
     <string name="err_invalid_key">API Key 无效</string>
@@ -1035,6 +1036,17 @@
     <string name="adb_body_wd_off">打开「开发者选项 → 无线调试」（并连上 Wi‑Fi）后会自动重连。</string>
     <string name="adb_body_pairing_removed">手机上的配对记录已被删除（或无线调试的授权被撤销），请重新配对。</string>
     <string name="adb_body_failed">连接无线调试端口失败。可以重试，或手动填写端口。</string>
+    <!-- P1-7 A: adbd lifecycle knobs -->
+    <string name="adb_lifecycle_title">生命周期</string>
+    <string name="adb_auto_close">空闲后自动断开无线调试</string>
+    <string name="adb_silent_reconnect">AI 静默重连（无需手动点连接）</string>
+    <string name="adb_close_wifi_without_conn">空闲时始终关闭系统无线调试</string>
+    <!-- 收起的生命周期摘要：一行说清当前策略做什么 -->
+    <string name="adb_lifecycle_summary_auto">空闲 %1$d 分钟后关闭无线调试</string>
+    <string name="adb_lifecycle_summary_always_on">不断开：连接与无线调试一直保持</string>
+    <string name="adb_idle_minutes">空闲时长</string>
+    <string name="adb_idle_minutes_value">%1$d 分钟</string>
+    <string name="adb_always_on_hint">「不断开」模式下，连接与无线调试会一直保持。</string>
     <string name="adb_pair_start">开始配对</string>
     <string name="adb_pair">配对</string>
     <string name="adb_pair_cancel">取消</string>

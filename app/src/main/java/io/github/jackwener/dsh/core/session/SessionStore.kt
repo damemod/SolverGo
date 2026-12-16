@@ -104,6 +104,8 @@ class SessionStore @Inject constructor(
     private val extensions: dagger.Lazy<io.github.jackwener.dsh.core.extensions.ExtensionsRepository>,
     /** Remote mode (#51): conversations of a host run on that computer's dsh, everything else on [engine]. */
     private val remotes: RemoteEngines,
+    /** 会话结束即关: turn-end cleanup of the shared adbd. Lazy: LocalAdb is also built during init. */
+    private val localAdb: dagger.Lazy<io.github.jackwener.dsh.core.platform.adb.LocalAdb>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> android.util.Log.e(TAG, "session task crashed", e) })
     private val states = ConcurrentHashMap<String, MutableStateFlow<SessionLive>>()
@@ -1319,6 +1321,13 @@ class SessionStore @Inject constructor(
             return
         }
         if (!hasRunning(live.hostId)) engineOf(live.hostId).scheduleIdleShutdown()
+        // 轮次结束即关: when no local turn is running any more, close the shared adbd port — but only
+        // if no real adb command is in flight/grace (a session that merely talks cannot pin it open).
+        // Remote conversations (hostId != null) never touch this phone's adbd.
+        if (live.hostId == null && !hasRunning(null)) {
+            val adb = localAdb.get()
+            if (adb.shouldCloseOnTurnEnd()) adb.closeOnTurnEnd()
+        }
         // Only the user's own conversations (#43): a plugin's background session has no row, a subagent has a parent.
         val row = dao.get(sessionId) ?: return
         if (!SessionVisibility.userFacing(sessionId, row)) return

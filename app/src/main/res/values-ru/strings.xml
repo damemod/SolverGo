@@ -176,6 +176,7 @@
     <string name="err_engine_title">Не удалось запустить движок агента</string>
     <string name="err_engine_lost_title">Соединение с движком потеряно</string>
     <string name="err_engine_lost">Движок агента неожиданно завершился, раунд прерван.</string>
+    <string name="err_permission_sync">Не удалось подтвердить уровень разрешений этого разговора с движком агента; раунд прерван, чтобы избежать действий с неправильными разрешениями. Повторите попытку; если проблема повторяется, перезапустите движок.</string>
     <string name="err_no_key_title">Вход не выполнен и API Key не задан</string>
     <string name="err_no_key">Войди в аккаунт DeepSeek или добавь API Key в разделе «Настройки › Модель» и попробуй снова.</string>
     <string name="err_invalid_key">API Key недействителен</string>
@@ -1023,6 +1024,16 @@
     <string name="adb_pair_start">Начать сопряжение</string>
     <string name="adb_pair">Сопрячь</string>
     <string name="adb_pair_cancel">Отмена</string>
+    <!-- P1-7 A: adbd lifecycle knobs -->
+    <string name="adb_lifecycle_title">Время жизни</string>
+    <string name="adb_auto_close">Выключать отладку по Wi‑Fi при простое</string>
+    <string name="adb_silent_reconnect">Тихое переподключение (без нажатия «Подключить»)</string>
+    <string name="adb_close_wifi_without_conn">Всегда выключать отладку по Wi‑Fi при простое</string>
+    <string name="adb_lifecycle_summary_auto">Выключать отладку по Wi‑Fi после простоя %1$d мин</string>
+    <string name="adb_lifecycle_summary_always_on">Не отключать: соединение и отладка по Wi‑Fi остаются включёнными</string>
+    <string name="adb_idle_minutes">Таймаут простоя</string>
+    <string name="adb_idle_minutes_value">%1$d мин</string>
+    <string name="adb_always_on_hint">В режиме «не отключать» соединение и отладка по Wi‑Fi остаются включёнными.</string>
     <string name="adb_disconnect">Отключить</string>
     <string name="adb_connect">Подключить</string>
     <string name="adb_retry">Повторить</string>
