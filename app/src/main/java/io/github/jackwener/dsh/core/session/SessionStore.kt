@@ -671,7 +671,7 @@ class SessionStore @Inject constructor(
         if (!hasRunning(hostId)) engineOf(hostId).scheduleIdleShutdown()
     }
 
-    private suspend fun appendLocal(sessionId: String, type: String, data: JsonObject) {
+    private suspend fun appendLocal(sessionId: String, type: String, data: JsonObject, forcePersist: Boolean = false) {
         flowOf(sessionId)
         if (type == "app/error") {
             // One prompt attempt reports one error: the prompt's own failure and the engine-loss
@@ -682,7 +682,11 @@ class SessionStore @Inject constructor(
         val lastLocalTime = states[sessionId]?.value?.events?.lastOrNull { it.seq < 0 }?.time ?: 0L
         val time = maxOf(System.currentTimeMillis(), lastLocalTime + 1L)
         val e = LoggedEvent(localSeq.decrementAndGet(), type, time, data)
-        if (dao.get(sessionId) != null) dao.insertEvent(EventEntity(sessionId, e.seq, type, data.toString(), e.time))
+        // Normally only conversations (sessions rows) persist their events; a plugin's background
+        // root session has no row. Approval audits must survive a restart even there: the events
+        // table has no session FK (only [sessionId, seq], seq globally unique), so an audit event
+        // can be stored under its session id without creating a sessions row or a migration.
+        if (forcePersist || dao.get(sessionId) != null) dao.insertEvent(EventEntity(sessionId, e.seq, type, data.toString(), e.time))
         mutate(sessionId) { s -> if (s.events.any { it.seq == e.seq }) s else s.copy(events = s.events + e) }
     }
 
@@ -1178,7 +1182,7 @@ class SessionStore @Inject constructor(
                 risk = risk?.name,
                 outward = outward,
                 callId = callId,
-            ))
+            ), forcePersist = true)
         }
         if (ruleId != null) {
             // Unattended: never prompt; allow only what the rule's owner approved.
@@ -1231,8 +1235,10 @@ class SessionStore @Inject constructor(
                 "allowed-once"
             }
             ApprovalOutcome.AllowSession -> {
-                sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool)
+                // Write the audit first: if the DB insert fails, do not leave a session grant whose
+                // origin the (now missing) ledger cannot explain. On success the grant is added as before.
                 audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOW_SESSION, risk, outward, flowOf(sessionId).value.preset.id)
+                sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool)
                 "allowed-once"
             }
             ApprovalOutcome.Reject -> {
