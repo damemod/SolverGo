@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.webkit.MimeTypeMap
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.capability.CallContext
 import io.github.jackwener.dsh.core.capability.InvalidArgsException
 import io.github.jackwener.dsh.core.capability.PermissionMissingException
@@ -25,8 +26,12 @@ import io.github.jackwener.dsh.core.platform.ShellFiles
 import io.github.jackwener.dsh.core.platform.ShizukuShell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.io.InputStream
@@ -45,11 +50,71 @@ import javax.inject.Singleton
  * service instead ([PrivateStorage], ShellFiles), with the same limits and the same risk levels.
  */
 @Singleton
-class FileTools @Inject constructor(@ApplicationContext private val context: Context, private val shizuku: ShizukuShell) : ToolSet {
+class FileTools @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val shizuku: ShizukuShell,
+    private val settings: SettingsRepository,
+) : ToolSet {
     private val root: File = Environment.getExternalStorageDirectory()
+    private val externalRoot: String get() = root.canonicalPath
 
     /** Session-scoped one-shot deletion tokens (SAF two-stage confirm); survives across invokes. */
     private val deletions = DeleteConfirmation()
+
+    /**
+     * 归一化的受保护根，随设置变化刷新；@Volatile 供跨线程读。
+     *
+     * null 表示「设置尚未加载完成」——这个状态**不是**「没有受保护目录」。用它区分两件事：
+     * 首值是 [ProtectedPaths.DEFAULT] 时它已经加载过（可以照常放行默认清单之外的文件），
+     * 而 null 意味着还不知道用户存过什么，此时任何 file_* 调用都必须 fail-closed。
+     * 否则启动后那一小段时间会用默认清单判定，用户存过 `Download` 之类额外目录就被绕过。
+     *
+     * 窗口在实践中不可达：FileTools 随 CapabilityHub 在 App 启动时构造，而 DataStore 首值在
+     * 毫秒级到达；第一次 file_* 调用要等引擎启动、会话建立（秒级）之后。但「不可达」不是
+     * 「不会发生」，所以按 fail-closed 处理，宁可让一次早期调用报错，也不放行未知目录。
+     */
+    @Volatile private var protectedRoots: List<String>? = null
+    private val gateScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    init {
+        gateScope.launch {
+            settings.settings.map { it.protectedPaths }.distinctUntilChanged().collect { paths ->
+                protectedRoots = ProtectedPaths.normalizeRoots(paths, externalRoot)
+            }
+        }
+    }
+
+    /**
+     * 受保护路径判定（用当前缓存的根）；入口门与遍历过滤共用。
+     *
+     * 设置未加载完成时返回 true（视为受保护）。代价是启动瞬间的 file_* 会被拒一次，
+     * 收益是绝不用默认清单去判定一个可能已被用户扩展的清单。
+     */
+    private fun isProtected(path: String): Boolean {
+        val roots = protectedRoots ?: return true
+        return ProtectedPaths.isProtected(path, roots, externalRoot)
+    }
+
+    /** 设置是否已加载完成；入口门据此给出可行动的错误而不是笼统拒绝。 */
+    private val rootsLoaded: Boolean get() = protectedRoots != null
+
+    /**
+     * 公共兜底门：给出一次 file_* 调用里首个命中的受保护路径（若没有则 null），
+     * 供 CapabilityHub.invoke() 在所有设备工具入口统一拦截（含规则步骤直调）。
+     *
+     * 设置尚未加载完成时**必须返回非 null**：调用方是 `protectedHit(...)?.let { 拒绝 }`，
+     * 返回 null 等于放行，那正是要防的绕过。此时返回 [NOT_READY_HIT]，让调用方报一条
+     * "还没准备好、稍后重试" 的错误，而不是把它当成一个受保护路径展示给用户。
+     */
+    fun protectedHit(tool: String, args: JsonObject): String? {
+        if (!rootsLoaded) return NOT_READY_HIT
+        return ProtectedPaths.targetsOf(tool, args).firstOrNull { isProtected(it) }
+    }
+
+    companion object {
+        /** 设置未加载完成时 [protectedHit] 返回的哨兵；调用方据此区分"未就绪"与"路径受保护"。 */
+        const val NOT_READY_HIT = "<settings-not-loaded>"
+    }
 
     private fun need() { if (!hasAllFilesAccess(context)) throw PermissionMissingException("All files access") }
 
@@ -61,6 +126,7 @@ class FileTools @Inject constructor(@ApplicationContext private val context: Con
         val allowed = listOf(root.canonicalPath, "/storage", "/sdcard")
         if (allowed.none { f.path.startsWith(it) })
             throw InvalidArgsException("Path outside shared storage is not accessible: ${f.path}")
+        if (isProtected(f.path)) throw ProtectedPathException(f.path)
         return f
     }
 
@@ -140,8 +206,22 @@ class FileTools @Inject constructor(@ApplicationContext private val context: Con
                 val dir = resolve(args.str("dir") ?: root.path)
                 val limit = (args.int("limit") ?: 100).coerceIn(1, 1000)
                 if (viaShell(dir)) {
-                    val r = rows(shell().fsSearch(dir.path, args.str("name"), args.str("content")?.takeIf { it.isNotEmpty() }, args.bool("regex") == true, limit, args.str("sort")))
-                    val total = r.total ?: r.rows.size
+                    // fsSearch truncates to the limit it is given, and the protected-path
+                    // filter runs afterwards — so asking for exactly `limit` would drop
+                    // allowed files whenever a protected entry lands inside that window
+                    // (limit=1 with a single protected hit reported "No files found" while
+                    // the folder held allowed matches). Over-fetch, then filter, then trim.
+                    val fetchLimit = (limit * 4).coerceAtMost(4000)
+                    val raw = rows(shell().fsSearch(dir.path, args.str("name"), args.str("content")?.takeIf { it.isNotEmpty() }, args.bool("regex") == true, fetchLimit, args.str("sort")))
+                    // 遍历级门：命中路径逐个判定，受保护目录内的条目不返回（不泄露其存在，也不读内容）。
+                    val kept = raw.rows.filterNot { isProtected(it.path) }
+                    val r = Rows(kept.take(limit), raw.total, raw.note)
+                    // Only rows removed by the protected filter may be subtracted from the total;
+                    // rows hidden by take(limit) are allowed matches that still count. Without
+                    // this, a folder with two allowed files and limit=1 reported "1 match(es)"
+                    // instead of "2 match(es), showing 1".
+                    val filtered = raw.rows.size - kept.size
+                    val total = r.total?.minus(filtered)?.coerceAtLeast(r.rows.size) ?: r.rows.size
                     return@io ToolResult.text((if (r.rows.isEmpty()) "No files found." else
                         "$total match(es)${if (total > r.rows.size) ", showing ${r.rows.size}" else ""} (via Shizuku):\n" + r.rows.joinToString("\n") { it.describe() }) +
                         (r.note?.let { "\n(note: $it)" } ?: ""))
@@ -153,7 +233,9 @@ class FileTools @Inject constructor(@ApplicationContext private val context: Con
                 // Literal by default (a model's "a.b(c" is not meant as a regex); -e keeps a leading '-' from reading as a flag.
                 val cmd = if (content != null) listOf(rg, "-l", "-i") + (if (args.bool("regex") == true) emptyList() else listOf("-F")) + filters + listOf("-e", content, "--", dir.path)
                     else listOf(rg, "--files") + filters + listOf("--", dir.path)
-                val (files, problem) = run(cmd)
+                val (allFiles, problem) = run(cmd)
+                // 遍历级门：rg 的命中逐个判定，受保护目录内的文件不出现在结果里。
+                val files = allFiles.filterNot { isProtected(it.path) }
                 if (problem != null && files.isEmpty()) return@io ToolResult.error("failed", problem)
                 val sorted = when (args.str("sort")) {
                     "largest" -> files.sortedByDescending { it.length() }
@@ -560,16 +642,40 @@ class FileTools @Inject constructor(@ApplicationContext private val context: Con
                 val utf8 = java.util.zip.ZipFile(zipFile, Charsets.UTF_8)
                 val zf = if (runCatching { utf8.entries().toList() }.isSuccess) utf8
                     else { utf8.close(); java.util.zip.ZipFile(zipFile, java.nio.charset.Charset.forName("GBK")) }
+                // Two-pass: collect the entries to write, and refuse the whole call if any
+                // normalised output path lands in a protected folder. A single pass that
+                // skipped the offending entry would leave a partially extracted archive behind,
+                // and the caller could not tell which half happened.
+                //
+                // The refusal is carried out as a value rather than `return@io` because this
+                // runs inside `zf.use { }`: a non-local return would skip ZipFile.close().
+                var protectedEntry: String? = null
                 zf.use { zip ->
                     val destPath = dest.canonicalPath
-                    zip.entries().asSequence().forEach { e ->
+                    val entries = zip.entries().asSequence().toList()
+                    val planned = mutableListOf<Pair<java.util.zip.ZipEntry, File>>()
+                    for (e in entries) {
                         val out = File(dest, e.name).canonicalFile
-                        if (out.path != destPath && !out.path.startsWith("$destPath/")) { skippedUnsafe++; return@forEach }
-                        if (e.isDirectory) { out.mkdirs(); return@forEach }
-                        if (out.exists()) { if (!overwrite) { skippedExisting++; return@forEach }; replaced++ }
+                        if (out.path != destPath && !out.path.startsWith("$destPath/")) { skippedUnsafe++; continue }
+                        // The archive and dest arguments are checked by the tool gate, but an
+                        // entry name is attacker-controlled: a zip can carry `DCIM/x.jpg` and
+                        // write it into a protected folder even though both arguments look fine.
+                        if (isProtected(out.path)) {
+                            protectedEntry = "${e.name} -> ${out.path}"
+                            break
+                        }
+                        planned += e to out
+                    }
+                    if (protectedEntry == null) for ((e, out) in planned) {
+                        if (e.isDirectory) { out.mkdirs(); continue }
+                        if (out.exists()) { if (!overwrite) { skippedExisting++; continue }; replaced++ }
                         out.parentFile?.mkdirs()
                         zip.getInputStream(e).use { input -> out.outputStream().use { input.copyTo(it) } }; n++
                     }
+                }
+                protectedEntry?.let { hit ->
+                    return@io ToolResult.error("protected_path",
+                        "The archive contains $hit, which resolves to a protected privacy folder. Nothing was extracted.")
                 }
                 ToolResult.text(buildString {
                     append("Extracted $n files to ${dest.path}")
