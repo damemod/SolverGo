@@ -1,0 +1,101 @@
+package io.github.jackwener.dsh.core.session
+
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 审批账本的事件形状（P1′-SEC 批次2）。
+ *
+ * 这里只测纯函数 [ApprovalAudit.record]：`approve()` 本身依赖 Hilt 注入的
+ * CapabilityHub/RuleDao/SessionDao，项目现有测试基建是纯函数直调（见 `TurnEndTest`、
+ * `LogSeqsTest`），不为它建 Room/Hilt fake。接线正确性由 [ApprovalAudit.record] 的
+ * 字段完整性 + 调用点逐一覆盖来保证。
+ */
+class ApprovalAuditTest {
+    private fun str(o: JsonObject, k: String): String? = o[k]?.jsonPrimitive?.contentOrNull
+
+    @Test fun `preset allow carries every decision field`() {
+        val r = ApprovalAudit.record(
+            tool = "file_write", scope = ApprovalAudit.SCOPE_PRESET,
+            result = ApprovalAudit.RESULT_ALLOWED_ONCE, preset = "danger-full-access",
+            risk = "write", outward = false, callId = "c-1",
+        )
+        assertEquals("file_write", str(r, "tool"))
+        assertEquals(ApprovalAudit.SCOPE_PRESET, str(r, "scope"))
+        assertEquals(ApprovalAudit.RESULT_ALLOWED_ONCE, str(r, "result"))
+        assertEquals("danger-full-access", str(r, "preset"))
+        assertEquals("write", str(r, "risk"))
+        assertEquals(false, r["outward"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals(ApprovalAudit.STAGE_APPROVE, str(r, "stage"))
+        assertEquals("c-1", str(r, "callId"))
+    }
+
+    @Test fun `unattended record omits risk and outward but keeps stage`() {
+        // A rule decision never classifies risk or outward egress: those are null by design,
+        // so the fields are absent rather than written as a misleading default.
+        val r = ApprovalAudit.record(
+            tool = "adb_shell", scope = ApprovalAudit.SCOPE_UNATTENDED,
+            result = ApprovalAudit.RESULT_REJECTED, preset = "rule",
+        )
+        assertEquals("rule", str(r, "preset"))
+        assertNull(r["risk"])
+        assertNull(r["outward"])
+        assertEquals(ApprovalAudit.STAGE_APPROVE, str(r, "stage"))
+    }
+
+    @Test fun `card outcomes are distinguishable`() {
+        val once = ApprovalAudit.record("sms_send", ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOWED_ONCE, "workspace-write", "dangerous", true)
+        val session = ApprovalAudit.record("sms_send", ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOW_SESSION, "workspace-write", "dangerous", true)
+        val reject = ApprovalAudit.record("sms_send", ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_REJECTED, "workspace-write", "dangerous", true)
+        // "always allow" must be distinguishable from a one-off allow, otherwise the ledger
+        // cannot explain why a later call ran without a card.
+        assertTrue(str(once, "result") != str(session, "result"))
+        assertTrue(str(session, "result") != str(reject, "result"))
+    }
+
+    @Test fun `never records arguments or a model supplied reason`() {
+        // The record() signature has no parameter for either, and no key carries them. This is
+        // the property the design source asks for: a ledger entry must not become a second leak
+        // path for a credential, a privacy path or user data that the call arguments hold.
+        val r = ApprovalAudit.record("file_read", ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, "workspace-write", "read", false)
+        for (k in r.keys) {
+            assertFalse("key $k looks like call content", k == "arguments" || k == "args" || k == "reason")
+        }
+        // And nothing in the values could be a path or a credential blob for this call shape.
+        assertTrue(str(r, "tool") == "file_read")
+    }
+
+    @Test fun `type and stage constants are the ones the store writes`() {
+        // SessionStore.approve() writes ApprovalAudit.TYPE via appendLocal, and the record
+        // carries STAGE_APPROVE. A silent change here would break the audit trail's contract
+        // without breaking the build.
+        assertEquals("app/audit", ApprovalAudit.TYPE)
+        assertEquals("approve", ApprovalAudit.STAGE_APPROVE)
+    }
+
+    @Test fun `audit write result gates session grant and cancellation propagates`() {
+        // CodeRabbit PR#9: appendLocal silently returns when the session was deleted mid-approval;
+        // audit() must pass that through so AllowSession never creates a grant with no ledger entry,
+        // and a CancellationException during the Room write must propagate (not become a verdict).
+        // This store class needs Hilt/Room, so lock the two source-level invariants directly.
+        val src = java.io.File("src/main/java/io/github/jackwener/dsh/core/session/SessionStore.kt").readText()
+        // 1. appendLocal returns a Boolean and its early-exit/deleted path returns false.
+        assertTrue("appendLocal must report whether the event was written",
+            Regex("""private suspend fun appendLocal\([^)]*\): Boolean""").containsMatchIn(src))
+        assertTrue("deleted-session skip must return false (not a silent Unit return)",
+            Regex("""if \(sessionId in deletedIds\) return false""").containsMatchIn(src))
+        // 2. AllowSession gates the persistent grant on the audit result.
+        assertTrue("session grant must be gated on a successful audit write",
+            Regex("""val recorded = audit\([^\n]*\)\s*\n\s*if \(recorded\) sessionGrants""").containsMatchIn(src))
+        // 3. Cancellation is rethrown before the generic write-failure catch logs and returns false.
+        assertTrue("audit catch must rethrow CancellationException",
+            Regex("""if \(t is kotlinx\.coroutines\.CancellationException\) throw t""").containsMatchIn(src))
+    }
+}

@@ -671,19 +671,29 @@ class SessionStore @Inject constructor(
         if (!hasRunning(hostId)) engineOf(hostId).scheduleIdleShutdown()
     }
 
-    private suspend fun appendLocal(sessionId: String, type: String, data: JsonObject) {
+    private suspend fun appendLocal(sessionId: String, type: String, data: JsonObject, forcePersist: Boolean = false): Boolean {
+        // A decision made just before deletion must not re-create a ledger entry for a session the
+        // user already removed (the in-flight approval is not cancelled by delete()).
+        // Return whether an event was actually recorded: the audit ledger uses this to avoid
+        // granting an authorization with no backing entry when the session was deleted mid-approval.
+        if (sessionId in deletedIds) return false
         flowOf(sessionId)
         if (type == "app/error") {
             // One prompt attempt reports one error: the prompt's own failure and the engine-loss
             // callback can both describe the same crash. A retry is a new attempt and shows again.
             val attempt = attempts[sessionId] ?: 0
-            if (errorReported.put(sessionId, attempt) == attempt) return
+            if (errorReported.put(sessionId, attempt) == attempt) return false
         }
         val lastLocalTime = states[sessionId]?.value?.events?.lastOrNull { it.seq < 0 }?.time ?: 0L
         val time = maxOf(System.currentTimeMillis(), lastLocalTime + 1L)
         val e = LoggedEvent(localSeq.decrementAndGet(), type, time, data)
-        if (dao.get(sessionId) != null) dao.insertEvent(EventEntity(sessionId, e.seq, type, data.toString(), e.time))
+        // Normally only conversations (sessions rows) persist their events; a plugin's background
+        // root session has no row. Approval audits must survive a restart even there: the events
+        // table has no session FK (only [sessionId, seq], seq globally unique), so an audit event
+        // can be stored under its session id without creating a sessions row or a migration.
+        if (forcePersist || dao.get(sessionId) != null) dao.insertEvent(EventEntity(sessionId, e.seq, type, data.toString(), e.time))
         mutate(sessionId) { s -> if (s.events.any { it.seq == e.seq }) s else s.copy(events = s.events + e) }
+        return true
     }
 
     /** Per-runtime set while this store stops a runtime itself; unrelated runtimes still handle losses (#51). */
@@ -1161,32 +1171,73 @@ class SessionStore @Inject constructor(
         // approval policy is pinned to `never`); a child id would resolve to its root here.
         val sessionId = rootOf(p.s("sessionId") ?: return "rejected")
         val tool = p.s("toolName") ?: return "rejected"
+        // A malformed request (no sessionId or no toolName) returns before the ledger exists: there
+        // is no session to attribute the record to. Every well-formed decision below is recorded.
         val ruleId = ruleIdOfSession(sessionId)
+        val callId = p.s("callId")
+        // P1′-SEC 批次2: every decision writes exactly one `app/audit` record (local, append-only,
+        // never uploaded). Metadata only — never the call arguments or the model's reason, so a
+        // credential or a privacy path cannot leak through the ledger. `scope` says how the call
+        // was allowed, `stage` is "approve" (the execution-point verdict is a separate record).
+        // The ledger is best-effort local evidence, not the authorization decision itself. A Room
+        // failure must not turn an already-made approval into -32603 (the engine would get no outcome),
+        // so write failures are logged and reported as false. Callers that persist an authorization
+        // (AllowSession) use that result to keep the grant consistent with its ledger entry.
+        suspend fun audit(scope: String, result: String, risk: Risk?, outward: Boolean?, preset: String): Boolean = try {
+            appendLocal(sessionId, ApprovalAudit.TYPE, ApprovalAudit.record(
+                tool = tool,
+                scope = scope,
+                result = result,
+                preset = preset,
+                risk = risk?.name,
+                outward = outward,
+                callId = callId,
+            ), forcePersist = true)
+        } catch (t: Throwable) {
+            // A cancelled approval (engine exiting mid-write) must propagate cancellation, not be
+            // turned into an ordinary result; every other write failure is a non-fatal ledger miss.
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            android.util.Log.w(TAG, "audit write failed for $tool/$sessionId", t)
+            false
+        }
         if (ruleId != null) {
             // Unattended: never prompt; allow only what the rule's owner approved.
             val spec = rules.get(ruleId)?.let { RpcJson.decodeFromString(RuleSpec.serializer(), it.specJson) }
-            return if (spec != null && tool in spec.allowedTools) "allowed-once" else "rejected"
+            val allowed = spec != null && tool in spec.allowedTools
+            audit(ApprovalAudit.SCOPE_UNATTENDED, if (allowed) ApprovalAudit.RESULT_ALLOWED_ONCE else ApprovalAudit.RESULT_REJECTED, null, null, "rule")
+            return if (allowed) "allowed-once" else "rejected"
         }
         val live = flowOf(sessionId).value
         val risk = capabilities.descriptor(tool)?.risk ?: Risk.write
-        val callId = p.s("callId")
         // P0′-SEC T0-3: arguments are needed to classify outward egress (e.g. file_write to shared storage).
         val args = callArguments(sessionId, p.s("sessionId"), callId)
         val outward = isOutward(tool, args)
         android.util.Log.i(TAG, "approval $tool (risk $risk, outward $outward) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
         when (live.preset) {
-            PermissionPreset.ReadOnly -> return "rejected"
+            PermissionPreset.ReadOnly -> {
+                audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_REJECTED, risk, outward, live.preset.id)
+                return "rejected"
+            }
             // P0′-SEC T0-3 + review: Full auto-allows only non-outward, non-dangerous tools. A
             // dangerous tool (e.g. file_delete_confirm, whose probe token the model can obtain)
             // must always show its approval card, otherwise two-stage deletion never reaches the
             // user and the risk classification is meaningless.
-            PermissionPreset.Full -> if (!outward && risk != Risk.dangerous) return "allowed-once"
+            PermissionPreset.Full -> if (!outward && risk != Risk.dangerous) {
+                audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
+                return "allowed-once"
+            }
             // P0′-SEC T0-3: Ask also confirms outward egress; only pure on-device reads auto-pass.
-            PermissionPreset.Ask -> if (!outward && (risk == Risk.sensitive || risk == Risk.read)) return "allowed-once"
+            PermissionPreset.Ask -> if (!outward && (risk == Risk.sensitive || risk == Risk.read)) {
+                audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
+                return "allowed-once"
+            }
         }
         // A dangerous tool is never covered by a per-session "always allow" (two-stage delete relies on
         // this). Outward tools ARE: the user decides that risk by tapping "always allow" on the card.
-        if (risk != Risk.dangerous && sessionGrants[sessionId]?.contains(tool) == true) return "allowed-once"
+        if (risk != Risk.dangerous && sessionGrants[sessionId]?.contains(tool) == true) {
+            audit(ApprovalAudit.SCOPE_SESSION_GRANT, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
+            return "allowed-once"
+        }
         val key = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<ApprovalOutcome>()
         approvals[key] = deferred
@@ -1195,11 +1246,22 @@ class SessionStore @Inject constructor(
         }
         android.util.Log.i(TAG, "approval $tool answered $outcome; preset now ${flowOf(sessionId).value.preset.id}")
         return when (outcome) {
-            ApprovalOutcome.AllowOnce -> "allowed-once"
-            ApprovalOutcome.AllowSession -> {
-                sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool); "allowed-once"
+            ApprovalOutcome.AllowOnce -> {
+                audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, flowOf(sessionId).value.preset.id)
+                "allowed-once"
             }
-            ApprovalOutcome.Reject -> "rejected"
+            ApprovalOutcome.AllowSession -> {
+                // A persistent grant must have its ledger entry: if the audit write failed, degrade
+                // to a one-off allow instead of leaving an untraceable "always allow" grant. The
+                // current call is still allowed (no -32603); only persistence is withheld.
+                val recorded = audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOW_SESSION, risk, outward, flowOf(sessionId).value.preset.id)
+                if (recorded) sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool)
+                "allowed-once"
+            }
+            ApprovalOutcome.Reject -> {
+                audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_REJECTED, risk, outward, flowOf(sessionId).value.preset.id)
+                "rejected"
+            }
         }
     }
 
