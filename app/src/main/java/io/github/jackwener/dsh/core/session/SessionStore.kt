@@ -422,9 +422,16 @@ class SessionStore @Inject constructor(
     /** 立即发送 on a queued message: steered into the running turn, or a new prompt when none runs. */
     suspend fun sendQueuedNow(sessionId: String, id: String) {
         val live = flowOf(sessionId).value
-        // Stock remote dsh has no steer mode (#51): keep it queued while a remote turn runs.
-        if (live.running && live.hostId != null) return
         val q = live.queue.firstOrNull { it.id == id } ?: return
+        // A computer's stock dsh has no steer mode (#51): it cannot take a message into the running turn
+        // (a second concurrent session/prompt would fail that turn). "Send now" promotes it to the head
+        // of the queue — the next turn sends it first — instead of silently doing nothing. Locally the
+        // same gesture steers into the running turn; both mean "this one goes first".
+        if (live.running && live.hostId != null) {
+            if (live.queue.firstOrNull()?.id == id) return
+            mutate(sessionId) { s -> s.copy(queue = listOf(q) + s.queue.filterNot { it.id == id }) }
+            return
+        }
         mutate(sessionId) { s -> s.copy(queue = s.queue.filterNot { it.id == id }) }
         if (flowOf(sessionId).value.steerable) steer(sessionId, q.text) else prompt(sessionId, q.text)
     }
@@ -447,7 +454,11 @@ class SessionStore @Inject constructor(
         // The user spoke: the capability guards start again, as for a prompt (steering stays the same task).
         capabilities.onUserPrompt(sessionId, text)
         try {
-            val result = engine.sdk().request("session/prompt", buildJsonObject {
+            // Use this conversation's own model route, exactly as prompt() does (#53). The default route
+            // can demand DeepSeek credentials even when the session runs on a third-party/plugin model,
+            // which refuses every steer and silently dumps it into the queue.
+            val model = runModel(sessionId)
+            val result = engine.sdk(engine.sessionRoute(model)).request("session/prompt", buildJsonObject {
                 put("sessionId", sessionId)
                 putJsonArray("contentBlocks") {
                     addJsonObject { put("type", "text"); put("text", text) }
