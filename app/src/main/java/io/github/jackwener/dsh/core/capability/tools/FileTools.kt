@@ -485,6 +485,13 @@ class FileTools @Inject constructor(
                         val intoFolder = rawTo.endsWith("/") || to.isDirectory
                         val finalTo = if (intoFolder) File(to, from.name) else to
                         if (isProtected(finalTo.path)) return@runCatching "refused: ${finalTo.path} (destination is in a protected privacy folder)"
+                        // App 视图在 Android 11+ 看不到 Android/data|obb 下的目录，isDirectory 会是 false，
+                        // 于是 intoFolder=false、上面只查了 to 本身；但 shell 视图重判该目录存在后会写入
+                        // to/from.name，恰好命中保护根。补查 shell 视图落点，封住这个两视图分歧。
+                        if (!intoFolder) {
+                            val shellChild = ProtectedPaths.shellMoveChild(to.path, from.name, externalRoot)
+                            if (isProtected(shellChild)) return@runCatching "refused: $shellChild (destination is in a protected privacy folder)"
+                        }
                         // Either end in Android/data|obb: the shell user does the whole item (it reaches both).
                         val fromShell = viaShell(from)
                         if (fromShell || viaShell(to))

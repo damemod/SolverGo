@@ -97,6 +97,15 @@ object ProtectedPaths {
     }
 
     /**
+     * shell 视图把 [toPath] 当目录时的实际落点（= ShellFiles.move 的 dst：named + src.name）。
+     * App 视图在 Android 11+ 看不到 Android/data|obb 下的目录，其 isDirectory 会是 false；
+     * shell 视图重新判定后可能追加 [fromName]。file_move 的保护检查若只信 App 视图算出的
+     * finalTo，就会漏掉这个落点——把本函数的结果也过一遍 isProtected 才能封住两视图分歧。
+     */
+    fun shellMoveChild(toPath: String, fromName: String, externalRoot: String): String =
+        normalize(toPath, externalRoot).trimEnd('/') + "/" + fromName
+
+    /**
      * 子树操作里需要做"祖先判定"的输入路径：这些路径指向的整棵子树会被打包/删除/统计/移走，
      * 传入保护目录的父目录即可绕过逐项过滤。
      * - archive_create / file_delete_* / file_stat：paths 是整棵被操作的子树；

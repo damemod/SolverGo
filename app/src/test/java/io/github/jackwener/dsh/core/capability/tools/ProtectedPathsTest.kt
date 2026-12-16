@@ -144,6 +144,36 @@ class ProtectedPathsTest {
         assertTrue(ProtectedPaths.targetsOf("share_to_app", obj("paths" to arr("/sdcard/DCIM/a.jpg"))).contains("/sdcard/DCIM/a.jpg"))
     }
 
+    // --- file_move App/shell view divergence: shell-view destination must be checked ---
+    @Test fun `file_move checks shell-view destination when app view hides the folder`() {
+        // Android 11+: the app view cannot see directories under Android/data|obb, so
+        // `to.isDirectory` is false there -> intoFolder=false -> the old code only checked
+        // `to` itself. The shell view (Shizuku) still sees the directory and writes to
+        // `to/from.name`, which is the real landing spot and can hit a protected root.
+        // Pin: user extends protection to a folder under Android/data; `to` is its ANCESTOR
+        // (isProtected says false for ancestors), but the shell child `to/files` IS the root.
+        val extended = ProtectedPaths.normalizeRoots(
+            ProtectedPaths.DEFAULT + "Android/data/com.bank/files", root)
+        val to = "/sdcard/Android/data/com.bank"
+        val fromName = "files"
+        // Old logic: checking `to` alone passes (an ancestor of the protected root).
+        assertFalse(ProtectedPaths.isProtected(to, extended, root))
+        // New logic: the shell-view landing spot collapses aliases and hits the root.
+        val shellChild = ProtectedPaths.shellMoveChild(to, fromName, root)
+        assertEquals("/storage/emulated/0/Android/data/com.bank/files", shellChild)
+        assertTrue(ProtectedPaths.isProtected(shellChild, extended, root))
+    }
+
+    @Test fun `shellMoveChild folds alias and trailing slash, and does not over-block`() {
+        assertEquals("/storage/emulated/0/Android/data/com.bank/files",
+            ProtectedPaths.shellMoveChild("/sdcard/Android/data/com.bank/", "files", root))
+        // A legitimate destination whose shell child is outside the list stays allowed.
+        val extended = ProtectedPaths.normalizeRoots(
+            ProtectedPaths.DEFAULT + "Android/data/com.bank/files", root)
+        assertFalse(ProtectedPaths.isProtected(
+            ProtectedPaths.shellMoveChild("/sdcard/Download", "a.pdf", root), extended, root))
+    }
+
     @Test fun `ss parses the same forms as Tool dot strs`() {
         fun obj(vararg pairs: Pair<String, kotlinx.serialization.json.JsonElement>) =
             buildJsonObject { pairs.forEach { (k, v) -> put(k, v) } }
