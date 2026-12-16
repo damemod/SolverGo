@@ -9,8 +9,7 @@
 //       3. else the codeload tarball of the commit, its package dir repacked → file: (github)
 //          refused when the package needs a build its tree lacks (needs-build)
 //   https://…/*.tgz | *.tar.gz                           → as is                     (tarball)
-//   https://…/*.zip, /abs/x.zip, /abs/dir               → repacked tgz in staging   (file)
-//   /abs/x.tgz                                           → file:/abs/x.tgz          (file)
+//   https://…/*.zip, /abs/x.zip, /abs/x.tgz, /abs/dir    → repacked tgz in sourceDir (file)
 //   git+ssh://, git@…, ssh://, git://                    → needs-git
 // Result: { spec, kind, display, updatable, repo?, note? }. Failures throw SourceError(code, params).
 import { createHash } from 'node:crypto'
@@ -138,13 +137,13 @@ function fromArchive(bytes, staging, label) {
  * Normalize [input].
  * @param options.registry the registry asked first (for the GitHub → npm check)
  * @param options.staging directory for repacked tarballs
+ * @param options.sourceDir where tarballs pnpm keeps reading live (defaults to staging)
  * @param options.fetchImpl fetch (tests)
  */
 export async function resolveSource(input, options = {}) {
   const text = String(input ?? '').trim()
   const staging = options.staging
-  // 本地安装源的稳定目录：pnpm file: 依赖要求 tgz 长期存在，cache 会被清。
-  // 没有传入时退回 staging（旧行为/测试环境），保证向后兼容。
+  // A file: tarball is read on every later install: it lives in sourceDir, not the cache (#106).
   const sourceDir = options.sourceDir ?? staging
   const fetchImpl = options.fetchImpl ?? fetch
   if (text === '') throw new SourceError('bad-input', { input: text })
@@ -170,13 +169,6 @@ export async function resolveSource(input, options = {}) {
       const staged = stage(readLocalTree(local), sourceDir, basename(local))
       return { spec: `file:${staged.file}`, kind: 'file', display: staged.manifest.name, updatable: false, note: 'directory repacked' }
     }
-    if (/\.(tgz|tar\.gz|tar)$/i.test(local)) {
-      // 不再透传易失的 cache 路径：repack 到稳定 sourceDir（内容hash命名）。
-      // 原 cache 文件之后被清也不影响 file: 依赖；生命周期由 index.js 的 pruneSources 管理。
-      const staged = fromArchive(readFileSync(local), sourceDir, basename(local))
-      return { spec: `file:${staged.file}`, kind: 'file', display: staged.manifest.name, updatable: false, note: 'local tgz repacked to stable source' }
-    }
-    // 本地 .zip / 其它归档与上面的 tgz 同理：落到稳定 sourceDir，不留在会被清掉的 cache staging。
     const staged = fromArchive(readFileSync(local), sourceDir, basename(local))
     return { spec: `file:${staged.file}`, kind: 'file', display: staged.manifest.name, updatable: false, note: 'archive repacked' }
   }
@@ -218,8 +210,6 @@ function githubOf(text) {
 async function resolveGithub(gh, options) {
   const ep = endpoints(options.env)
   const fetchImpl = options.fetchImpl
-  // 稳定源目录：GitHub 源码树 repack 后同样不能留在易失的 cache staging（见下方 stage 调用）。
-  const sourceDir = options.sourceDir ?? options.staging
   const repoKey = `${gh.owner}/${gh.repo}`.toLowerCase()
   const registry = (options.registry ?? 'https://registry.npmjs.org/').replace(/\/?$/, '/')
   let ref = gh.ref
@@ -280,8 +270,6 @@ async function resolveGithub(gh, options) {
   }
   const parsed = JSON.parse(pkg.data.toString('utf8'))
   checkBuilt(tree, parsed)
-  // GitHub 源码树同样 repack 到稳定 sourceDir：它在真机上由 codeload 下载并解包，
-  // 若留在 staging，cache 一清该 file: 依赖就失效（与 tgz/zip 同一类问题）。
-  const staged = stage(tree, sourceDir, `${gh.owner}/${gh.repo}`)
+  const staged = stage(tree, options.sourceDir ?? options.staging, `${gh.owner}/${gh.repo}`)
   return { spec: `file:${staged.file}`, kind: 'github', display: staged.manifest.name, updatable: false, repo: `https://github.com/${gh.owner}/${gh.repo}`, note: 'github source tree repacked' }
 }

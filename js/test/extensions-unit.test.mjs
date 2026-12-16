@@ -293,7 +293,8 @@ test('sources: resolution against fake GitHub / jsDelivr / registry endpoints', 
     const zipDir = tmp()
     const tgz = tarballOf({ name: 'local-plugin', version: '3.0.0' }, { 'index.js': '' })
     writeFileSync(join(zipDir, 'p.tgz'), tgz)
-    assert.equal((await resolveSource(join(zipDir, 'p.tgz'), opts)).spec, `file:${join(zipDir, 'p.tgz')}`)
+    // a local .tgz is repacked too: the picked file sits in the app cache (#106)
+    assert.match((await resolveSource(join(zipDir, 'p.tgz'), opts)).spec, /^file:.*\/local-plugin-3\.0\.0-[0-9a-f]{12}\.tgz$/)
     writeFileSync(join(zipDir, 'bad.zip'), Buffer.from('PK\x05\x06' + '\0'.repeat(18), 'latin1'))
     await assert.rejects(resolveSource(join(zipDir, 'bad.zip'), opts), e => e.code === 'bad-archive')
     await assert.rejects(resolveSource('not a thing!', opts), e => e.code === 'bad-input')
@@ -336,6 +337,10 @@ test('sources: the GitHub source-tree repack lands in the stable sourceDir, not 
     assert.ok(fromGh.spec.slice(5).startsWith(sourceDir), `GitHub 源码树应落到 sourceDir，实际 ${fromGh.spec}`)
     assert.ok(readdirSync(sourceDir).some(f => f.endsWith('.tgz')), 'sourceDir 应含 repack 产物')
     assert.equal(readdirSync(staging).filter(f => f.endsWith('.tgz')).length, 0, 'staging 不应再有 repack 产物')
+    // a picked .tgz (copied into the app cache) lands there too
+    const picked = join(tmp(), 'picked.tgz')
+    writeFileSync(picked, tarballOf({ name: 'picked-plugin', version: '1.0.0' }, { 'index.js': '' }))
+    assert.ok((await resolveSource(picked, opts)).spec.slice(5).startsWith(sourceDir + '/'))
   } finally {
     for (const k of Object.keys(env)) delete process.env[k]
     Object.assign(process.env, saved)
