@@ -147,4 +147,29 @@ class ScreenModelTest {
         listOf(null, "", "设置", "Posts", "Sender info", "这是一段很长的说明文字里提到了发送").forEach { assertFalse("$it", OutwardAction.matches(it)) }
         listOf("已关注", "取消关注", "查看3条回复", "查看全部评论", "发送验证码", "获取验证码").forEach { assertFalse(it, OutwardAction.matches(it)) }
     }
+
+    @Test fun `a password field keeps its identity but never shows its text`() {
+        // The read site blanks text/desc for an isPassword node and marks it; the projection must
+        // still name the field (the model may need to focus or type into it) without echoing what
+        // is in it.
+        val pw = UiElement("EditText", null, null, null, 10, 20, flags = listOf("edit"), editable = true, password = true)
+        val line = pw.line("e7")
+        assertTrue(line.contains("<password field>"), line)
+        assertFalse("no quotes of real content", line.contains("\"\"\""))
+        // Identity stays stable across reads so an edit field keeps its id, as for any editable node.
+        val again = UiElement("EditText", null, null, null, 10, 20, flags = listOf("edit"), editable = true, password = true)
+        assertEquals(pw.identity, again.identity)
+        // And it is not counted as readable text (it must not suppress OCR on a sparse screen).
+        assertFalse(pw.readable)
+    }
+
+    @Test fun `a password field with leaked text still projects the placeholder`() {
+        // Defence in depth: even if a caller hands the model a UiElement whose text was not blanked
+        // (a future read path, a test fixture), the projection must not print it. The flag, not the
+        // absence of text, is what decides.
+        val leaked = UiElement("EditText", "hunter2", null, null, 10, 20, editable = true, password = true)
+        val line = leaked.line("e8")
+        assertFalse("the secret must not be printed", line.contains("hunter2"))
+        assertTrue(line.contains("<password field>"))
+    }
 }
