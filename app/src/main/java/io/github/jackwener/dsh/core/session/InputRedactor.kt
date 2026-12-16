@@ -58,18 +58,41 @@ object InputRedactor {
         // URL 里的 user:pass@。字符类排除 ? 与 #，匹配限定在 authority 内——
         // 否则 https://example.com?next=user:pass@evil.org 会跨过 '?' 吞掉原主机、改变目标。
         Regex("(?<=://)[^/\\s:@?#]+:[^/\\s@?#]+@") to "$MASK@",
-        // 具名凭据：api_key=… / "token": "…" / password: …（名字整体匹配，max_tokens 不命中）。
-        // 值分三种：双引号、单引号、无引号。引号分支完整吃到未转义的结束引号，允许空格/&/逗号/分号/转义字符，
-        // 避免 password="hello world" 只遮前半、后缀泄露；替换时保留引号本身。无引号分支保留原有边界。
-        Regex("(?i)(\\b$CRED_NAME)(?![A-Za-z])(\"?\\s*[=:]\\s*\")((?:[^\"\\\\]|\\\\.)*)\"") to "$1$2$MASK\"",
-        Regex("""(?i)(\b$CRED_NAME)(?![A-Za-z])("?\s*[=:]\s*')((?:[^'\\]|\\.)*)'""") to "$1$2$MASK'",
-        Regex("""(?i)(\b$CRED_NAME)(?![A-Za-z])("?\s*[=:]\s*"?)([^\s"&,;}'#]+)""") to "$1$2$MASK",
     )
+
+    /**
+     * 具名凭据用一个 match-first 匹配器处理，三种值形态（双引号/单引号/无引号）是同一正则里的
+     * alternation 分支，从左到右一次选定。
+     *
+     * 为什么不能像以前那样拆成三条独立规则顺序 replace：单引号值里若含一个不成对双引号，如
+     * `password='alpha token="hunter2' note="gamma"`，先跑的双引号规则会把从内部 `"` 到 `note="`
+     * 的整段当成一个引用值吃掉，破坏外层 password 的闭合；单引号规则随后匹配不到，旧输出
+     * `password='alpha token="<redacted>"gamma"` 把 `alpha` 漏进引擎请求。alternation 让外层
+     * password 先被整体选中，内部内容不再单独处理。
+     *
+     * 引号分支完整吃到未转义的结束引号（允许空格/&/逗号/分号/转义字符），无引号分支保留
+     * 原有边界。用 [MatchResult.groups] 判断哪个分支命中——未参与的捕获组为 null，空值则为 ""。
+     */
+    private val namedCredential = Regex(
+        """(?i)(\b$CRED_NAME)(?![A-Za-z])("?\s*[=:]\s*)(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s"&,;}'#]+))"""
+    )
+
+    private fun redactNamed(text: String): String = namedCredential.replace(text) { m ->
+        val head = m.groupValues[1] + m.groupValues[2]
+        when {
+            m.groups[3] != null -> "$head\"$MASK\""
+            m.groups[4] != null -> "$head'$MASK'"
+            else -> "$head$MASK"
+        }
+    }
 
     /**
      * 脱敏 [text]。返回**新字符串**，不改入参。
      *
      * 幂等：脱敏后的文本再脱敏一次结果不变（占位符本身不匹配任何规则）。
      */
-    fun redact(text: String): String = rules.fold(text) { acc, (re, with) -> re.replace(acc, with) }
+    fun redact(text: String): String {
+        val afterSimple = rules.fold(text) { acc, (re, with) -> re.replace(acc, with) }
+        return redactNamed(afterSimple)
+    }
 }

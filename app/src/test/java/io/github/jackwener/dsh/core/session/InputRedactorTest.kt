@@ -89,4 +89,16 @@ class InputRedactorTest {
         // Unquoted values keep their original delimiters and still stop at '&'.
         assertEquals("password=<redacted>&next=1", InputRedactor.redact("password=hunter2&next=1"))
     }
+
+    @Test fun `nested credential field does not leak the outer secret`() {
+        // Three independent branch rules ran in sequence. The double-quote rule first consumed a
+        // quote inside the outer single-quoted value, breaking the password's closing quote; the
+        // single-quote rule then could not match the whole value and `alpha` leaked into the engine
+        // request. Old output: password='alpha token="<redacted>"gamma". A single match-first
+        // alternation selects the outer credential and leaves the rest intact.
+        val out = InputRedactor.redact("password='alpha token=\"hunter2' note=\"gamma\"")
+        assertEquals("password='<redacted>' note=\"gamma\"", out)
+        assertTrue("outer secret leaked: $out", !out.contains("alpha"))
+        assertTrue("inner secret leaked: $out", !out.contains("hunter2"))
+    }
 }
