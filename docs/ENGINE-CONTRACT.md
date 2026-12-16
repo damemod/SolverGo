@@ -425,7 +425,7 @@ them schemas. plugin-mode (`deferred.js`) therefore loads definitions on demand,
 ### 2.6 Extensions — `@dsh-android/plugin-extensions`
 
 Plugins, skills and MCP servers: `android/ext/*` methods and `android.ext.*` notifications, specified in
-[`PLUGINS-CONTRACT.md`](PLUGINS-CONTRACT.md) §3–§5.
+[`PLUGINS-CONTRACT.md`](PLUGINS-CONTRACT.md) §3–§5. Plugin panels (native pages a plugin declares): §2.9.
 
 ### 2.7 Turn ends and continuation — `@dsh-android/plugin-guard` (`continuation.js`, #37)
 
@@ -486,6 +486,91 @@ the registry instead of sending it to the model; the phone does the same.
   `command/run`). A replacement with content (a compaction summary, a pruned tool result) hides nothing. The app keeps
   `startSeq` / `endSeq` in log seqs (shifted by the generation's `LogSeqs` offset). Usage of hidden replies still
   counts. dsh-rewind 0.11.x (`{ op, start, end }`, `session.events`) predates dsh 0.2.2 and fails there with its own error.
+
+### 2.9 Plugin panels — `androidPanel` and `android/ext/page/*` (#103)
+
+A plugin's native page: the plugin declares pages at run time and renders each one as a tree of a closed set of
+controls; the app draws it in its own style (no WebView, no plugin code in the app). Scope ("route A"): status,
+switches, lists and summaries — not charts, graphs, diffs or wizards; those stay web-only. The author's side (service
+API, complete example) is [`PLUGINS-CONTRACT.md`](PLUGINS-CONTRACT.md) §9; implementation `plugin-extensions/panel.js`.
+
+**Declaring.** The android-extensions row provides the service `androidPanel`; `ctx.androidPanel.page({ id, title, icon?,
+entry, render, action? })` registers a page as an effect of the **calling plugin's ctx** (cordis hands the service the
+caller's context): it goes when that plugin stops, reloads or is removed, and its actions reach only its own handlers —
+no separate owner table. The host prefixes the id with the plugin's package: `dsh-mnemon` + `status` →
+`dsh-mnemon.status`. `entry`: `plugin-detail` (a row on the plugin's detail page), `sidebar` (also a row in the
+conversation drawer's 插件面板 group), `none` (reached only through another page's link). It returns a handle:
+`handle.refresh()`, `handle.dispose()` (the handle itself is a disposer).
+
+**Methods** (App → engine, patch 10; work before `initialize`):
+
+| Method | Params → result |
+|---|---|
+| `android/ext/page/list` | `{}` → `{pages: {id, plugin, title: LocalizedText, icon?, entry}[]}` (`plugin`: the bundle, as in `android/ext/list`) |
+| `android/ext/page/open` | `{pageId}` → the first frame `{pageId, revision, tree}` (or an error frame, below), and pushes start; `{error: UserError}` (`panel-unknown-page`) when no such page is registered |
+| `android/ext/page/close` | `{pageId}` → `{}`: pushes stop (opens are counted; the app closes each one it made) |
+| `android/ext/action` | `{pageId, nodeId, event, value}` → `{}` or `{error: UserError}` (shown as a snackbar): `panel-unknown-page`, `panel-unknown-node` (not a node / event of the page's last frame), `panel-rate-limited`, `panel-refused` (the plugin returned `{error: 'text'}`: `message` is its text), `panel-failed` (it threw or took > 30 s) |
+
+**Notifications** (engine → App): `android.ext.page {pageId, revision, tree, truncated?}` — a new frame of an **open**
+page; `{pageId, revision, error}` — its render failed; `{pageId, revision, gone: true}` — the plugin stopped while the
+page was open. `android.ext.pages {pages}` — the list changed (200 ms debounce). Frames are whole trees (no partial
+updates: a tree has at most 512 nodes). Pushes come from `handle.refresh()` and after every action (the host re-renders
+once an action settles, so a refused switch flips back). Refreshes are coalesced to **≤ 4 frames/s per page**: the ones
+in between merge into the next frame, none is lost. `revision` grows per page within one engine process; the app drops
+a frame not newer than the one on screen (a push and the `page/open` answer may cross) and starts over after an engine
+restart.
+
+**Tree.** Each node is `{type, id?, enabled?, …}`; texts are `LocalizedText` (string or `{tag: text}`); a bare string is
+a `Text`. Handlers are `{event, value?}` or just the event string; a control sends `value` = its own (switch: boolean,
+input: string, choice: string, or string[] when `multiple`), a button / list item its handler's `value` (or null).
+
+| type | fields | app |
+|---|---|---|
+| `Column` / `Row` | `children` | vertical stack / wrapping row; consecutive `ListItem` / `Switch` outside a card share one card |
+| `Card` | `title?`, `children` | settings card with a group title |
+| `Text` | `text`, `style?: 'title' \| 'body' \| 'caption'` | |
+| `Markdown` | `markdown` | `DshMarkdown` (links, code, tables, math) |
+| `Image` | `url` (http(s), `file:` or an absolute path in app storage) or `attachment` (`sha256:…` dsh attachment id), `alt?`, `width?`, `height?` | the chat's image (#102): sized from its pixels, tap to view; anything else becomes a caption with `alt` |
+| `ListItem` | `title`, `subtitle?`, `trailing?`, `onClick?`, `page?` | settings row; `page` (one of the plugin's own page ids, resolved by the host) opens that page in the app's navigation stack without a round trip |
+| `Switch` | `title?`, `subtitle?`, `checked`, `onChange` | row with a switch |
+| `Input` | `title?`, `value`, `placeholder?`, `secret?`, `multiline?`, `onChange` | text field; sent 0.6 s after typing pauses and before any other action of the page; a `secret` input's value is never sent to the app (`filled: true` instead) |
+| `Choice` | `title?`, `options: (string \| {value, label})[]` (≤ 64), `selected`, `multiple?`, `onChange` | segmented (≤ 4), menu, or checkboxes when `multiple` |
+| `Button` | `text`, `variant?: 'primary' \| 'secondary' \| 'danger' \| 'ghost'`, `onClick` | |
+| `Progress` | `value?` (0..1; absent = indeterminate), `text?` | |
+
+Anything else is shown as the text "unsupported: <type>" (its children dropped); unknown fields and non-enum styles
+are dropped. Interactive nodes without an `id` get one (`~1`, …). No layout, colours, sizes or scripts. No links into the
+app's own pages (e.g. its provider settings): a plugin says in words where to go.
+
+**Limits** (engine, and again in the app): 512 nodes (the rest is cut, `truncated: true`, the app says so below the
+page), depth 16 (deeper containers show "…"), 8192 characters per text, 64 choice options; render 5 s, action 30 s;
+**≤ 16 actions/s per page** (`panel-rate-limited`). A render that throws, hangs or returns no node is an error frame
+`{error: panel-failed}`; nothing a plugin does here reaches the SDK server as a failure.
+
+**App.** `PanelStore` keeps the page list (cached on disk, so the drawer shows the 插件面板 group before the engine runs;
+asked again whenever the engine is up, then pushed). The plugin detail page lists its pages (`entry` ≠ `none`) under
+面板; the drawer lists `sidebar` pages. Each page is a navigation destination (`PanelRoute(pageId)`), so page links
+build an ordinary back stack. While a panel is on screen the engine is held from its idle stop (`EngineManager.hold`);
+a panel opened with the engine stopped starts it. States: loading; engine restarting (the last tree stays, dimmed and
+inert, and the page is opened again when the engine is back); error frame / unreachable engine (message + 重试); gone
+(the plugin stopped — the page reopens by itself when the plugin registers it again, e.g. after a live reload).
+
+```jsonc
+// → android/ext/page/open
+{ "pageId": "dsh-mnemon.status" }
+// ← first frame
+{ "pageId": "dsh-mnemon.status", "revision": 1, "tree": { "type": "Column", "children": [
+  { "type": "Text", "text": "记忆系统", "style": "title" },
+  { "type": "Card", "title": "引擎", "children": [
+    { "type": "Text", "text": "v0.5.2 · healthy" },
+    { "type": "Switch", "id": "auto", "title": "自动记忆", "checked": true, "onChange": { "event": "auto" } } ] },
+  { "type": "Card", "title": "浏览", "children": [
+    { "type": "ListItem", "title": "运行时记忆", "subtitle": "USER.md / MEMORY.md", "page": "dsh-mnemon.runtime" } ] } ] } }
+// → android/ext/action
+{ "pageId": "dsh-mnemon.status", "nodeId": "auto", "event": "auto", "value": false }
+// ← {}            then, pushed:
+{ "method": "android.ext.page", "params": { "pageId": "dsh-mnemon.status", "revision": 2, "tree": { … "checked": false … } } }
+```
 
 ## 3. Capability channel (`DSH_BRIDGE_FD`)
 

@@ -1066,7 +1066,8 @@ class SessionStore @Inject constructor(
 
     /** A notification of [source]'s generation [gen] (the embedded engine, or a computer's dsh, #51). */
     suspend fun onNotification(method: String, params: JsonObject, gen: Int, source: SdkEngine = engine) {
-        if (method.startsWith("android.ext.")) { extensions.get().onNotification(method, params); return }
+        // Plugins, commands and panels are the phone engine's (a computer's dsh has no android-extensions row).
+        if (method.startsWith("android.ext.")) { if (source === engine) extensions.get().onNotification(method, params); return }
         if (method == "subagent.started") {
             val parent = params.s("parentSessionId") ?: return
             val child = params.s("childSessionId") ?: return

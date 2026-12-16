@@ -26,6 +26,7 @@ import io.github.jackwener.dsh.feature.automation.RuleDetailScreen
 import io.github.jackwener.dsh.feature.conversation.HomeScreen
 import io.github.jackwener.dsh.feature.conversation.HomeViewModel
 import io.github.jackwener.dsh.feature.extensions.ExtensionsSubPage
+import io.github.jackwener.dsh.feature.extensions.PanelScreen
 import io.github.jackwener.dsh.feature.extensions.extensionsPageTitle
 import io.github.jackwener.dsh.feature.settings.AppNotesScreen
 import io.github.jackwener.dsh.feature.settings.EnhanceStep
@@ -46,7 +47,7 @@ import io.github.jackwener.dsh.feature.settings.shellAccessOf
  */
 fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) {
     val open: (Route) -> Unit = { nav.navigate(it) }
-    composable<HomeRoute> { HomeScreen(home(), onSettings = { nav.openSettings(it) }, onAutomation = { nav.navigate(AutomationRoute) }) }
+    composable<HomeRoute> { HomeScreen(home(), onSettings = { nav.openSettings(it) }, onAutomation = { nav.navigate(AutomationRoute) }, onPanel = { open(PanelRoute(it)) }) }
     composable<OnboardingRoute> { e -> OnboardingPage(nav, e, keyStep = false) }
     composable<OnboardingKeyRoute> { e -> OnboardingPage(nav, e, keyStep = true) }
     composable<EnhanceRoute> { e -> EnhanceStep(onDone = { nav.up(e) }) }
@@ -59,6 +60,8 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
     composable<AutomationRoute> { e ->
         AutomationScreen(onBack = { nav.up(e) }, onNew = { prefill -> home().newSession(prefill); nav.toHome() }, onOpenRule = { open(RuleRoute(it.toString())) })
     }
+    // Outside the settings graph: reached from the drawer as well as from a plugin's page; a page link pushes another.
+    composable<PanelRoute> { e -> PanelScreen(onBack = { nav.up(e) }, onOpenPage = { open(PanelRoute(it)) }) }
     composable<RuleRoute> { e -> RuleDetailScreen(onBack = { nav.up(e) }, onOpenSession = { sid -> home().open(sid); nav.toHome() }) }
     navigation<SettingsGraph>(startDestination = SettingsRoute) {
         composable<SettingsRoute> { e -> InSettings(nav, e) { SettingsIndexScreen(onBack = { nav.up(e) }, open = open) } }
@@ -111,6 +114,6 @@ private fun InSettings(nav: NavHostController, e: NavBackStackEntry, content: @C
 @Composable
 private fun ExtensionsPage(nav: NavHostController, e: NavBackStackEntry, route: Route) = InSettings(nav, e) { top ->
     SettingsPage(extensionsPageTitle(route), onBack = { nav.up(e) }) {
-        ExtensionsSubPage(route, onBack = { nav.up(e) }, toSection = { nav.toSection() }, onTop = top)
+        ExtensionsSubPage(route, onBack = { nav.up(e) }, toSection = { nav.toSection() }, onTop = top, open = { nav.navigate(it) })
     }
 }

@@ -57,18 +57,20 @@ import io.github.jackwener.dsh.core.extensions.ExtStatus
 import io.github.jackwener.dsh.core.extensions.ExtText
 import io.github.jackwener.dsh.core.extensions.FormField
 import io.github.jackwener.dsh.core.extensions.MarketIndex
+import io.github.jackwener.dsh.core.extensions.PanelPage
 import io.github.jackwener.dsh.core.extensions.SchemaForm
 import kotlinx.serialization.json.JsonPrimitive
 
 /** An installed plugin (§9.4): header, actions, README, what it adds, settings form, advanced. */
 @Composable
-fun PluginDetailPage(vm: ExtensionsViewModel, name: String, onBack: () -> Unit) {
+fun PluginDetailPage(vm: ExtensionsViewModel, name: String, onBack: () -> Unit, onOpenPanel: (String) -> Unit = {}) {
     val c = Dsh.colors
     val context = LocalContext.current
     val list by vm.store.list.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val errors by vm.actionErrors.collectAsStateWithLifecycle()
     val details by vm.details.collectAsStateWithLifecycle()
+    val panels by vm.repo.panels.pages.collectAsStateWithLifecycle()
     val p = list?.plugins?.firstOrNull { it.name == name }
     LaunchedEffect(name) { vm.loadDetail(name) }
     if (p == null) {
@@ -108,6 +110,19 @@ fun PluginDetailPage(vm: ExtensionsViewModel, name: String, onBack: () -> Unit) 
             DButton(stringResource(R.string.ext_uninstall), { confirmRemove = true }, variant = BtnVariant.Danger, size = BtnSize.Sm, enabled = name !in busy)
         }
         errors[name]?.let { Text(ExtText.error(context, it), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), style = DshType.xxs12, color = c.error) }
+    }
+
+    // #103: the plugin's own native pages (those meant to be reached from here or the drawer).
+    val pages = panels.filter { it.plugin == name && it.entry != PanelPage.ENTRY_NONE }
+    if (pages.isNotEmpty() && p.enabled) {
+        SettingsGroupTitle(stringResource(R.string.panel_section))
+        SettingsCard {
+            pages.forEachIndexed { i, page ->
+                SettingsRow(page.displayTitle, null, onClick = { onOpenPanel(page.id) }, divider = i > 0,
+                    leading = { io.github.jackwener.dsh.core.designsystem.DIcon(PanelIcons.of(page.icon), size = 16.dp, tint = c.labelSecondary) },
+                    trailing = { io.github.jackwener.dsh.core.designsystem.DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
+            }
+        }
     }
 
     SettingsCard(Modifier.padding(top = 12.dp)) {

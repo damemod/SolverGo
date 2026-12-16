@@ -11,7 +11,8 @@
 //    config forms (Schemastery → JSON Schema; edits through config-editor, applied live);
 //  - "ask before call" per plugin / MCP server, the `extensions` tool category (androidExtensions
 //    service read by plugin-mode and plugin-guard), notices after a crash or safe mode;
-//  - skill import and MCP helpers.
+//  - skill import and MCP helpers;
+//  - plugin panels (#103, panel.js): the `androidPanel` service and `android/ext/page/*`, `android/ext/action`.
 // Every operation returns plain JSON; failures are UserError objects (errors.js), never throws
 // for an expected refusal.
 import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -24,6 +25,7 @@ import { fetchFirst, fetchLinkJson, fetchMirrored, fetchText, npmFileUrls, usePr
 import { skillScripts } from './skills.js'
 import { pruneSources } from './plugin-sources.js'
 import { clientPlatform, clientPlatformOf, hasPlainConfig } from './rows.js'
+import { createPanels } from './panel.js'
 
 export const name = 'android-extensions'
 export const inject = ['loader', 'profileContext']
@@ -184,6 +186,11 @@ export function apply(ctx) {
     bundleOfTool,
   }
   ctx.provide('androidExtensions', extensionsApi)
+
+  // ── plugin panels (#103): pages listed under their bundle once the ownership table is built ─────────
+  const panels = createPanels({ notify: (method, params) => NOTIFY(ctx, method, params), log, bundleOf: page => rowOwners.get(page.rowId) ?? page.plugin, ready: () => ownersReady })
+  ctx.provide('androidPanel', panels.service)
+  ctx.effect(() => () => panels.dispose(), 'android-extensions: panels')
 
   // ── per-entry Loader state ─────────────────────────────────────────────────
   const entries = () => { try { return [...ctx.loader.entries()] } catch { return [] } }
@@ -808,6 +815,7 @@ export function apply(ctx) {
       try { const entry = await (await market()).entry(url, need(params, 'name')); return { entry: entry ? withWebOnly(entry) : null } } catch (error) { return { error: marketError(error, url) } }
     },
     'android/ext/commands': async () => { await ownersReady; return { commands: pluginCommands() } },
+    ...panels.methods,
     // skills
     'android/ext/skills/list': async () => {
       const items = (await listedSkills()).map(s => {

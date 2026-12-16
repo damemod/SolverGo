@@ -246,7 +246,12 @@ class HomeViewModel @Inject constructor(
     private val agentScreen: AgentScreen,
     remoteHosts: RemoteHostStore,
     remotes: RemoteEngines,
+    extensions: io.github.jackwener.dsh.core.extensions.ExtensionsRepository,
 ) : ConversationController(store, engine, settings, remoteHosts, remotes) {
+    /** Plugin panels offered in the drawer (#103: entry `sidebar`). */
+    val panelPages: StateFlow<List<io.github.jackwener.dsh.core.extensions.PanelPage>> = extensions.panels.pages
+        .map { pages -> pages.filter { it.entry == io.github.jackwener.dsh.core.extensions.PanelPage.ENTRY_SIDEBAR } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     /** The workspace the drawer lists and new conversations run in (#51): null = this phone, else a remote host id. */
     val workspace: StateFlow<String?> = remoteHosts.workspace.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val hosts: StateFlow<List<RemoteHost>> = remoteHosts.hosts.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())

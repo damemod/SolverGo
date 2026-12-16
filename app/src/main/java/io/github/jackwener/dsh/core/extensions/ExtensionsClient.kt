@@ -56,6 +56,11 @@ object ExtMethods {
     const val MCP_STATUS = "android/ext/mcp/status"
     const val MCP_INSTALL = "android/ext/mcp/install"
     const val MCP_REMOVE = "android/ext/mcp/remove"
+    /** Plugin panels (#103, ENGINE-CONTRACT §2.9). */
+    const val PAGE_LIST = "android/ext/page/list"
+    const val PAGE_OPEN = "android/ext/page/open"
+    const val PAGE_CLOSE = "android/ext/page/close"
+    const val ACTION = "android/ext/action"
 
     /** Notifications (engine → app). */
     const val N_PROGRESS = "android.ext.progress"
@@ -63,6 +68,10 @@ object ExtMethods {
     const val N_NOTICE = "android.ext.notice"
     /** Third-party plugins' "/" commands, after boot and whenever they change (`{commands}`). */
     const val N_COMMANDS = "android.ext.commands"
+    /** A frame of an open panel page (`{pageId, revision, tree | error | gone}`). */
+    const val N_PAGE = "android.ext.page"
+    /** The panel pages changed (`{pages}`). */
+    const val N_PAGES = "android.ext.pages"
 }
 
 /** Error codes the app itself produces (the rest come from the engine, §15). */
@@ -158,6 +167,17 @@ class ExtensionsClient(private val rpc: ExtRpc) {
     suspend fun mcpStatus(): McpStatusResult = call(ExtMethods.MCP_STATUS, McpStatusResult.serializer())
     suspend fun mcpInstall(pkg: String): McpInstallResult = call(ExtMethods.MCP_INSTALL, McpInstallResult.serializer(), obj { put("package", pkg) })
     suspend fun mcpRemove(pkg: String) { checked(call(ExtMethods.MCP_REMOVE, JsonElement.serializer(), obj { put("package", pkg) })) }
+
+    // ---- plugin panels (#103) ----
+    suspend fun panelPages(): List<PanelPage> = PanelPage.listOf(call(ExtMethods.PAGE_LIST, JsonElement.serializer()))
+    /** The first frame (or `{error}` for a page that is not there); pushes follow while it is open. */
+    suspend fun pageOpen(pageId: String): JsonObject = call(ExtMethods.PAGE_OPEN, JsonObject.serializer(), obj { put("pageId", pageId) })
+    suspend fun pageClose(pageId: String) { call(ExtMethods.PAGE_CLOSE, JsonElement.serializer(), obj { put("pageId", pageId) }) }
+    /** A control's event; the refusal / failure to show, or null. */
+    suspend fun pageAction(pageId: String, nodeId: String, event: String, value: JsonElement?): UserError? =
+        ((call(ExtMethods.ACTION, JsonElement.serializer(), obj {
+            put("pageId", pageId); put("nodeId", nodeId); put("event", event); put("value", value ?: kotlinx.serialization.json.JsonNull)
+        }) as? JsonObject)?.get("error") as? JsonObject)?.let { runCatching { RpcJson.decodeFromJsonElement(UserError.serializer(), it) }.getOrElse { _ -> UserError(ExtCodes.UNKNOWN) } }
 
     private fun <T> decoded(method: String, de: DeserializationStrategy<T>, el: JsonElement): T = try {
         RpcJson.decodeFromJsonElement(de, el)

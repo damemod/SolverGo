@@ -429,11 +429,27 @@ class EngineManager @Inject constructor(
         EngineDiagnostics.logTail(context, 600)
     }.getOrNull()
 
-    /** Called when there is no running work; stops the engine after [IDLE_MS] (never with 引擎常驻). */
+    private val holds = java.util.concurrent.atomic.AtomicInteger()
+
+    /**
+     * Something on screen uses the engine (an open plugin panel, #103): no idle stop until the returned
+     * release runs; then the usual idle timer starts when nothing runs.
+     */
+    fun hold(): () -> Unit {
+        holds.incrementAndGet()
+        idleJob?.cancel()
+        val released = java.util.concurrent.atomic.AtomicBoolean()
+        return {
+            if (released.compareAndSet(false, true) && holds.decrementAndGet() == 0 && _state.value == EngineState.Ready && !sessions.get().hasRunning(null)) scheduleIdleShutdown()
+        }
+    }
+
+    /** Called when there is no running work; stops the engine after [IDLE_MS] (never with 引擎常驻 or while [hold]). */
     override fun scheduleIdleShutdown() {
         idleJob?.cancel()
         idleJob = scope.launch {
             delay(IDLE_MS)
+            if (holds.get() > 0) return@launch
             if (!EngineKeepAlive.mayStopWhenIdle(settings.current().engineKeepAlive, sessions.get().hasRunning(null), account.get().busy)) return@launch
             stop()
         }

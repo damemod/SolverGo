@@ -58,6 +58,8 @@ sealed interface Route
 @Serializable data object IndexesRoute : Route
 /** 扩展 → MCP editor: a server ([id]) or a new one (remote, or npm with [npm]). */
 @Serializable data class McpRoute(val id: String? = null, val npm: Boolean = false) : Route
+/** A plugin's panel page (#103), from the drawer, a plugin's detail page or another panel's link. */
+@Serializable data class PanelRoute(val pageId: String) : Route
 /** 能力 → App 经验. */
 @Serializable data object AppNotesRoute : Route
 /** App 经验 → one app's notes. */
