@@ -173,9 +173,16 @@ class FileTools @Inject constructor(
                 val dir = resolve(args.str("dir") ?: root.path)
                 val limit = (args.int("limit") ?: 100).coerceIn(1, 1000)
                 if (viaShell(dir)) {
-                    val raw = rows(shell().fsSearch(dir.path, args.str("name"), args.str("content")?.takeIf { it.isNotEmpty() }, args.bool("regex") == true, limit, args.str("sort")))
+                    // fsSearch truncates to the limit it is given, and the protected-path
+                    // filter runs afterwards — so asking for exactly `limit` would drop
+                    // allowed files whenever a protected entry lands inside that window
+                    // (limit=1 with a single protected hit reported "No files found" while
+                    // the folder held allowed matches). Over-fetch, then filter, then trim.
+                    val fetchLimit = (limit * 4).coerceAtMost(4000)
+                    val raw = rows(shell().fsSearch(dir.path, args.str("name"), args.str("content")?.takeIf { it.isNotEmpty() }, args.bool("regex") == true, fetchLimit, args.str("sort")))
                     // 遍历级门：命中路径逐个判定，受保护目录内的条目不返回（不泄露其存在，也不读内容）。
-                    val r = Rows(raw.rows.filterNot { isProtected(it.path) }, raw.total, raw.note)
+                    val kept = raw.rows.filterNot { isProtected(it.path) }
+                    val r = Rows(kept.take(limit), raw.total, raw.note)
                     val total = r.total?.minus(raw.rows.size - r.rows.size)?.coerceAtLeast(r.rows.size) ?: r.rows.size
                     return@io ToolResult.text((if (r.rows.isEmpty()) "No files found." else
                         "$total match(es)${if (total > r.rows.size) ", showing ${r.rows.size}" else ""} (via Shizuku):\n" + r.rows.joinToString("\n") { it.describe() }) +
@@ -597,16 +604,40 @@ class FileTools @Inject constructor(
                 val utf8 = java.util.zip.ZipFile(zipFile, Charsets.UTF_8)
                 val zf = if (runCatching { utf8.entries().toList() }.isSuccess) utf8
                     else { utf8.close(); java.util.zip.ZipFile(zipFile, java.nio.charset.Charset.forName("GBK")) }
+                // Two-pass: collect the entries to write, and refuse the whole call if any
+                // normalised output path lands in a protected folder. A single pass that
+                // skipped the offending entry would leave a partially extracted archive behind,
+                // and the caller could not tell which half happened.
+                //
+                // The refusal is carried out as a value rather than `return@io` because this
+                // runs inside `zf.use { }`: a non-local return would skip ZipFile.close().
+                var protectedEntry: String? = null
                 zf.use { zip ->
                     val destPath = dest.canonicalPath
-                    zip.entries().asSequence().forEach { e ->
+                    val entries = zip.entries().asSequence().toList()
+                    val planned = mutableListOf<Pair<java.util.zip.ZipEntry, File>>()
+                    for (e in entries) {
                         val out = File(dest, e.name).canonicalFile
-                        if (out.path != destPath && !out.path.startsWith("$destPath/")) { skippedUnsafe++; return@forEach }
-                        if (e.isDirectory) { out.mkdirs(); return@forEach }
-                        if (out.exists()) { if (!overwrite) { skippedExisting++; return@forEach }; replaced++ }
+                        if (out.path != destPath && !out.path.startsWith("$destPath/")) { skippedUnsafe++; continue }
+                        // The archive and dest arguments are checked by the tool gate, but an
+                        // entry name is attacker-controlled: a zip can carry `DCIM/x.jpg` and
+                        // write it into a protected folder even though both arguments look fine.
+                        if (isProtected(out.path)) {
+                            protectedEntry = "${e.name} -> ${out.path}"
+                            break
+                        }
+                        planned += e to out
+                    }
+                    if (protectedEntry == null) for ((e, out) in planned) {
+                        if (e.isDirectory) { out.mkdirs(); continue }
+                        if (out.exists()) { if (!overwrite) { skippedExisting++; continue }; replaced++ }
                         out.parentFile?.mkdirs()
                         zip.getInputStream(e).use { input -> out.outputStream().use { input.copyTo(it) } }; n++
                     }
+                }
+                protectedEntry?.let { hit ->
+                    return@io ToolResult.error("protected_path",
+                        "The archive contains $hit, which resolves to a protected privacy folder. Nothing was extracted.")
                 }
                 ToolResult.text(buildString {
                     append("Extracted $n files to ${dest.path}")

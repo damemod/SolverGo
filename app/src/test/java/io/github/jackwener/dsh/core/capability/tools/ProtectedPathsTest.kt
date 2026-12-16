@@ -80,6 +80,11 @@ class ProtectedPathsTest {
 
     @Test fun `normalize collapses a leading alias`() {
         assertTrue(ProtectedPaths.normalize("/sdcard/DCIM", root) == "/storage/emulated/0/DCIM")
-        assertTrue(ProtectedPaths.normalize("/mnt/sdcard/../Pictures", root) == "/storage/emulated/0/Pictures")
+        // `..` is folded BEFORE the alias table runs, so /mnt/sdcard/../Pictures becomes
+        // /mnt/Pictures (the alias prefix is gone by then). A path that still carries the
+        // alias after folding is the case that actually exercises alias collapsing.
+        assertTrue(ProtectedPaths.normalize("/mnt/sdcard/Download/../Pictures", root) == "/storage/emulated/0/Pictures")
+        // The behaviour this test pins down for the alias-then-dotdot order:
+        assertTrue(ProtectedPaths.normalize("/mnt/sdcard/../Pictures", root) == "/mnt/Pictures")
     }
 }
