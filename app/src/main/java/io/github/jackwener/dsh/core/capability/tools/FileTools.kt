@@ -95,9 +95,6 @@ class FileTools @Inject constructor(
         return ProtectedPaths.isProtected(path, roots, externalRoot)
     }
 
-    /** 设置是否已加载完成；入口门据此给出可行动的错误而不是笼统拒绝。 */
-    private val rootsLoaded: Boolean get() = protectedRoots != null
-
     /**
      * 公共兜底门：给出一次 file_* 调用里首个命中的受保护路径（若没有则 null），
      * 供 CapabilityHub.invoke() 在所有设备工具入口统一拦截（含规则步骤直调）。
@@ -107,13 +104,25 @@ class FileTools @Inject constructor(
      * "还没准备好、稍后重试" 的错误，而不是把它当成一个受保护路径展示给用户。
      */
     fun protectedHit(tool: String, args: JsonObject): String? {
-        if (!rootsLoaded) return NOT_READY_HIT
-        return ProtectedPaths.targetsOf(tool, args).firstOrNull { isProtected(it) }
+        val roots = protectedRoots ?: return NOT_READY_HIT
+        val targets = ProtectedPaths.targetsOf(tool, args)
+        // 自身/子项命中（所有工具）。
+        targets.firstOrNull { isProtected(it) }?.let { return it }
+        // 子树工具额外做祖先判定：传入保护目录的父目录时，isProtected 返回 false，
+        // 但归档/删除/统计/移走源会递归触及整棵子树（含保护内容）。命中即拒。
+        ProtectedPaths.ancestorTargetsOf(tool, args).firstNotNullOfOrNull {
+            ProtectedPaths.containsProtected(it, roots, externalRoot)
+        }?.let { return it }
+        return null
     }
 
     companion object {
         /** 设置未加载完成时 [protectedHit] 返回的哨兵；调用方据此区分"未就绪"与"路径受保护"。 */
         const val NOT_READY_HIT = "<settings-not-loaded>"
+        const val MAX_CHARS = 100_000
+        /** Images and documents read through Shizuku are copied to the cache first; larger ones are refused. */
+        const val MAX_SHELL_COPY = 64L shl 20
+        const val PRIVATE_NOTE = " Android/data and Android/obb work too (through Shizuku on Android 11+)."
     }
 
     private fun need() { if (!hasAllFilesAccess(context)) throw PermissionMissingException("All files access") }
@@ -182,13 +191,6 @@ class FileTools @Inject constructor(
         n >= 1L shl 20 -> "%.1fM".format(n / (1L shl 20).toDouble())
         n >= 1L shl 10 -> "%.1fK".format(n / (1L shl 10).toDouble())
         else -> "${n}B"
-    }
-
-    private companion object {
-        const val MAX_CHARS = 100_000
-        /** Images and documents read through Shizuku are copied to the cache first; larger ones are refused. */
-        const val MAX_SHELL_COPY = 64L shl 20
-        const val PRIVATE_NOTE = " Android/data and Android/obb work too (through Shizuku on Android 11+)."
     }
 
     override val tools = listOf(
@@ -277,19 +279,24 @@ class FileTools @Inject constructor(
                 if (viaShell(dir)) {
                     val raw = shell().fsList(dir.path, args.bool("recursive") == true, limit)
                     val r = rows(raw)
+                    // 遍历级门：受保护目录内的条目不返回（不泄露其存在）。
+                    val kept = r.rows.filterNot { isProtected(it.path) }
+                    val filtered = r.rows.size - kept.size
+                    val total = r.total?.minus(filtered)?.coerceAtLeast(kept.size)
                     val more = when {
                         raw.endsWith("#more") -> "\n…(more entries not shown; use file_search or a narrower folder)"
-                        (r.total ?: 0) > r.rows.size -> "\n…(${r.total!! - r.rows.size} more not shown; raise limit or use file_search)"
+                        (total ?: 0) > kept.size -> "\n…(${total!! - kept.size} more not shown; raise limit or use file_search)"
                         else -> ""
                     }
-                    return@io ToolResult.text(if (r.rows.isEmpty()) "(empty)" else r.rows.joinToString("\n") { it.describe() } + more)
+                    return@io ToolResult.text(if (kept.isEmpty()) "(empty)" else kept.joinToString("\n") { it.describe() } + more)
                 }
                 if (!dir.isDirectory) throw InvalidArgsException("Not a directory: ${dir.path}")
                 val (entries, total) = if (args.bool("recursive") == true) {
-                    val all = dir.walkTopDown().drop(1).take(limit + 1).toList()
+                    // onEnter 剪枝：不进入受保护目录（否则会列出其后代条目名）。
+                    val all = dir.walkTopDown().onEnter { !isProtected(it.path) }.drop(1).take(limit + 1).toList()
                     all.take(limit) to (if (all.size > limit) null else all.size)
                 } else {
-                    val all = dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
+                    val all = dir.listFiles()?.filterNot { isProtected(it.path) }?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
                     all.take(limit) to all.size
                 }
                 val more = when {
@@ -472,6 +479,12 @@ class FileTools @Inject constructor(
                         val from = resolve(o.reqStr("from"))
                         var to = resolve(rawTo)
                         if (!copy && PrivateStorage.isScopeRoot(from.path)) return@runCatching "refused: ${from.path} (moving all of Android/data or Android/obb)"
+                        // resolve(rawTo) checked only the pre-rewrite path. The "into this folder"
+                        // rewrite (to=/sdcard/ + from.name=DCIM → /sdcard/DCIM) can land the final
+                        // target inside a protected folder, so re-check the effective destination.
+                        val intoFolder = rawTo.endsWith("/") || to.isDirectory
+                        val finalTo = if (intoFolder) File(to, from.name) else to
+                        if (isProtected(finalTo.path)) return@runCatching "refused: ${finalTo.path} (destination is in a protected privacy folder)"
                         // Either end in Android/data|obb: the shell user does the whole item (it reaches both).
                         val fromShell = viaShell(from)
                         if (fromShell || viaShell(to))

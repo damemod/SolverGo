@@ -4,16 +4,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../packages/plugin-guard/index.js'
 
-function fakeContext() {
+function fakeContext(cwd) {
   const listeners = new Map()
   const guards = []
   const ctx = {
     on: (event, fn) => { listeners.set(event, [...listeners.get(event) ?? [], fn]); return () => {} },
-    get: () => undefined,
+    // sessionCwd(agent) reads ctx.get('workingDirectory')?.get(agent.session).
+    get: k => (k === 'workingDirectory' && cwd !== undefined) ? { get: () => cwd } : undefined,
     inject: () => {},
     effect: () => {},
     emit: () => {},
@@ -25,10 +26,10 @@ function fakeContext() {
 
 const ROOTS = ['/storage/emulated/0/DCIM', '/storage/emulated/0/Pictures', '/storage/emulated/0/Android/media'].join('\n')
 
-function setup() {
+function setup(cwd, roots = ROOTS) {
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'guard-protected-'))
-  process.env.DSH_PROTECTED_PATHS = ROOTS
-  const { ctx, listeners, guards } = fakeContext()
+  process.env.DSH_PROTECTED_PATHS = roots
+  const { ctx, listeners, guards } = fakeContext(cwd)
   apply(ctx, { ledgerPath: join(process.env.DSH_HOME, 'budget.json') })
   const pre = listeners.get('tools/pre-execute')[0]
   const allow = async () => ({ kind: 'allow' })
@@ -89,4 +90,48 @@ test('shell tools are NOT gated (documented bypass ceiling)', async () => {
   // bash is not a structured file tool: the gate must not touch it (hardline may still act on dangerous commands).
   const d = await pre({ name: 'bash', arguments: { command: 'cat /sdcard/DCIM/a.jpg' }, agent: { id: 'a', session: {} }, callId: 'c' }, allow)
   assert.notEqual(d.info?.code, 'PROTECTED_PATH')
+})
+
+// --- CodeRabbit PR#8 regressions: ~ expansion, ancestor recursion, omitted path ---
+test('~ expansion cannot escape the protected root via ~/..', async () => {
+  // A root under homedir() is hit through `~/` AND through `~/../<same basename>` once ~ is
+  // expanded the same way dsh's fs layer does. Without expansion, normalizeProtected treats
+  // `~` as a literal segment and both paths pass.
+  const home = homedir()
+  const base = home.split('/').filter(Boolean).pop()
+  const roots = [`${home}/private`].join('\n')
+  const { pre, allow } = setup(undefined, roots)
+  for (const p of ['~/private/secret.txt', `~/${base}/../private/secret.txt`]) {
+    const d = await pre({ name: 'read', arguments: { file_path: p }, agent: { id: 'a', session: {} }, callId: 'c' }, allow)
+    assert.equal(d.kind, 'deny', p)
+    assert.equal(d.info?.code, 'PROTECTED_PATH', p)
+  }
+})
+
+test('grep on an ANCESTOR of a protected root is denied', async () => {
+  // ROOTS includes /storage/emulated/0/DCIM; searching /storage/emulated/0 recurses into DCIM.
+  const { pre, allow } = setup()
+  const d = await pre({ name: 'grep', arguments: { path: '/storage/emulated/0', pattern: 'x' }, agent: { id: 'a', session: {} }, callId: 'c' }, allow)
+  assert.equal(d.kind, 'deny')
+  assert.equal(d.info?.code, 'PROTECTED_PATH')
+})
+
+test('read on an ancestor is still allowed (no over-blocking)', async () => {
+  // read touches exactly one file: /storage/emulated/0/a.txt is NOT inside DCIM and must pass.
+  const { pre, allow } = setup()
+  const d = await pre({ name: 'read', arguments: { file_path: '/storage/emulated/0/a.txt' }, agent: { id: 'a', session: {} }, callId: 'c' }, allow)
+  assert.equal(d.kind, 'allow')
+})
+
+test('glob with omitted path uses session cwd inside a protected root', async () => {
+  const { pre, allow } = setup('/storage/emulated/0/DCIM')
+  const d = await pre({ name: 'glob', arguments: { pattern: '**/*.jpg' }, agent: { id: 'a', session: {} }, callId: 'c' }, allow)
+  assert.equal(d.kind, 'deny')
+  assert.equal(d.info?.code, 'PROTECTED_PATH')
+})
+
+test('read with omitted path stays allowed (no recursion)', async () => {
+  const { pre, allow } = setup('/storage/emulated/0/DCIM')
+  const d = await pre({ name: 'read', arguments: {}, agent: { id: 'a', session: {} }, callId: 'c' }, allow)
+  assert.equal(d.kind, 'allow')
 })

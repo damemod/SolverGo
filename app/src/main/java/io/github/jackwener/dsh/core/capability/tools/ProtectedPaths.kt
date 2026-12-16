@@ -68,6 +68,45 @@ object ProtectedPaths {
     }
 
     /**
+     * [path] 是否是某个保护根的**祖先**（保护根位于 [path] 的子树内）。
+     *
+     * 对整棵子树操作的工具（归档/移动/删除/统计）必须用它：传入 `Work/` 而保护根是
+     * `Work/private/` 时，[isProtected] 对 `Work/` 返回 false，但打包/删除 `Work/` 会连带
+     * 触及 `Work/private/`。命中时返回被包含的保护根（供错误信息），否则 null。
+     */
+    fun containsProtected(path: String, normalizedRoots: List<String>, externalRoot: String): String? {
+        if (normalizedRoots.isEmpty()) return null
+        val n = normalize(path, externalRoot).lowercase()
+        if (n == "/") return null // 根不是任何保护根的有意义祖先（resolve 本就拒绝 "/"）
+        return normalizedRoots.firstNotNullOfOrNull { r0 ->
+            val r = normalize(r0, externalRoot).lowercase()
+            if (r.startsWith("$n/")) r0 else null
+        }
+    }
+
+    /**
+     * 子树操作里需要做"祖先判定"的输入路径：这些路径指向的整棵子树会被打包/删除/统计/移走，
+     * 传入保护目录的父目录即可绕过逐项过滤。
+     * - archive_create / file_delete_* / file_stat：paths 是整棵被操作的子树；
+     * - file_move：**只取 from**（会被整棵移走），刻意不取 to——`to=/sdcard/` 是所有保护根的
+     *   祖先，对它做祖先判定会误拒"移动到存储根"这一合法操作；改写后的最终目标在工具体内判定。
+     * - archive_extract 不在表内：它对每个 zip 条目逐项 isProtected（见 FileTools），对 dest
+     *   做祖先判定会误拒所有解压到 /sdcard 的正常操作。
+     * 列举/读取类工具靠工具体内的逐项过滤，不在此列（否则"列 /sdcard 根目录"会被整拒）。
+     */
+    fun ancestorTargetsOf(tool: String, args: JsonObject): List<String> = runCatching {
+        fun JsonObject.s(name: String) = this[name]?.jsonPrimitive?.contentOrNull
+        fun JsonObject.ss(name: String) = (this[name] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+        when (tool) {
+            "archive_create", "file_delete_probe", "file_delete_confirm", "file_stat" -> args.ss("paths")
+            "file_move" -> (args["items"] as? JsonArray)?.flatMap { el ->
+                (el as? JsonObject)?.let { listOfNotNull(it.s("from")) } ?: emptyList()
+            } ?: emptyList()
+            else -> emptyList()
+        }
+    }.getOrDefault(emptyList())
+
+    /**
      * 从一次 file_* 调用的实参里提取所有待判定路径（供 CapabilityHub 公共入口兜底门使用）。
      * 字段与 FileTools 的真实参数名一一对应；未知工具返回空表（不误伤）。
      */
@@ -78,6 +117,9 @@ object ProtectedPaths {
             "file_read", "file_list", "file_write" -> listOfNotNull(args.s("path"))
             "file_search" -> listOfNotNull(args.s("dir"))
             "file_stat", "file_mkdir", "file_delete_probe", "file_delete_confirm" -> args.ss("paths")
+            // share_to_app 直接用 canonicalFile 取文件、不走 FileTools.resolve()，必须在此纳入门控，
+            // 否则可把受保护文件通过 FileProvider + FLAG_GRANT_READ_URI_PERMISSION 授予目标应用。
+            "share_to_app" -> args.ss("paths")
             "archive_create" -> args.ss("paths") + listOfNotNull(args.s("output"))
             "archive_extract" -> listOfNotNull(args.s("archive"), args.s("dest"))
             "file_move" -> (args["items"] as? JsonArray)?.flatMap { el ->

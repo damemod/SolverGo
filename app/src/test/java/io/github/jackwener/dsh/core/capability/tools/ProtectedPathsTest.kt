@@ -98,4 +98,48 @@ class ProtectedPathsTest {
         // The behaviour this test pins down for the alias-then-dotdot order:
         assertTrue(ProtectedPaths.normalize("/mnt/sdcard/../Pictures", root) == "/mnt/Pictures")
     }
+
+    // --- CodeRabbit PR#8 regressions: ancestor recursion + share_to_app ---
+    private fun ancestorHit(p: String) = ProtectedPaths.containsProtected(p, roots, root)
+
+    @Test fun `containsProtected detects an ancestor of a protected root`() {
+        // /sdcard is an ancestor of DCIM/Pictures/Android/media; isProtected("/sdcard") is false,
+        // but archiving/deleting that subtree would touch the protected children.
+        assertTrue(ancestorHit("/sdcard") != null)
+        assertTrue(ancestorHit("/storage/emulated/0") != null)
+        assertTrue(ancestorHit("/sdcard/Android") != null) // ancestor of Android/media
+        // A sibling/inside path is NOT an "ancestor" (inside is handled by isProtected).
+        assertTrue(ancestorHit("/sdcard/Download") == null)
+        assertTrue(ancestorHit("/sdcard/DCIM") == null) // equal to a root, not its ancestor
+        assertTrue(ancestorHit("/sdcard/DCIMX") == null) // boundary
+        assertTrue(ancestorHit("/") == null) // root is not a meaningful ancestor
+    }
+
+    @Test fun `ancestorTargetsOf picks whole-subtree inputs but not file_move destination`() {
+        fun obj(vararg pairs: Pair<String, kotlinx.serialization.json.JsonElement>) =
+            buildJsonObject { pairs.forEach { (k, v) -> put(k, v) } }
+        fun arr(vararg values: String) = buildJsonArray { values.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+
+        assertTrue(ProtectedPaths.ancestorTargetsOf("archive_create", obj("paths" to arr("/sdcard/Work"))) == listOf("/sdcard/Work"))
+        assertTrue(ProtectedPaths.ancestorTargetsOf("file_delete_probe", obj("paths" to arr("/sdcard/Work"))) == listOf("/sdcard/Work"))
+        // file_move: only `from` is an ancestor candidate. `to=/sdcard/` must NOT be judged here
+        // (it is an ancestor of every root and would reject a legitimate move to storage root);
+        // the effective destination is re-checked in FileTools after the folder rewrite.
+        val move = obj("items" to buildJsonArray {
+            add(buildJsonObject { put("from", "/sdcard/Work"); put("to", "/sdcard/") })
+        })
+        assertTrue(ProtectedPaths.ancestorTargetsOf("file_move", move) == listOf("/sdcard/Work"))
+        // archive_extract relies on per-entry isProtected; listing tools filter per item.
+        assertTrue(ProtectedPaths.ancestorTargetsOf("archive_extract", obj("dest" to kotlinx.serialization.json.JsonPrimitive("/sdcard"))).isEmpty())
+        assertTrue(ProtectedPaths.ancestorTargetsOf("file_list", obj("path" to kotlinx.serialization.json.JsonPrimitive("/sdcard"))).isEmpty())
+    }
+
+    @Test fun `targetsOf covers share_to_app paths`() {
+        fun obj(vararg pairs: Pair<String, kotlinx.serialization.json.JsonElement>) =
+            buildJsonObject { pairs.forEach { (k, v) -> put(k, v) } }
+        fun arr(vararg values: String) = buildJsonArray { values.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+        // AppTools.share_to_app passes `paths` straight to canonicalFile + FileProvider; without
+        // this entry protectedHit returns null and the file's read grant leaks to the target app.
+        assertTrue(ProtectedPaths.targetsOf("share_to_app", obj("paths" to arr("/sdcard/DCIM/a.jpg"))).contains("/sdcard/DCIM/a.jpg"))
+    }
 }

@@ -79,9 +79,12 @@ const PROTECTED_ALIASES = [
   ['/storage/self/primary', '/storage/emulated/0'],
   ['/sdcard', '/storage/emulated/0'],
 ]
-/** Mirror of the app's ProtectedPaths.normalize (collapse . / .. and canonical storage aliases). */
+/** Mirror of the app's ProtectedPaths.normalize (expand ~, collapse . / .., canonicalize storage aliases). */
 function normalizeProtected(path, cwd) {
-  const combined = path.startsWith('/') ? path : `${cwd ?? ''}/${path}`
+  // dsh's fs layer expands `~` via homedir() BEFORE resolving; without the same expansion here,
+  // `~/../../sdcard/DCIM/a.jpg` is judged as a literal `~` path and slips past the protected roots.
+  const expanded = path === '~' || path.startsWith('~/') ? `${homedir()}${path.slice(1)}` : path
+  const combined = expanded.startsWith('/') ? expanded : `${cwd ?? ''}/${expanded}`
   const parts = []
   for (const p of combined.split('/')) {
     if (p === '' || p === '.') continue
@@ -398,13 +401,25 @@ export function apply(ctx, config = {}) {
   const protectedVerdict = exec => {
     const field = PROTECTED_FILE_TOOLS.get(exec.name)
     if (field === undefined || protectedRoots.length === 0) return undefined
-    const raw = exec.arguments?.[field]
-    if (typeof raw !== 'string' || raw.trim() === '') return undefined
+    // glob/grep recurse: a path inside OR ABOVE a protected root can surface protected content.
+    // read/write/edit/read_image touch exactly one file, so only the "inside" case applies to them.
+    const recursive = exec.name === 'glob' || exec.name === 'grep'
     const cwd = sessionCwd(exec.agent) ?? process.env.HOME
+    let raw = exec.arguments?.[field]
+    if (typeof raw !== 'string' || raw.trim() === '') {
+      // glob/grep omitting `path` search the session working directory. Judge that directory
+      // instead of passing silently — otherwise a cwd inside a protected root leaks content.
+      if (!recursive) return undefined
+      const sc = sessionCwd(exec.agent)
+      if (typeof sc !== 'string' || sc.trim() === '') return undefined
+      raw = sc
+    }
     const n = normalizeProtected(raw, cwd).toLowerCase()
     const hit = protectedRoots.some(r0 => {
       const r = normalizeProtected(r0, cwd).toLowerCase()
-      return n === r || n.startsWith(r + '/')
+      if (n === r || n.startsWith(r + '/')) return true // inside the protected root
+      // Searching an ANCESTOR (e.g. /storage/emulated/0 for root .../DCIM) recurses into it.
+      return recursive && r.startsWith(n.endsWith('/') ? n : n + '/')
     })
     return hit ? { path: raw } : undefined
   }
