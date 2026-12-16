@@ -672,6 +672,9 @@ class SessionStore @Inject constructor(
     }
 
     private suspend fun appendLocal(sessionId: String, type: String, data: JsonObject, forcePersist: Boolean = false) {
+        // A decision made just before deletion must not re-create a ledger entry for a session the
+        // user already removed (the in-flight approval is not cancelled by delete()).
+        if (sessionId in deletedIds) return
         flowOf(sessionId)
         if (type == "app/error") {
             // One prompt attempt reports one error: the prompt's own failure and the engine-loss
@@ -1173,7 +1176,11 @@ class SessionStore @Inject constructor(
         // never uploaded). Metadata only — never the call arguments or the model's reason, so a
         // credential or a privacy path cannot leak through the ledger. `scope` says how the call
         // was allowed, `stage` is "approve" (the execution-point verdict is a separate record).
-        suspend fun audit(scope: String, result: String, risk: Risk?, outward: Boolean?, preset: String) {
+        // The ledger is best-effort local evidence, not the authorization decision itself. A Room
+        // failure must not turn an already-made approval into -32603 (the engine would get no outcome),
+        // so write failures are logged and reported as false. Callers that persist an authorization
+        // (AllowSession) use that result to keep the grant consistent with its ledger entry.
+        suspend fun audit(scope: String, result: String, risk: Risk?, outward: Boolean?, preset: String): Boolean = try {
             appendLocal(sessionId, ApprovalAudit.TYPE, ApprovalAudit.record(
                 tool = tool,
                 scope = scope,
@@ -1183,6 +1190,10 @@ class SessionStore @Inject constructor(
                 outward = outward,
                 callId = callId,
             ), forcePersist = true)
+            true
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "audit write failed for $tool/$sessionId", t)
+            false
         }
         if (ruleId != null) {
             // Unattended: never prompt; allow only what the rule's owner approved.
@@ -1235,10 +1246,11 @@ class SessionStore @Inject constructor(
                 "allowed-once"
             }
             ApprovalOutcome.AllowSession -> {
-                // Write the audit first: if the DB insert fails, do not leave a session grant whose
-                // origin the (now missing) ledger cannot explain. On success the grant is added as before.
-                audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOW_SESSION, risk, outward, flowOf(sessionId).value.preset.id)
-                sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool)
+                // A persistent grant must have its ledger entry: if the audit write failed, degrade
+                // to a one-off allow instead of leaving an untraceable "always allow" grant. The
+                // current call is still allowed (no -32603); only persistence is withheld.
+                val recorded = audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOW_SESSION, risk, outward, flowOf(sessionId).value.preset.id)
+                if (recorded) sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool)
                 "allowed-once"
             }
             ApprovalOutcome.Reject -> {
