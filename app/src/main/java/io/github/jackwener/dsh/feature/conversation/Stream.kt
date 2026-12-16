@@ -50,7 +50,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitAllPointersUp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
@@ -162,10 +161,9 @@ fun ChatStream(
             }
         }
     }
-    // A new turn starts, the conversation is switched, or the user returns to the bottom: the hold
-    // ends. Streaming events deliberately do not clear it (see [hold]).
-    val tailKey = listOf(conv.turns.size, conv.turns.lastOrNull()?.key, conv.turns.lastOrNull()?.status, live.running, live.runningCommand)
-    LaunchedEffect(tailKey) { hold = false }
+    // The user sends something (a new turn, a steer), switches the conversation or returns to the bottom:
+    // the hold ends. Streaming and the turn's end deliberately do not clear it (see [hold]).
+    LaunchedEffect(conv.turns.size, conv.turns.lastOrNull()?.key, live.steers.size) { hold = false }
     // Keep the tail in view while following, whatever made the content grow — but never while a finger
     // is on the list or a drag is in flight: scrollToItem cancels an in-progress drag, which is what
     // made the list feel stuck for seconds after a tap.
@@ -187,7 +185,7 @@ fun ChatStream(
                 hold = true
                 touching = true
                 // Released (or cancelled) ends the touch; the pin may resume after this.
-                try { awaitAllPointersUp(pass = PointerEventPass.Initial) } finally { touching = false }
+                try { do { val event = awaitPointerEvent(PointerEventPass.Initial) } while (event.changes.any { it.pressed }) } finally { touching = false }
             }
         },
             state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
@@ -207,7 +205,8 @@ fun ChatStream(
                 }
             }
         }
-        AnimatedVisibility(!follow && !atBottom, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp), enter = fadeIn(), exit = fadeOut()) {
+        // A hold stops following as much as a drag does: the way back is offered either way.
+        AnimatedVisibility((!follow || hold) && !atBottom, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp), enter = fadeIn(), exit = fadeOut()) {
             val c = Dsh.colors
             Box(Modifier.size(34.dp).elevated(CircleShape, c.borderL2).clip(CircleShape).background(c.floating)
                 .pressable({
