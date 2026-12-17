@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import com.mikepenz.markdown.compose.LocalMarkdownComponents
+import com.mikepenz.markdown.compose.MarkdownElement
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.elements.MarkdownCheckBox
@@ -124,8 +126,10 @@ private fun MarkdownBody(text: String, modifier: Modifier, compact: Boolean, col
     val code = DshType.mono12.copy(fontSize = 11.sp, lineHeight = 19.sp, color = c.labelPrimary)
     val annotator = remember(math, breaks) {
         val config = markdownAnnotatorConfig(eolAsNewLine = breaks)
-        if (math == null) markdownAnnotator(config)
-        else markdownAnnotator(config) { content, child -> annotateMath(content, child, math.math, math.formulas) }
+        markdownAnnotator(config) { content, child ->
+            if (math != null && annotateMath(content, child, math.math, math.formulas)) true
+            else annotateHtml(content, child)
+        }
     }
     Markdown(
         text,
@@ -148,6 +152,17 @@ private fun MarkdownBody(text: String, modifier: Modifier, compact: Boolean, col
         components = markdownComponents(
             checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) },
             table = { DshTable(it.content, it.node, it.typography.table) },
+            // mikepenz renders no HTML: a block-level <tag> becomes an empty padded ("black") block.
+            // Show its literal source as plain text. For every other unknown node, reproduce the
+            // renderer's default child recursion so nothing else is swallowed (custom returns Unit,
+            // which the library reads as "handled" — without this the children would be dropped).
+            custom = { _, model ->
+                val literal = htmlText(model.content, model.node)
+                if (literal != null) Text(literal, style = body)
+                else LocalMarkdownComponents.current.let { components ->
+                    model.node.children.forEach { MarkdownElement(it, components, model.content) }
+                }
+            },
         ),
         modifier = modifier,
     )
