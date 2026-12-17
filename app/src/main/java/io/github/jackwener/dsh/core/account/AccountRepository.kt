@@ -7,6 +7,7 @@ import android.util.Log
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.engine.EngineManager
+import io.github.jackwener.dsh.core.platform.WebViewSession
 import io.github.jackwener.dsh.core.session.o
 import io.github.jackwener.dsh.core.session.s
 import kotlinx.coroutines.CoroutineScope
@@ -358,6 +359,7 @@ class AccountRepository @Inject constructor(
         prefs.edit().remove(K_ID).remove(K_NAME).remove(K_CONTACT).remove(K_AVATAR).putBoolean(K_SIGNED_IN, false).apply()
         avatarFile.delete()
         _avatar.value = null
+        WebViewSession.clear()  // platform WebView cookies + DOM storage must not outlive sign-out
         _state.update { it.copy(cached = null, signedIn = false, profile = null, balance = null) }
     }
 
