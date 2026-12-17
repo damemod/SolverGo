@@ -1,9 +1,11 @@
 // Credential transport for the Android launcher (docs/ENGINE-CONTRACT.md §1).
 //
-// The app hands API keys to the engine through an anonymous pipe (DSH_CREDENTIALS_FD),
-// never through the process environment: an AT_SECURE process exposes environ to
-// /proc/<pid>/environ and every spawned child, so a key there would leak to
-// third-party MCP stdio servers and to any plugin that enumerates the environment.
+// The app hands its stored API keys to the engine through an anonymous pipe
+// (DSH_CREDENTIALS_FD), never through the process environment: an AT_SECURE
+// process exposes environ to /proc/<pid>/environ and to any plugin that reads
+// the engine process's environment. Spawned children are not the concern —
+// dsh's scrubbedParentEnv already strips credential-shaped names and DSH_*
+// names from every child, including third-party MCP stdio servers.
 //
 // dsh resolves every credential reference through the `credentials` seam; its
 // file-backed provider (dsh-credentials-local) reads process-layer values from

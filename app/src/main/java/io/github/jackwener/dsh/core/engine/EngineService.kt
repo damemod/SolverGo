@@ -36,24 +36,19 @@ class EngineService : Service() {
         const val CREDENTIALS_FD_ENV = "DSH_CREDENTIALS_FD"
 
         /**
-         * Credential refs resolved by dsh's `credentials` seam: the DeepSeek key and the third-party
-         * provider keys/secret headers. They must not enter the process environment. MCP header
-         * secrets (`DSH_MCP_*`) are NOT here: stdio subprocesses read those from the real environ.
-         */
-        private fun isCredentialEnv(name: String): Boolean =
-            name == "DEEPSEEK_API_KEY" || name.startsWith("DSH_ANDROID_KEY_") || name.startsWith("DSH_ANDROID_HDR_")
-
-        /**
          * Split the start Bundle: non-secret vars stay for setenv, secret refs are written to a pipe
          * whose read fd number is passed in its place. The read fd is intentionally left open (detached)
          * until the launcher reads and closes it; the write end is closed here so the reader sees EOF.
          * Returns a new Bundle; the caller's Bundle is untouched.
          */
         private fun extractCredentials(env: Bundle): Bundle {
-            val secrets = env.keySet().filter { isCredentialEnv(it) }.sorted()
+            val secrets = env.keySet().filter { EngineCredentials.isSecret(it) }.sorted()
             if (secrets.isEmpty()) return env
             val obj = buildJsonObject { secrets.forEach { put(it, env.getString(it) ?: "") } }
             val bytes = obj.toString().toByteArray(Charsets.UTF_8)
+            // The pipe holds ~64 KiB; a full write before Node reads would block start forever.
+            if (bytes.size > EngineCredentials.CREDENTIALS_MAX_BYTES) throw IllegalStateException(
+                "credentials payload ${bytes.size} bytes exceeds ${EngineCredentials.CREDENTIALS_MAX_BYTES}; trim secret headers")
             val pipe = ParcelFileDescriptor.createPipe() // [read, write]
             ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { it.write(bytes) }
             val readFd = pipe[0].detachFd()
@@ -96,9 +91,10 @@ class EngineService : Service() {
 
         override fun start(env: Bundle): Bundle = synchronized(this) {
             check(!started) { "engine already started in this process" }
-            started = true
-            // Credentials leave the Bundle through a pipe; only the fd number reaches setenv.
+            // Extract before flipping `started`: pipe creation/write can throw, and Node can only be
+            // started once per process — a failed extraction must not lock this process out forever.
             val safeEnv = extractCredentials(env)
+            started = true
             val engineDir = EngineInstaller.install(this@EngineService)
             val stdin = ParcelFileDescriptor.createPipe()   // [read, write]
             val stdout = ParcelFileDescriptor.createPipe()

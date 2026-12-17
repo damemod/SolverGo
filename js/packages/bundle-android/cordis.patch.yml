@@ -161,7 +161,8 @@
 # @snnh/dsh-llm-service-lite (vendored, MIT): OpenAI-compatible endpoints with no vendor SDK.
 # Dormant (no route) until the app writes this row's `config.providers` into the user layer
 # $DSH_HOME/profiles/android/cordis.patch.yml (ENGINE-CONTRACT §1.1). Keys never appear there:
-# each provider names `apiKeyEnv: DSH_ANDROID_KEY_<ID>`, set in the engine's environment.
+# each provider names `apiKeyEnv: DSH_ANDROID_KEY_<ID>`; the App passes it through the
+# DSH_CREDENTIALS_FD pipe into the credentials seam, never into the process environment.
 # The row exists only here; the user layer replaces its `config` (patch layers never deep-merge).
 - insert:
     - id: llm-service-lite
