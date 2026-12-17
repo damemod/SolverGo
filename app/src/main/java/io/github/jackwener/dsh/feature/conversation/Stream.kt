@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
@@ -101,6 +102,7 @@ import io.github.jackwener.dsh.core.designsystem.DMenu
 import io.github.jackwener.dsh.core.designsystem.MenuDivider
 import io.github.jackwener.dsh.core.designsystem.MenuItem
 import androidx.compose.foundation.gestures.detectTapGestures
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -144,6 +146,11 @@ fun ChatStream(
     // A finger on the list: while it is down the pin below never runs, so a streaming tail cannot
     // scroll the list out from under the gesture.
     var touching by remember { mutableStateOf(false) }
+    // The in-flight tail-scroll Job, shared by the pin effect and pointerInput. A finger-down cancels
+    // it synchronously (Initial pass runs before the tapped row's clickable): a State write waits for
+    // recomposition, too late to stop a streamed snap from sliding the row out from under the tap —
+    // which made a tool-row tap "do nothing" while following at the bottom (#107 follow-up).
+    val tailScrollJob = remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(atBottom) { if (atBottom) { follow = true; hold = false } }
     // One stream shown for another conversation (the quick panel): its latest.
     var shown by rememberSaveable { mutableStateOf(live.sessionId) }
@@ -169,9 +176,14 @@ fun ChatStream(
     // made the list feel stuck for seconds after a tap.
     LaunchedEffect(listState) {
         snapshotFlow { follow && !hold && !touching && !listState.isScrollInProgress && listState.canScrollForward }.collect { pin ->
-            if (pin) listState.layoutInfo.totalItemsCount.takeIf { it > 0 }?.let { listState.scrollToItem(it - 1, Int.MAX_VALUE / 2) }
+            if (pin) tailScrollJob.value = launch {
+                listState.layoutInfo.totalItemsCount.takeIf { it > 0 }?.let { listState.scrollToItem(it - 1, Int.MAX_VALUE / 2) }
+            }
         }
     }
+    // Cancel any in-flight tail scroll when this composable leaves, so a detached Job cannot scroll a
+    // stale list state.
+    DisposableEffect(Unit) { onDispose { tailScrollJob.value?.cancel() } }
 
     // How this conversation's images resolve (#102): the local engine's files, or a remote computer's.
     val context = LocalContext.current
@@ -182,6 +194,10 @@ fun ChatStream(
         LazyColumn(Modifier.fillMaxSize().pointerInput(Unit) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                // Initial pass runs before the tapped row's clickable. Cancel the in-flight tail
+                // scroll NOW so the row does not slide out from under the tap while press→up resolves.
+                tailScrollJob.value?.cancel()
+                tailScrollJob.value = null
                 hold = true
                 touching = true
                 // Released (or cancelled) ends the touch; the pin may resume after this.
