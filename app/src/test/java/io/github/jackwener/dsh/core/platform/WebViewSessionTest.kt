@@ -21,6 +21,6 @@ class WebViewSessionTest {
 
         WebViewSession.clear()
 
-        assertFalse("session cookie must be gone after sign-out", cm.getCookie(url).contains("session=abc"))
+        assertFalse("session cookie must be gone after sign-out", cm.getCookie(url).orEmpty().contains("session=abc"))
     }
 }
