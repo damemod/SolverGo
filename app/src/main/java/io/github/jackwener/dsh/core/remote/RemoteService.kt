@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.util.Log
-import androidx.core.app.NotificationCompat
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.platform.Notifications
@@ -44,8 +43,7 @@ class RemoteService : Service() {
         }
     }
 
-    private fun notification(names: String) = NotificationCompat.Builder(this, Notifications.CHANNEL_ENGINE)
-        .setSmallIcon(R.drawable.ic_stat_dsh)
+    private fun notification(names: String) = Notifications.privateBuilder(this, Notifications.CHANNEL_ENGINE)
         .setContentTitle(getString(R.string.remote_connected_notif, names))
         .setOngoing(true)
         .setSilent(true)

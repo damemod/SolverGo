@@ -24,8 +24,7 @@ object AdbPairingNotifier {
     private const val ID = 20
     const val KEY_CODE = "adb_pairing_code"
 
-    private fun base(context: Context, text: String) = NotificationCompat.Builder(context, Notifications.CHANNEL_ATTENTION)
-        .setSmallIcon(R.drawable.ic_stat_dsh)
+    private fun base(context: Context, text: String) = Notifications.privateBuilder(context, Notifications.CHANNEL_ATTENTION)
         .setContentTitle(context.getString(R.string.adb_pair_notif_title))
         .setContentText(text)
         .setStyle(NotificationCompat.BigTextStyle().bigText(text))

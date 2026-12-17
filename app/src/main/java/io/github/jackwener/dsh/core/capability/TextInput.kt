@@ -1,6 +1,5 @@
 package io.github.jackwener.dsh.core.capability
 
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
@@ -8,6 +7,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.platform.DeviceShell
+import io.github.jackwener.dsh.core.platform.SensitiveClipboard
 import io.github.jackwener.dsh.service.DshAccessibilityService
 import io.github.jackwener.dsh.service.DshInputMethodService
 import kotlinx.coroutines.delay
@@ -81,11 +81,11 @@ class TextInput @Inject constructor(@ApplicationContext private val context: Con
         if (target != null) {
             val cm = context.getSystemService(ClipboardManager::class.java)
             val saved = runCatching { cm.primaryClip }.getOrNull()
-            cm.setPrimaryClip(ClipData.newPlainText("dsh", text))
+            cm.setPrimaryClip(SensitiveClipboard.text("dsh", text))
             if (!append) clear(target)
             val ok = target.performAction(AccessibilityNodeInfo.ACTION_PASTE) && (verify(target, text) || changed())
             // Give the user's clipboard back (paste is synchronous for the target app by now).
-            runCatching { if (saved != null) cm.setPrimaryClip(saved) else if (android.os.Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() }
+            runCatching { if (saved != null) cm.setPrimaryClip(SensitiveClipboard.markSensitive(saved)) else if (android.os.Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() }
             if (ok) return done("paste")
         }
         return null
