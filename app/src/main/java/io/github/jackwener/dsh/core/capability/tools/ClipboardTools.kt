@@ -1,9 +1,9 @@
 package io.github.jackwener.dsh.core.capability.tools
 
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.jackwener.dsh.core.platform.SensitiveClipboard
 import io.github.jackwener.dsh.core.capability.CallContext
 import io.github.jackwener.dsh.core.capability.Tool
 import io.github.jackwener.dsh.core.capability.ToolResult
@@ -49,7 +49,7 @@ class ClipboardTools @Inject constructor(@ApplicationContext private val context
             string("text", "", required = true)
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
-                withContext(Dispatchers.Main) { cm.setPrimaryClip(ClipData.newPlainText("DSH", args.reqStr("text"))) }
+                withContext(Dispatchers.Main) { cm.setPrimaryClip(SensitiveClipboard.text("DSH", args.reqStr("text"))) }
                 return ToolResult.text("Copied to clipboard")
             }
         },

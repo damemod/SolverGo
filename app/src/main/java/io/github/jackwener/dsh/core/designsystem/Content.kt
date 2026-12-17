@@ -1,7 +1,7 @@
 package io.github.jackwener.dsh.core.designsystem
 
-import android.content.ClipData
 import android.content.ClipboardManager
+import io.github.jackwener.dsh.core.platform.SensitiveClipboard
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -75,7 +75,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 
 fun copyText(context: Context, text: String) {
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("dsh", text))
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(SensitiveClipboard.text("dsh", text))
     // Android 13+ shows its own clipboard confirmation; a Toast on top would double it.
     if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
 }

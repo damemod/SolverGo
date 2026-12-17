@@ -1,5 +1,6 @@
 package io.github.jackwener.dsh.core.platform
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -104,8 +105,7 @@ object Notifications {
     /** [open] overrides the tap target ([sessionId]'s conversation otherwise). */
     fun post(context: Context, channel: String, id: Int, title: String, text: String, sessionId: String?, open: PendingIntent? = null) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-        val b = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+        val b = privateBuilder(context, channel)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -114,6 +114,27 @@ object Notifications {
         @Suppress("MissingPermission")
         NotificationManagerCompat.from(context).notify(id, b.build())
     }
+
+    /**
+     * Lock-screen substitute for a content-bearing notification: the app name only, never a
+     * conversation title, a rule name or a session's text (#6).
+     */
+    fun publicVersion(context: Context, channel: String): Notification =
+        NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_stat_dsh)
+            .setContentTitle(context.getString(R.string.app_name))
+            .build()
+
+    /**
+     * A notification whose title/text may carry conversation content is private on the lock screen;
+     * the public version shows the app name only. Every builder that posts user-visible content
+     * (post, postSession, the group summary, DeferredRuns, RemoteService) goes through here.
+     */
+    fun privateBuilder(context: Context, channel: String): NotificationCompat.Builder =
+        NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_stat_dsh)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion(context, channel))
 
     /**
      * [sessionId]'s notification in slot [id]: titled with the conversation, replacing its previous one,
@@ -125,8 +146,7 @@ object Notifications {
     fun postSession(context: Context, channel: String, sessionId: String, title: String, text: String, id: Int = ID_SESSION,
                     requestKey: String? = null) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-        val b = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+        val b = privateBuilder(context, channel)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -159,8 +179,7 @@ object Notifications {
         val text = context.getString(R.string.notif_sessions_summary, children.map { it.tag }.distinct().size)
         val inbox = NotificationCompat.InboxStyle().setSummaryText(text)
         children.mapNotNull { it.notification.extras.getCharSequence(NotificationCompat.EXTRA_TITLE) }.take(5).forEach(inbox::addLine)
-        val summary = NotificationCompat.Builder(context, CHANNEL_TASKS)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+        val summary = privateBuilder(context, CHANNEL_TASKS)
             .setContentTitle(context.getString(R.string.app_name))
             .setContentText(text)
             .setStyle(inbox)
