@@ -77,7 +77,10 @@ class SealedFile(private val sealer: Sealer) {
         if (parent != null && !parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
             throw IllegalStateException("cannot create directory for sealed file: ${parent.path}")
         }
-        val tmp = Files.createTempFile((parent ?: File(".")).toPath(), "${file.name}.", ".tmp").toFile()
+        // Fixed short prefix: target names include user-defined MCP header names with no length
+        // limit, and createTempFile must fit prefix + random + suffix in the filesystem name cap.
+        // A fixed prefix keeps that budget independent of the target name.
+        val tmp = Files.createTempFile((parent ?: File(".")).toPath(), "dsh-", ".tmp").toFile()
         try {
             tmp.writeText(text)
             // Same-directory rename is atomic on Android (ext4/f2fs) and on CI (ext4); asking for

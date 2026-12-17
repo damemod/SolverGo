@@ -58,6 +58,22 @@ class SealedStoreTest {
         assertFalse(File(f.path + ".tmp").exists())
     }
 
+    @Test fun longTargetNameDoesNotExceedTempNameBudget() {
+        // Target names embed user-defined MCP header names (McpConfig.secretName) with no length
+        // cap. Deriving the temp prefix from the full target makes createTempFile exceed the
+        // filesystem name limit (prefix + random + suffix) even when the target itself is writable.
+        val store = SealedFile(FakeSealer())
+        val f = tempFile("s".repeat(248))
+        // Some hosts cannot create a 248-byte name at all; skip there instead of a false failure.
+        org.junit.Assume.assumeTrue("filesystem cannot create a name this long", runCatching {
+            val ok = f.createNewFile() && f.isFile
+            f.delete()
+            ok
+        }.getOrDefault(false))
+        store.write(f, "value".toByteArray())
+        assertEquals("value", String(store.read(f)!!))
+    }
+
     @Test fun writeDoesNotTouchAnotherWritersTempFile() {
         // The old implementation used the fixed path "<target>.tmp" and a failed move deleted the
         // target; two saves could wipe each other. Occupy that exact fixed path with another
