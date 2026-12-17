@@ -80,7 +80,10 @@ class SealedFile(private val sealer: Sealer) {
         val tmp = Files.createTempFile((parent ?: File(".")).toPath(), "${file.name}.", ".tmp").toFile()
         try {
             tmp.writeText(text)
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            // Same-directory rename is atomic on Android (ext4/f2fs) and on CI (ext4); asking for
+            // ATOMIC_MOVE pins that contract and makes a directory target fail instead of being
+            // silently replaced. REPLACE_EXISTING still lets a plain file be overwritten.
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } finally {
             // Only this call's temp file is ever removed; a committed move makes this a no-op.
             runCatching { Files.deleteIfExists(tmp.toPath()) }

@@ -73,8 +73,9 @@ class SealedStoreTest {
     }
 
     @Test fun replaceFailurePropagatesAndKeepsExistingValue() {
-        // A directory cannot be replaced by a file: the failure must surface and the previous
-        // value must stay intact, instead of the write silently reporting success after deleting.
+        // An empty directory must not be silently replaced by a file. ATOMIC_MOVE makes a
+        // directory target (empty or not) fail; the failure surfaces, the directory stays intact,
+        // and this call's temp is cleaned up -- instead of a silent success after deleting a target.
         val store = SealedFile(FakeSealer())
         val dir = tempFile("target-dir")
         assertTrue(dir.mkdirs())
@@ -86,6 +87,7 @@ class SealedStoreTest {
         }
         assertTrue("write to a directory target must throw", threw)
         assertTrue("original directory must remain", dir.isDirectory)
+        assertTrue("directory must stay empty", dir.listFiles()!!.isEmpty())
         assertTrue("no temp file left behind", dir.parentFile!!.listFiles()!!.none { it.name.endsWith(".tmp") })
     }
 
