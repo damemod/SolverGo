@@ -58,6 +58,37 @@ class SealedStoreTest {
         assertFalse(File(f.path + ".tmp").exists())
     }
 
+    @Test fun writeDoesNotTouchAnotherWritersTempFile() {
+        // The old implementation used the fixed path "<target>.tmp" and a failed move deleted the
+        // target; two saves could wipe each other. Occupy that exact fixed path with another
+        // writer's in-flight temp: a correct write uses an exclusive temp and leaves it untouched.
+        val store = SealedFile(FakeSealer())
+        val f = tempFile()
+        store.write(f, "first".toByteArray())
+        val otherWritersTemp = File(f.path + ".tmp")
+        otherWritersTemp.writeText("sealed:other-writer-in-flight")
+        store.write(f, "second".toByteArray())
+        assertEquals("second", String(store.read(f)!!))
+        assertEquals("the other writer's temp must survive untouched", "sealed:other-writer-in-flight", otherWritersTemp.readText())
+    }
+
+    @Test fun replaceFailurePropagatesAndKeepsExistingValue() {
+        // A directory cannot be replaced by a file: the failure must surface and the previous
+        // value must stay intact, instead of the write silently reporting success after deleting.
+        val store = SealedFile(FakeSealer())
+        val dir = tempFile("target-dir")
+        assertTrue(dir.mkdirs())
+        var threw = false
+        try {
+            store.write(dir, "value".toByteArray())
+        } catch (expected: Exception) {
+            threw = true
+        }
+        assertTrue("write to a directory target must throw", threw)
+        assertTrue("original directory must remain", dir.isDirectory)
+        assertTrue("no temp file left behind", dir.parentFile!!.listFiles()!!.none { it.name.endsWith(".tmp") })
+    }
+
     @Test fun adbKeyRoundTripsThroughSealedStorageAndIsNotPlaintextOnDisk() {
         val store = SealedFile(FakeSealer())
         val f = tempFile("adb/adbkey")

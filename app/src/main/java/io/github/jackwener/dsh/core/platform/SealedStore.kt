@@ -4,6 +4,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -55,7 +57,7 @@ class KeystoreSealer(private val alias: String) : Sealer {
     }
 }
 
-/** One sealed file: sealed text on disk, bytes on the API, atomic replace via a temp file. */
+/** One sealed file: sealed text on disk, bytes on the API, atomic replace via an exclusive temp file. */
 class SealedFile(private val sealer: Sealer) {
     /** null when the file is missing or cannot be unsealed (treated as absent by callers). */
     fun read(file: File): ByteArray? = runCatching {
@@ -63,12 +65,26 @@ class SealedFile(private val sealer: Sealer) {
         sealer.unseal(file.readText())
     }.getOrNull()
 
+    /**
+     * Replace [file] atomically. Each call owns a distinct temp file in the target directory, so
+     * two concurrent saves cannot delete each other's committed value; the move is a single
+     * rename that either replaces the whole target or leaves it untouched, and any failure is
+     * propagated rather than reported as a successful save.
+     */
     fun write(file: File, plaintext: ByteArray) {
         val text = sealer.seal(plaintext)
-        file.parentFile?.mkdirs()
-        val tmp = File(file.path + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        val parent = file.parentFile
+        if (parent != null && !parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+            throw IllegalStateException("cannot create directory for sealed file: ${parent.path}")
+        }
+        val tmp = Files.createTempFile((parent ?: File(".")).toPath(), "${file.name}.", ".tmp").toFile()
+        try {
+            tmp.writeText(text)
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            // Only this call's temp file is ever removed; a committed move makes this a no-op.
+            runCatching { Files.deleteIfExists(tmp.toPath()) }
+        }
     }
 }
 
