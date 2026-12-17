@@ -1,0 +1,85 @@
+package io.github.jackwener.dsh.core.platform
+
+import io.github.jackwener.dsh.core.platform.adb.AdbKey
+import java.io.File
+import java.util.Base64
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Batch 7: sealed-at-rest files. The Android Keystore itself is not available under a plain JVM
+ * test, so the file plumbing is exercised through the [Sealer] seam with a reversible fake; the
+ * production sealer is [KeystoreSealer], which uses the same `iv:ciphertext` text form.
+ */
+class SealedStoreTest {
+    /** Reversible stand-in for the Keystore AES-GCM sealer; prefixes to prove text was sealed. */
+    private class FakeSealer : Sealer {
+        override fun seal(plaintext: ByteArray) = SEALED + Base64.getEncoder().encodeToString(plaintext)
+        override fun unseal(sealed: String): ByteArray? =
+            if (sealed.startsWith(SEALED)) runCatching { Base64.getDecoder().decode(sealed.removePrefix(SEALED)) }.getOrNull() else null
+    }
+
+    private fun tempFile(name: String = "f"): File =
+        File(kotlin.io.path.createTempDirectory("sealed").toFile(), name)
+
+    @Test fun writtenFileHoldsNoPlaintextAndReadsBack() {
+        val store = SealedFile(FakeSealer())
+        val f = tempFile()
+        val plain = "api-key-sk-1234567890".toByteArray()
+        store.write(f, plain)
+        val onDisk = f.readText()
+        assertTrue(onDisk.startsWith(SEALED))
+        assertFalse("plaintext must not appear on disk", onDisk.contains("api-key"))
+        assertArrayEquals(plain, store.read(f))
+    }
+
+    @Test fun missingFileAndUnsealableFileReadAsNull() {
+        val store = SealedFile(FakeSealer())
+        assertNull(store.read(tempFile("absent")))
+        val legacy = tempFile("legacy")
+        legacy.writeBytes(byteArrayOf(1, 2, 3, 4))
+        assertNull("plaintext file is not treated as sealed", store.read(legacy))
+        val garbage = tempFile("garbage")
+        garbage.writeText("not-sealed-text")
+        assertNull(store.read(garbage))
+    }
+
+    @Test fun writeReplacesExistingFileAtomically() {
+        val store = SealedFile(FakeSealer())
+        val f = tempFile()
+        store.write(f, "old".toByteArray())
+        store.write(f, "new".toByteArray())
+        assertEquals("new", String(store.read(f)!!))
+        assertFalse(File(f.path + ".tmp").exists())
+    }
+
+    @Test fun adbKeyRoundTripsThroughSealedStorageAndIsNotPlaintextOnDisk() {
+        val store = SealedFile(FakeSealer())
+        val f = tempFile("adb/adbkey")
+        val a = AdbKey.loadOrCreate(f, "x@y", store)
+        assertTrue("file must hold sealed text, not PKCS#8 bytes", f.readText().startsWith(SEALED))
+        val b = AdbKey.loadOrCreate(f, "x@y", store)
+        assertEquals(a.publicKey, b.publicKey)
+    }
+
+    @Test fun adbKeyRegeneratesWhenOldPlaintextFileIsPresent() {
+        // Never migrated on purpose: a legacy plaintext key is simply not decryptable, so a fresh
+        // one is generated and the phone asks to pair again.
+        val store = SealedFile(FakeSealer())
+        val f = tempFile("adb/adbkey")
+        val legacy = AdbKey.generate("x@y")
+        f.parentFile?.mkdirs()
+        f.writeBytes(legacy.privateKey.encoded)
+        val fresh = AdbKey.loadOrCreate(f, "x@y", store)
+        assertNotEquals(legacy.publicKey, fresh.publicKey)
+        assertTrue("file is sealed after regeneration", f.readText().startsWith(SEALED))
+        assertEquals(fresh.publicKey, AdbKey.loadOrCreate(f, "x@y", store).publicKey)
+    }
+
+    private companion object { const val SEALED = "sealed:" }
+}
