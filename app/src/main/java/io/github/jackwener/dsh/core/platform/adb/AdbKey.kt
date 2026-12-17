@@ -1,5 +1,7 @@
 package io.github.jackwener.dsh.core.platform.adb
 
+import io.github.jackwener.dsh.core.platform.SealedFile
+import io.github.jackwener.dsh.core.platform.SealedStore
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.math.BigInteger
@@ -76,18 +78,19 @@ class AdbKey(val privateKey: RSAPrivateCrtKey, val name: String) {
             return AdbKey(gen.generateKeyPair().private as RSAPrivateCrtKey, name)
         }
 
-        /** The key in [file] (PKCS#8), created on first use. */
-        fun loadOrCreate(file: File, name: String): AdbKey {
-            if (file.isFile) runCatching {
-                val k = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(file.readBytes())) as RSAPrivateCrtKey
-                return AdbKey(k, name)
+        /**
+         * The key in [file] (PKCS#8, sealed by [store]), created on first use. A file that cannot
+         * be unsealed (for example an older plaintext key, or a cleared Keystore) is treated as
+         * absent: a fresh key is generated and written, and the phone will ask to pair again.
+         */
+        fun loadOrCreate(file: File, name: String, store: SealedFile = SealedStore.adbKey): AdbKey {
+            store.read(file)?.let { bytes ->
+                runCatching {
+                    val k = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(bytes)) as RSAPrivateCrtKey
+                    return AdbKey(k, name)
+                }
             }
-            return generate(name).also { k ->
-                file.parentFile?.mkdirs()
-                val tmp = File(file.path + ".tmp")
-                tmp.writeBytes(k.privateKey.encoded)
-                if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
-            }
+            return generate(name).also { k -> store.write(file, k.privateKey.encoded) }
         }
 
         /**

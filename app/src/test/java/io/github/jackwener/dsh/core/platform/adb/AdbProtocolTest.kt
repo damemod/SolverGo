@@ -5,6 +5,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import io.github.jackwener.dsh.core.platform.SealedFile
+import io.github.jackwener.dsh.core.platform.Sealer
 import java.io.DataInputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
@@ -55,8 +57,15 @@ class AdbProtocolTest {
     @Test fun keyIsStoredOnceAndReloaded() {
         val dir = kotlin.io.path.createTempDirectory("adbkey").toFile()
         val f = java.io.File(dir, "adb/adbkey")
-        val a = AdbKey.loadOrCreate(f, "x@y")
-        val b = AdbKey.loadOrCreate(f, "x@y")
+        // Android Keystore is unavailable under a plain JVM test; inject a reversible sealer so
+        // this exercises only the store-once/reload logic of loadOrCreate.
+        val store = SealedFile(object : Sealer {
+            override fun seal(plaintext: ByteArray) = "test:" + java.util.Base64.getEncoder().encodeToString(plaintext)
+            override fun unseal(sealed: String): ByteArray? =
+                if (sealed.startsWith("test:")) runCatching { java.util.Base64.getDecoder().decode(sealed.removePrefix("test:")) }.getOrNull() else null
+        })
+        val a = AdbKey.loadOrCreate(f, "x@y", store)
+        val b = AdbKey.loadOrCreate(f, "x@y", store)
         assertEquals(a.publicKey, b.publicKey)
         dir.deleteRecursively()
     }
