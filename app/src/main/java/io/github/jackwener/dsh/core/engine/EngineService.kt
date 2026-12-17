@@ -29,9 +29,11 @@ import io.github.jackwener.dsh.engine.NodeRuntime
 class EngineService : Service() {
     @Volatile private var started = false
 
-    companion object {
+    private companion object {
+        const val TAG = "EngineService"
+
         /** fd number (not the values) handed to the launcher; values travel only through the pipe. */
-        private const val CREDENTIALS_FD_ENV = "DSH_CREDENTIALS_FD"
+        const val CREDENTIALS_FD_ENV = "DSH_CREDENTIALS_FD"
 
         /**
          * Credential refs resolved by dsh's `credentials` seam: the DeepSeek key and the third-party
@@ -137,6 +139,4 @@ class EngineService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
-
-    private companion object { const val TAG = "EngineService" }
 }
