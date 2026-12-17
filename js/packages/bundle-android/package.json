@@ -9,11 +9,13 @@
     "cordis.patch.yml",
     "package.json",
     "android-env.cjs",
-    "main.mjs"
+    "main.mjs",
+    "credentials-env.mjs"
   ],
   "exports": {
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./main.mjs": "./main.mjs",
+    "./credentials-env.mjs": "./credentials-env.mjs",
     "./android-env.cjs": "./android-env.cjs",
     "./package.json": "./package.json"
   },

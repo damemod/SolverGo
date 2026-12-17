@@ -15,8 +15,15 @@
 //  4. a crash recorder and the boot journal (`ready` once the tree is up).
 // Extra argv after this script reaches the booted app unchanged (like bin.js's inner args).
 import { installCrashRecorder, markBoot, prepareBoot } from '@dsh-android/plugin-extensions/boot.js'
+import { loadLayeredEnv } from '@deepseek-ai/dsh-app-boot'
+import { credentialEnvironment, readCredentialPipe } from './credentials-env.mjs'
 
 const boot = prepareBoot(process.env)
+// Keys arrive on a pipe, never in the process environment (see credentials-env.mjs).
+// Present them as the process layer of dsh's own launch snapshot so every
+// credential consumer resolves them through the credentials seam from memory.
+const credentials = readCredentialPipe(process.env)
+const environment = credentialEnvironment(loadLayeredEnv('dsh'), credentials)
 // What the app's overlay rows and plugins may reference (`!!js process.env.…`): the node
 // launcher, the AT_SECURE preload for node children, the npm stdio MCP server project.
 process.env.DSH_NODE_BIN ||= boot.packageManager.command
@@ -41,6 +48,6 @@ process.argv = [
   ...process.argv.slice(2),
 ]
 const { runCli } = await import('@deepseek-ai/dsh/lib/bin.js')
-await runCli({ packageManager: boot.packageManager })
+await runCli({ packageManager: boot.packageManager, environment })
 ready = true
 markBoot('ready', boot.paths)

@@ -15,6 +15,8 @@ import androidx.core.app.NotificationCompat
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.trigger.BootReceiver
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.File
 import java.io.FileDescriptor
 import io.github.jackwener.dsh.engine.NodeRuntime
@@ -26,6 +28,39 @@ import io.github.jackwener.dsh.engine.NodeRuntime
  */
 class EngineService : Service() {
     @Volatile private var started = false
+
+    companion object {
+        /** fd number (not the values) handed to the launcher; values travel only through the pipe. */
+        private const val CREDENTIALS_FD_ENV = "DSH_CREDENTIALS_FD"
+
+        /**
+         * Credential refs resolved by dsh's `credentials` seam: the DeepSeek key and the third-party
+         * provider keys/secret headers. They must not enter the process environment. MCP header
+         * secrets (`DSH_MCP_*`) are NOT here: stdio subprocesses read those from the real environ.
+         */
+        private fun isCredentialEnv(name: String): Boolean =
+            name == "DEEPSEEK_API_KEY" || name.startsWith("DSH_ANDROID_KEY_") || name.startsWith("DSH_ANDROID_HDR_")
+
+        /**
+         * Split the start Bundle: non-secret vars stay for setenv, secret refs are written to a pipe
+         * whose read fd number is passed in its place. The read fd is intentionally left open (detached)
+         * until the launcher reads and closes it; the write end is closed here so the reader sees EOF.
+         * Returns a new Bundle; the caller's Bundle is untouched.
+         */
+        private fun extractCredentials(env: Bundle): Bundle {
+            val secrets = env.keySet().filter { isCredentialEnv(it) }.sorted()
+            if (secrets.isEmpty()) return env
+            val obj = buildJsonObject { secrets.forEach { put(it, env.getString(it) ?: "") } }
+            val bytes = obj.toString().toByteArray(Charsets.UTF_8)
+            val pipe = ParcelFileDescriptor.createPipe() // [read, write]
+            ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { it.write(bytes) }
+            val readFd = pipe[0].detachFd()
+            val out = Bundle()
+            for (key in env.keySet()) if (key !in secrets) out.putString(key, env.getString(key) ?: "")
+            out.putString(CREDENTIALS_FD_ENV, readFd.toString())
+            return out
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -60,6 +95,8 @@ class EngineService : Service() {
         override fun start(env: Bundle): Bundle = synchronized(this) {
             check(!started) { "engine already started in this process" }
             started = true
+            // Credentials leave the Bundle through a pipe; only the fd number reaches setenv.
+            val safeEnv = extractCredentials(env)
             val engineDir = EngineInstaller.install(this@EngineService)
             val stdin = ParcelFileDescriptor.createPipe()   // [read, write]
             val stdout = ParcelFileDescriptor.createPipe()
@@ -72,14 +109,14 @@ class EngineService : Service() {
             val stderr = ParcelFileDescriptor.open(stderrFile,
                 ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_TRUNCATE)
 
-            EngineRuntimeEnv.apply(this@EngineService, env)
+            EngineRuntimeEnv.apply(this@EngineService, safeEnv)
             Os.setenv("DSH_BRIDGE_FD", bridgeFd.toString(), true)
-            File(env.getString("TMPDIR") ?: cacheDir.path).mkdirs()
-            File(env.getString("HOME") ?: filesDir.path).mkdirs()
+            File(safeEnv.getString("TMPDIR") ?: cacheDir.path).mkdirs()
+            File(safeEnv.getString("HOME") ?: filesDir.path).mkdirs()
 
             // argv[0] ("node") is prepended by libdshengine.
             // Entry: dsh's CLI for profile android plus crash/safe-mode bookkeeping and the app-layer overlay (PLUGINS-CONTRACT §1).
-            val args = (EngineRuntimeEnv.nodeArgv(engineDir, env) + listOf(File(engineDir, "node_modules/@dsh-android/bundle-android/main.mjs").path)).toTypedArray()
+            val args = (EngineRuntimeEnv.nodeArgv(engineDir, safeEnv) + listOf(File(engineDir, "node_modules/@dsh-android/bundle-android/main.mjs").path)).toTypedArray()
             val inRead = stdin[0].detachFd()
             val outWrite = stdout[1].detachFd()
             val errWrite = stderr.detachFd()
