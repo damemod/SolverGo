@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import com.mikepenz.markdown.compose.LocalMarkdownComponents
+import com.mikepenz.markdown.compose.MarkdownElement
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.elements.MarkdownCheckBox
@@ -124,8 +126,10 @@ private fun MarkdownBody(text: String, modifier: Modifier, compact: Boolean, col
     val code = DshType.mono12.copy(fontSize = 11.sp, lineHeight = 19.sp, color = c.labelPrimary)
     val annotator = remember(math, breaks) {
         val config = markdownAnnotatorConfig(eolAsNewLine = breaks)
-        if (math == null) markdownAnnotator(config)
-        else markdownAnnotator(config) { content, child -> annotateMath(content, child, math.math, math.formulas) }
+        markdownAnnotator(config) { content, child ->
+            if (math != null && annotateMath(content, child, math.math, math.formulas)) true
+            else annotateHtml(content, child)
+        }
     }
     Markdown(
         text,
@@ -148,6 +152,22 @@ private fun MarkdownBody(text: String, modifier: Modifier, compact: Boolean, col
         components = markdownComponents(
             checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) },
             table = { DshTable(it.content, it.node, it.typography.table) },
+            // mikepenz has no HTML support: a block-level <tag> becomes an empty padded ("black") block.
+            // Show its literal source as plain text. The renderer reads a non-null custom return as
+            // "handled" (MarkdownExtension.kt:93), so for every other fallback node we MUST recurse
+            // children ourselves — otherwise all unknown block nodes would silently lose their text.
+            // MarkdownElement defaults to includeSpacer=true, matching the library's top-level path;
+            // nested alert/quote/list children pass false internally (their own components call
+            // MarkdownElement), so an unknown node directly inside one of those gets one extra small
+            // spacer. That is a harmless visual gap, never lost text; the custom API carries no
+            // includeSpacer flag, so this is the closest faithful fallback without forking the lib.
+            custom = { _, model ->
+                val literal = htmlText(model.content, model.node)
+                if (literal != null) Text(literal, style = body)
+                else LocalMarkdownComponents.current.let { components ->
+                    model.node.children.forEach { MarkdownElement(it, components, model.content) }
+                }
+            },
         ),
         modifier = modifier,
     )
