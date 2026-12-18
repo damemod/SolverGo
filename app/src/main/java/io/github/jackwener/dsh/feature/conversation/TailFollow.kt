@@ -88,10 +88,10 @@ internal class TailFollow(
     /**
      * @param pinToBottom the snapshotFlow decision ([shouldPin]); the finger guard is checked here
      *   because it is deliberately not observable.
-     * @param scroll performs the actual `scrollToItem`; kept as a lambda so this class stays free of
-     *   LazyListState and is unit-testable with a plain counter.
+     * @param scroll performs the actual `scrollToItem` (suspend, as LazyListState requires); kept as
+     *   a lambda so this class stays free of LazyListState and is unit-testable with a counter.
      */
-    fun pin(scope: CoroutineScope, pinToBottom: Boolean, scroll: () -> Unit) {
+    fun pin(scope: CoroutineScope, pinToBottom: Boolean, scroll: suspend () -> Unit) {
         if (!pinToBottom || interacting || !follow || hold) return
         job?.cancel()
         job = scope.launch {
