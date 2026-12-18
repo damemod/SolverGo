@@ -308,6 +308,8 @@ class CapabilityHub @Inject constructor(
             ToolResult.error("invalid_args", e.message ?: "invalid arguments")
         } catch (e: ProtectedPathException) {
             ToolResult.error("protected_path", e.message ?: "path is protected")
+        } catch (e: io.github.jackwener.dsh.core.capability.tools.SafDeniedException) {
+            ToolResult.error(e.code, e.message ?: "path is outside the granted storage folders")
         } catch (e: Exception) {
             Log.w(TAG, "tool $name failed", e)
             ToolResult.error("failed", "${e.javaClass.simpleName}: ${e.message}")

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- SAF 路线 B：不再申请“所有文件访问”。FileProvider 只暴露 DSH 自己的 cache
+     （share_to_app 复制到 cache/saf-share、分享图片 cache/shared-images、拍照 cache/camera）；
+     共享存储走 SAF 树授权，不经 FileProvider。 -->
 <paths>
-    <external-path name="storage" path="." />
     <cache-path name="cache" path="." />
-    <!-- SD cards / USB storage (/storage/XXXX-XXXX) for share_to_app -->
-    <root-path name="volumes" path="storage" />
 </paths>

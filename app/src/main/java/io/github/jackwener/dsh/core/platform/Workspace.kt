@@ -12,9 +12,10 @@ import java.io.File
  * and every conversation's starting directory. App-private storage, so it keeps working without
  * storage permissions and with Node's hard links and locks, and is reachable from outside through
  * [WorkspaceProvider] (the system Files app's "DSH" root, any app's file picker) without copies.
- * A conversation can work in a subfolder of it (dsh's per-session working directory), or, with all-files
- * access, in any folder on shared storage (#92): only that conversation's directory moves there, the
- * engine's HOME and state stay here.
+ * A conversation can work in a subfolder of it (dsh's per-session working directory). The working
+ * directory is a path the engine (a Node process) reaches directly, so it stays in app storage:
+ * shared storage is reached through SAF per tree URI (see SafFs) and cannot be a working directory (#92).
+ * Only that conversation's directory moves, the engine's HOME and state stay here.
  *
  * Document ids are [ROOT_ID] and `home/<relative path>`; nothing outside home resolves, also not
  * through a symlink inside it.
@@ -81,7 +82,7 @@ object Workspace {
     /** The system's documents provider for shared storage (internal storage and SD cards). */
     const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
 
-    /** A folder picked for a conversation (#92): in DSH (app storage) or on shared storage (needs all-files access). */
+    /** A folder picked for a conversation (#92): in DSH (app storage) or on shared storage (a SAF tree, not a working directory). */
     sealed interface PickedDir {
         val dir: File
         data class Home(override val dir: File) : PickedDir
@@ -124,14 +125,18 @@ object Workspace {
             ?.let { (root, dir) -> "$root:" + p.removePrefix(dir).trimStart('/') }
     }
 
-    /** Where the folder picker opens for the conversation's current [path]: its folder in DSH or on shared storage. */
+    /** Where the working-directory picker opens: the conversation's folder in DSH, else the DSH root. */
     fun pickerStart(context: Context, path: String?): Uri {
         val home = home(context)
-        docIdOf(home, File(path ?: home.path))?.let { return DocumentsContract.buildDocumentUri(authority(context), it) }
-        val volumes = sdCards(context)
-        return path?.let { externalDocIdOf(it, primaryStorage().path, volumes) }
-            ?.let { DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_AUTHORITY, it) } ?: rootDocumentUri(context)
+        return docIdOf(home, File(path ?: home.path))?.let { DocumentsContract.buildDocumentUri(authority(context), it) }
+            ?: rootDocumentUri(context)
     }
+
+    /** Where the storage-access picker opens: [path]'s folder on shared storage, else internal storage. */
+    fun storagePickerStart(context: Context, path: String?): Uri =
+        path?.let { externalDocIdOf(it, primaryStorage().path, sdCards(context)) }
+            ?.let { DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_AUTHORITY, it) }
+            ?: DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_AUTHORITY, "primary:")
 
     private fun primaryStorage(): File = android.os.Environment.getExternalStorageDirectory()
 
@@ -144,14 +149,15 @@ object Workspace {
     private fun volumeDir(context: Context, uuid: String): String? = sdCards(context)[uuid] ?: "/storage/$uuid"
 
     /** Why a conversation cannot work in [path] now (#92), or null when it can. The selection is kept either way. */
-    enum class Unavailable { NeedsAllFilesAccess, Missing }
+    enum class Unavailable { SharedStorage, Missing }
 
     /**
-     * [path] on shared storage needs all-files access ([allFilesAccess]); any directory must exist
-     * ([isDirectory]): an unmounted SD card, a deleted or renamed folder.
+     * A working directory must be a path the engine process reaches directly: app storage only.
+     * Shared storage is reached through SAF per tree URI, so a path there is refused ([SharedStorage]);
+     * otherwise the directory must exist ([isDirectory]): an unmounted SD card, a deleted or renamed folder.
      */
-    fun unavailable(path: String, allFilesAccess: Boolean, isDirectory: (String) -> Boolean): Unavailable? = when {
-        onSharedStorage(path) && !allFilesAccess -> Unavailable.NeedsAllFilesAccess
+    fun unavailable(path: String, isDirectory: (String) -> Boolean): Unavailable? = when {
+        onSharedStorage(path) -> Unavailable.SharedStorage
         !isDirectory(path) -> Unavailable.Missing
         else -> null
     }

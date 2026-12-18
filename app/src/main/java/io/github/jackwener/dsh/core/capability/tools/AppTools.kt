@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Environment
 import androidx.core.content.FileProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.capability.ActivityLauncher
@@ -36,6 +35,7 @@ import javax.inject.Singleton
 class AppTools @Inject constructor(
     @ApplicationContext private val context: Context,
     private val launcher: ActivityLauncher,
+    private val safRoots: SafRootsStore,
 ) : ToolSet {
     private val pm get() = context.packageManager
 
@@ -143,13 +143,31 @@ class AppTools @Inject constructor(
             string("text", "Text to share")
             string("package", "Target app package (optional: otherwise the system chooser opens)")
         }) {
-            override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
-                val root = Environment.getExternalStorageDirectory()
-                val files = args.strs("paths").map { p -> (if (p.startsWith("/")) File(p) else File(root, p)).canonicalFile }
-                files.firstOrNull { !it.isFile }?.let { throw InvalidArgsException("Not a file: ${it.path}") }
+            override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                // SAF 路线 B：共享存储只能经用户授予的 SAF 根访问，不能再直接用 File 路径读。
+                val reg = safRoots.registry
+                val saf = SafFs(context, reg)
+                val targets = args.strs("paths").map { raw ->
+                    val canonical = reg.canonical(raw)
+                    when (val d = reg.decide(canonical, System.currentTimeMillis())) {
+                        is SafDecision.Denied -> throw SafDeniedException(d.code, d.message)
+                        is SafDecision.Allowed -> SafFileTarget(canonical, d.root)
+                    }
+                }
+                targets.firstOrNull { t -> saf.stat(t.root, t.path)?.let { !it.dir } != true }
+                    ?.let { throw InvalidArgsException("Not a file: ${it.path}") }
+                // 复制到 cache 再由 FileProvider 暴露：其它应用拿到的仍是 content://，且不再需要
+                // file_paths.xml 里的 external-path / root-path（那两条在移除 MANAGE_EXTERNAL_STORAGE 后本就无效）。
+                val dir = java.io.File(context.cacheDir, "saf-share").apply { deleteRecursively(); mkdirs() }
+                val files = targets.mapIndexed { i, t ->
+                    val ext = t.path.substringAfterLast('.', "").lowercase()
+                    val f = java.io.File(dir, "$i${if (ext.isEmpty()) "" else ".$ext"}")
+                    saf.openRead(t.root, t.path).use { input -> f.outputStream().use { input.copyTo(it) } }
+                    f
+                }
                 val uris = ArrayList(files.map { f ->
                     try { FileProvider.getUriForFile(context, "${context.packageName}.files", f) }
-                    catch (e: IllegalArgumentException) { throw InvalidArgsException("Cannot share ${f.path}: only shared storage and SD cards can be shared") }
+                    catch (e: IllegalArgumentException) { throw InvalidArgsException("Cannot share ${f.path}: only files inside a granted storage folder can be shared") }
                 })
                 // The real MIME type: several targets (WeChat among them) mishandle */*.
                 val types = files.map { android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.extension.lowercase()) ?: "application/octet-stream" }.distinct()
@@ -166,8 +184,11 @@ class AppTools @Inject constructor(
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 val target = args.str("package")?.let { intent.setPackage(it) } ?: Intent.createChooser(intent, null)
-                return launcher.launchResult("Share sheet opened: ", target, expect = args.str("package"))
+                launcher.launchResult("Share sheet opened: ", target, expect = args.str("package"))
             }
         },
     )
+
+    /** share_to_app 的 SAF 目标：规范路径 + 命中的根。 */
+    private class SafFileTarget(val path: String, val root: SafRoot)
 }

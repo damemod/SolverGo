@@ -38,7 +38,6 @@ import io.github.jackwener.dsh.core.platform.DeferredRuns
 import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.platform.Workspace
 import io.github.jackwener.dsh.core.platform.adb.LocalAdb
-import io.github.jackwener.dsh.core.capability.tools.hasAllFilesAccess
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -529,7 +528,7 @@ class SessionStore @Inject constructor(
         // Checked before the engine sees the prompt (#92): dsh would move an unreachable working directory back
         // to home for good, and the user's choice would be lost with a missing permission or SD card.
         if (live.hostId == null) workingDirectoryProblem(sessionId)?.let { (path, why) ->
-            val message = context.getString(if (why == Workspace.Unavailable.NeedsAllFilesAccess) R.string.workdir_err_access else R.string.workdir_err_missing, path)
+            val message = context.getString(if (why == Workspace.Unavailable.SharedStorage) R.string.workdir_err_access else R.string.workdir_err_missing, path)
             fail(sessionId, WORKDIR_ERROR, message, why.name, retryText)
             return
         }
@@ -840,7 +839,7 @@ class SessionStore @Inject constructor(
     private suspend fun workingDirectoryProblem(sessionId: String): Pair<String, Workspace.Unavailable>? {
         val path = _pendingWorkingDirectories.value[sessionId]
             ?: flowOf(sessionId).value.events.lastOrNull { it.type == "working-directory/change" }?.data?.s("cwd") ?: return null
-        return Workspace.unavailable(path, hasAllFilesAccess(context)) { java.io.File(it).isDirectory }?.let { path to it }
+        return Workspace.unavailable(path) { java.io.File(it).isDirectory }?.let { path to it }
     }
 
     /** Kept when it fails (e.g. #57: the session exists but is not open yet), so the retry after the resume sends it. */
@@ -1703,7 +1702,6 @@ class SessionStore @Inject constructor(
             return when {
                 "accessibility" in w -> "accessibility"
                 "notification access" in w -> "notif_access"
-                "all files" in w -> "files"
                 "do not disturb" in w -> "dnd"
                 "modify system" in w -> "write_settings"
                 "shizuku" in w -> null

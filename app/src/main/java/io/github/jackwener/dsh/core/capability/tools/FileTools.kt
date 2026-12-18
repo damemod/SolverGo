@@ -1,16 +1,12 @@
 package io.github.jackwener.dsh.core.capability.tools
 
 import android.content.Context
-import android.os.Build
-import android.os.Environment
-import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.webkit.MimeTypeMap
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.capability.CallContext
 import io.github.jackwener.dsh.core.capability.InvalidArgsException
-import io.github.jackwener.dsh.core.capability.PermissionMissingException
 import io.github.jackwener.dsh.core.capability.Tool
 import io.github.jackwener.dsh.core.capability.ToolResult
 import io.github.jackwener.dsh.core.capability.ToolSet
@@ -21,14 +17,11 @@ import io.github.jackwener.dsh.core.capability.str
 import io.github.jackwener.dsh.core.capability.strs
 import io.github.jackwener.dsh.core.model.Risk
 import io.github.jackwener.dsh.core.model.ToolGroup
-import io.github.jackwener.dsh.core.platform.IShellService
 import io.github.jackwener.dsh.core.platform.ShellFiles
-import io.github.jackwener.dsh.core.platform.ShizukuShell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -38,41 +31,35 @@ import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Shared-storage file operations ("All files access"). Paths may be absolute or relative to /sdcard.
- * Android/data and Android/obb (closed to apps on Android 11+) go through the Shizuku shell user
- * service instead ([PrivateStorage], ShellFiles), with the same limits and the same risk levels.
+ * 文件工具（SAF 路线 B）：**只**访问用户授予的 SAF 根（[SafRootsStore] 注册表）内的路径。
+ * 没有全文件访问权限：系统对未授予的路径直接拒绝，本类的 [resolve] 先按注册表给出可解释的
+ * `saf_not_granted` / `saf_expired` 错误码，再走 [SafFs] 的 DocumentsContract I/O。
+ *
+ * 天花板：本类只约束 file_* / archive_*。shell 通道（adb_shell / termux_run / 引擎 bash）由用户
+ * 自决，其可达范围不受本表限制（见 SafRootRegistry 注释）。
+ *
+ * 受保护路径黑名单（[ProtectedPaths]）作为第二层保留：用户授予了 /sdcard 时 DCIM 等仍在清单里。
  */
 @Singleton
 class FileTools @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val shizuku: ShizukuShell,
     private val settings: SettingsRepository,
+    private val safRoots: SafRootsStore,
 ) : ToolSet {
-    private val root: File = Environment.getExternalStorageDirectory()
-    private val externalRoot: String get() = root.canonicalPath
+    private val registry get() = safRoots.registry
+    private val saf get() = SafFs(context, registry)
 
     /** Session-scoped one-shot deletion tokens (SAF two-stage confirm); survives across invokes. */
     private val deletions = DeleteConfirmation()
 
-    /**
-     * 归一化的受保护根，随设置变化刷新；@Volatile 供跨线程读。
-     *
-     * null 表示「设置尚未加载完成」——这个状态**不是**「没有受保护目录」。用它区分两件事：
-     * 首值是 [ProtectedPaths.DEFAULT] 时它已经加载过（可以照常放行默认清单之外的文件），
-     * 而 null 意味着还不知道用户存过什么，此时任何 file_* 调用都必须 fail-closed。
-     * 否则启动后那一小段时间会用默认清单判定，用户存过 `Download` 之类额外目录就被绕过。
-     *
-     * 窗口在实践中不可达：FileTools 随 CapabilityHub 在 App 启动时构造，而 DataStore 首值在
-     * 毫秒级到达；第一次 file_* 调用要等引擎启动、会话建立（秒级）之后。但「不可达」不是
-     * 「不会发生」，所以按 fail-closed 处理，宁可让一次早期调用报错，也不放行未知目录。
-     */
+    /** 归一化的受保护根，随设置变化刷新；@Volatile 供跨线程读。null = 设置尚未加载完成（fail-closed）。 */
     @Volatile private var protectedRoots: List<String>? = null
     private val gateScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -84,32 +71,18 @@ class FileTools @Inject constructor(
         }
     }
 
-    /**
-     * 受保护路径判定（用当前缓存的根）；入口门与遍历过滤共用。
-     *
-     * 设置未加载完成时返回 true（视为受保护）。代价是启动瞬间的 file_* 会被拒一次，
-     * 收益是绝不用默认清单去判定一个可能已被用户扩展的清单。
-     */
+    private val externalRoot: String get() = android.os.Environment.getExternalStorageDirectory().canonicalPath
+
     private fun isProtected(path: String): Boolean {
         val roots = protectedRoots ?: return true
         return ProtectedPaths.isProtected(path, roots, externalRoot)
     }
 
-    /**
-     * 公共兜底门：给出一次 file_* 调用里首个命中的受保护路径（若没有则 null），
-     * 供 CapabilityHub.invoke() 在所有设备工具入口统一拦截（含规则步骤直调）。
-     *
-     * 设置尚未加载完成时**必须返回非 null**：调用方是 `protectedHit(...)?.let { 拒绝 }`，
-     * 返回 null 等于放行，那正是要防的绕过。此时返回 [NOT_READY_HIT]，让调用方报一条
-     * "还没准备好、稍后重试" 的错误，而不是把它当成一个受保护路径展示给用户。
-     */
+    /** 公共兜底门：给出一次 file_* 调用里首个命中的受保护路径（若没有则 null）。 */
     fun protectedHit(tool: String, args: JsonObject): String? {
         val roots = protectedRoots ?: return NOT_READY_HIT
         val targets = ProtectedPaths.targetsOf(tool, args)
-        // 自身/子项命中（所有工具）。
         targets.firstOrNull { isProtected(it) }?.let { return it }
-        // 子树工具额外做祖先判定：传入保护目录的父目录时，isProtected 返回 false，
-        // 但归档/删除/统计/移走源会递归触及整棵子树（含保护内容）。命中即拒。
         ProtectedPaths.ancestorTargetsOf(tool, args).firstNotNullOfOrNull {
             ProtectedPaths.containsProtected(it, roots, externalRoot)
         }?.let { return it }
@@ -117,73 +90,41 @@ class FileTools @Inject constructor(
     }
 
     companion object {
-        /** 设置未加载完成时 [protectedHit] 返回的哨兵；调用方据此区分"未就绪"与"路径受保护"。 */
+        /** 设置未加载完成时 [protectedHit] 返回的哨兵。 */
         const val NOT_READY_HIT = "<settings-not-loaded>"
         const val MAX_CHARS = 100_000
-        /** Images and documents read through Shizuku are copied to the cache first; larger ones are refused. */
-        const val MAX_SHELL_COPY = 64L shl 20
-        const val PRIVATE_NOTE = " Android/data and Android/obb work too (through Shizuku on Android 11+)."
+        const val MAX_COPY = 64L shl 20
+        const val MAX_SEARCH_BYTES = 32L shl 20
+        const val NO_ROOT =
+            "No storage folder is granted to DSH. Ask the user to grant a folder in DSH → Settings → Phone → Storage access; nothing was read or changed."
     }
 
-    private fun need() { if (!hasAllFilesAccess(context)) throw PermissionMissingException("All files access") }
+    /** A resolved target: canonical path inside a granted SAF root. */
+    private class Target(val path: String, val root: SafRoot)
 
-    /** A private-storage path while Shizuku is not ready: a plain model-facing error, not a permission card. */
-    private class NeedsShizuku(message: String) : Exception(message)
+    private fun defaultRoot(): SafRoot = registry.active(System.currentTimeMillis()).firstOrNull()
+        ?: throw SafDeniedException(SafDenial.NOT_GRANTED, NO_ROOT)
 
-    private fun resolve(path: String): File {
-        val f = (if (path.startsWith("/")) File(path) else File(root, path)).canonicalFile
-        val allowed = listOf(root.canonicalPath, "/storage", "/sdcard")
-        if (allowed.none { f.path.startsWith(it) })
-            throw InvalidArgsException("Path outside shared storage is not accessible: ${f.path}")
-        if (isProtected(f.path)) throw ProtectedPathException(f.path)
-        return f
+    /** 归一化 + 白名单判定 + 受保护路径判定。拒绝抛 [SafDeniedException] / [ProtectedPathException]。 */
+    private fun resolve(path: String?): Target {
+        val p = path?.takeIf { it.isNotBlank() } ?: defaultRoot().path
+        val canonical = registry.canonical(p)
+        if (isProtected(canonical)) throw ProtectedPathException(canonical)
+        return when (val d = registry.decide(canonical, System.currentTimeMillis())) {
+            is SafDecision.Allowed -> Target(canonical, d.root)
+            is SafDecision.Denied -> throw SafDeniedException(d.code, d.message)
+        }
     }
 
-    /**
-     * True when [f] must be served by the shell user (Android/data|obb on Android 11+, Shizuku ready);
-     * false for an ordinary path, which needs All files access ([need]).
-     */
-    private fun viaShell(f: File): Boolean {
-        if (!PrivateStorage.needsShell(f.path, Build.VERSION.SDK_INT)) { need(); return false }
-        if (!shizuku.available) throw NeedsShizuku(PrivateStorage.needsShizuku(shizuku.access.state.value.reason))
-        return true
+    /** 子项判定：未授予根内的子项不返回（不泄露存在），受保护路径不返回。 */
+    private fun allowed(path: String): Boolean {
+        if (isProtected(path)) return false
+        return registry.decide(path, System.currentTimeMillis()) is SafDecision.Allowed
     }
-
-    /** For tools that only work on ordinary paths (archives). */
-    private fun localOnly(f: File, tool: String): File {
-        if (PrivateStorage.needsShell(f.path, Build.VERSION.SDK_INT)) throw InvalidArgsException(
-            "$tool cannot work inside Android/data or Android/obb; copy the files to another folder with file_move (copy=true) first, then use $tool there.")
-        need()
-        return f
-    }
-
-    /** Runs a tool body on the IO dispatcher; a private path without Shizuku becomes a clear error. */
-    private suspend fun io(block: suspend CoroutineScope.() -> ToolResult): ToolResult = withContext(Dispatchers.IO) {
-        try { block() } catch (e: NeedsShizuku) { ToolResult.error("shizuku_required", e.message ?: "Shizuku is needed") }
-    }
-
-    private suspend fun shell(): IShellService = shizuku.service()
 
     private fun line(dir: Boolean, size: Long, mtime: Long, path: String): String {
         val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(mtime))
         return if (dir) "d  ${"-".padStart(9)}  $date  $path/" else "-  ${human(size).padStart(9)}  $date  $path"
-    }
-
-    private fun File.describe(): String = line(isDirectory, length(), lastModified(), path)
-    private fun ShellFiles.Row.describe(): String = line(dir, size, mtime, path)
-
-    /** A file for file_read: [open] streams it, [file] gives a local File (the file itself, or a cached copy). */
-    private class Src(ext: String, val size: Long, val described: String, val open: () -> InputStream, val file: () -> File) {
-        val ext = ext.lowercase()
-    }
-
-    /** Shell rows plus the trailer lines ("#total N", "#more", "#note …"). */
-    private class Rows(val rows: List<ShellFiles.Row>, val total: Int?, val note: String?)
-    private fun rows(raw: String): Rows {
-        val lines = raw.lines()
-        return Rows(lines.mapNotNull { ShellFiles.parseRow(it) },
-            lines.firstOrNull { it.startsWith("#total ") }?.removePrefix("#total ")?.trim()?.toIntOrNull(),
-            lines.firstOrNull { it.startsWith("#note ") }?.removePrefix("#note "))
     }
 
     private fun human(n: Long): String = when {
@@ -193,215 +134,185 @@ class FileTools @Inject constructor(
         else -> "${n}B"
     }
 
+    private fun entryLine(path: String, e: SafEntry): String = line(e.dir, e.size, e.mtime, path)
+
+    /** 文本判定：前 4KB 有 NUL 即按二进制处理。 */
+    private fun looksBinary(open: () -> InputStream): Boolean = open().use { s ->
+        val buf = ByteArray(4096); val n = s.read(buf)
+        (0 until maxOf(n, 0)).any { buf[it] == 0.toByte() }
+    }
+
+    /** UTF-8 when the first 64 KB decode cleanly, otherwise GB18030. */
+    private fun charsetOf(open: () -> InputStream): java.nio.charset.Charset {
+        val head = open().use { s -> ByteArray(65_536).let { b -> b.copyOf(maxOf(0, s.read(b))) } }
+        val ok = runCatching {
+            Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(head))
+        }.isSuccess || head.size == 65_536 && runCatching {
+            Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(head, 0, head.size - 4))
+        }.isSuccess
+        return if (ok) Charsets.UTF_8 else java.nio.charset.Charset.forName("GB18030")
+    }
+
+    private fun capChars(text: String, off: Int): String =
+        if (text.length <= MAX_CHARS) text
+        else text.take(MAX_CHARS) + "\n… (truncated at $MAX_CHARS characters; very long lines — use a smaller limit or offset=${off + text.take(MAX_CHARS).count { it == '\n' } + 1})"
+
+    private fun window(text: String, off: Int, lim: Int): String {
+        val lines = text.lines()
+        val part = lines.drop(off).take(lim)
+        return capChars(part.joinToString("\n"), off) + if (lines.size > off + lim) "\n… (more lines; use offset=${off + lim})" else ""
+    }
+
+    private fun pageRange(spec: String?): Pair<Int, Int> {
+        val m = spec?.trim()?.let { Regex("^(\\d+)(?:\\s*-\\s*(\\d+))?$").find(it) } ?: return 1 to 10
+        val a = m.groupValues[1].toInt().coerceAtLeast(1)
+        val b = m.groupValues[2].toIntOrNull() ?: a
+        return a to b.coerceIn(a, a + 49)
+    }
+
+    /** 把 SAF 文档复制到 cache 临时文件（图片/PDF/Office 解析需要真实 File）。 */
+    private fun copyToCache(t: Target, ext: String, size: Long): File {
+        if (size > MAX_COPY) throw InvalidArgsException("${t.path} is ${human(size)}; files over ${human(MAX_COPY)} of this type " +
+            "cannot be opened. Copy it to a smaller file first.")
+        val dir = File(context.cacheDir, "saf-read").apply { mkdirs() }
+        val f = File(dir, "${System.nanoTime()}.$ext")
+        saf.openRead(t.root, t.path).use { i -> f.outputStream().use { i.copyTo(it) } }
+        return f
+    }
+
+    private suspend fun io(block: suspend CoroutineScope.() -> ToolResult): ToolResult = withContext(Dispatchers.IO) { block() }
+
     override val tools = listOf(
         object : Tool("file_search", ToolGroup.Files, Risk.read, false,
-            "Find files on shared storage by name pattern and/or text content. Fast (ripgrep). Use before reading or modifying files. " +
-                "Android/data and Android/obb are only searched when 'dir' points inside them (through Shizuku on Android 11+).", {
+            "Find files inside granted storage folders by name pattern and/or text content. " +
+                "Paths outside the folders the user granted are refused (saf_not_granted).", {
                 string("name", "Glob on file name, e.g. '*.pdf' or '*invoice*'")
                 string("content", "Text the file must contain (literal, case-insensitive; text files only)")
                 bool("regex", "Treat content as a regular expression")
-                string("dir", "Directory to search, default /sdcard")
+                string("dir", "Directory to search, default the first granted folder")
                 int("limit", "Max results, default 100")
                 string("sort", "Order of results", enum = listOf("recent", "largest", "name"))
             }) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult = io {
-                val dir = resolve(args.str("dir") ?: root.path)
+                val t = resolve(args.str("dir"))
                 val limit = (args.int("limit") ?: 100).coerceIn(1, 1000)
-                if (viaShell(dir)) {
-                    // fsSearch truncates to the limit it is given, and the protected-path
-                    // filter runs afterwards — so asking for exactly `limit` would drop
-                    // allowed files whenever a protected entry lands inside that window
-                    // (limit=1 with a single protected hit reported "No files found" while
-                    // the folder held allowed matches). Over-fetch, then filter, then trim.
-                    val fetchLimit = (limit * 4).coerceAtMost(4000)
-                    val raw = rows(shell().fsSearch(dir.path, args.str("name"), args.str("content")?.takeIf { it.isNotEmpty() }, args.bool("regex") == true, fetchLimit, args.str("sort")))
-                    // 遍历级门：命中路径逐个判定，受保护目录内的条目不返回（不泄露其存在，也不读内容）。
-                    val kept = raw.rows.filterNot { isProtected(it.path) }
-                    val r = Rows(kept.take(limit), raw.total, raw.note)
-                    // Only rows removed by the protected filter may be subtracted from the total;
-                    // rows hidden by take(limit) are allowed matches that still count. Without
-                    // this, a folder with two allowed files and limit=1 reported "1 match(es)"
-                    // instead of "2 match(es), showing 1".
-                    val filtered = raw.rows.size - kept.size
-                    val total = r.total?.minus(filtered)?.coerceAtLeast(r.rows.size) ?: r.rows.size
-                    return@io ToolResult.text((if (r.rows.isEmpty()) "No files found." else
-                        "$total match(es)${if (total > r.rows.size) ", showing ${r.rows.size}" else ""} (via Shizuku):\n" + r.rows.joinToString("\n") { it.describe() }) +
-                        (r.note?.let { "\n(note: $it)" } ?: ""))
+                val name = args.str("name")?.takeIf { it.isNotEmpty() }?.let { ShellFiles.globRegex(it) }
+                val byPath = args.str("name")?.contains('/') == true
+                val text = args.str("content")?.takeIf { it.isNotEmpty() }?.let {
+                    if (args.bool("regex") == true) Regex(it, RegexOption.IGNORE_CASE) else Regex(Regex.escape(it), RegexOption.IGNORE_CASE)
                 }
-                val rg = File(context.filesDir, "bin/rg").path
-                val filters = mutableListOf("--hidden", "--no-messages", "-g", "!Android/data/**", "-g", "!Android/obb/**")
-                args.str("name")?.let { filters += listOf("--iglob", it) }
-                val content = args.str("content")?.takeIf { it.isNotEmpty() }
-                // Literal by default (a model's "a.b(c" is not meant as a regex); -e keeps a leading '-' from reading as a flag.
-                val cmd = if (content != null) listOf(rg, "-l", "-i") + (if (args.bool("regex") == true) emptyList() else listOf("-F")) + filters + listOf("-e", content, "--", dir.path)
-                    else listOf(rg, "--files") + filters + listOf("--", dir.path)
-                val (allFiles, problem) = run(cmd)
-                // 遍历级门：rg 的命中逐个判定，受保护目录内的文件不出现在结果里。
-                val files = allFiles.filterNot { isProtected(it.path) }
-                if (problem != null && files.isEmpty()) return@io ToolResult.error("failed", problem)
+                val hits = ArrayList<Pair<String, SafEntry>>()
+                val (entries, _) = saf.list(t.root, t.path, recursive = true, limit = 20_000)
+                for ((p, e) in entries) {
+                    if (e.dir || !allowed(p)) continue
+                    if (name != null) {
+                        val subject = if (byPath) p.removePrefix(t.path).trimStart('/') else e.name
+                        if (!name.matches(subject)) continue
+                    }
+                    if (text != null) {
+                        if (e.size > MAX_SEARCH_BYTES) continue
+                        val ok = runCatching {
+                            saf.openRead(t.root, p).use { s ->
+                                val head = ByteArray(4096); s.mark(4096); val n = s.read(head)
+                                if ((0 until maxOf(n, 0)).any { head[it] == 0.toByte() }) return@use false
+                                s.reset()
+                                s.bufferedReader().lineSequence().any { text.containsMatchIn(it) }
+                            }
+                        }.getOrDefault(false)
+                        if (!ok) continue
+                    }
+                    hits += p to e
+                    if (hits.size >= 20_000) break
+                }
                 val sorted = when (args.str("sort")) {
-                    "largest" -> files.sortedByDescending { it.length() }
-                    "name" -> files.sortedBy { it.name.lowercase() }
-                    else -> files.sortedByDescending { it.lastModified() }
+                    "largest" -> hits.sortedByDescending { it.second.size }
+                    "name" -> hits.sortedBy { it.second.name.lowercase() }
+                    else -> hits.sortedByDescending { it.second.mtime }
                 }
                 val shown = sorted.take(limit)
-                ToolResult.text((if (shown.isEmpty()) "No files found." else
-                    "${files.size} match(es)${if (files.size > limit) ", showing $limit" else ""}:\n" + shown.joinToString("\n") { it.describe() }) +
-                    (problem?.let { "\n(note: $it)" } ?: ""))
-            }
-
-            /** Runs rg with a deadline; output is read on its own thread so a hung rg cannot block forever. */
-            private suspend fun run(cmd: List<String>): Pair<List<File>, String?> {
-                val p = ProcessBuilder(cmd).start()
-                val out = java.util.Collections.synchronizedList(ArrayList<String>())
-                val err = StringBuilder()
-                val reader = kotlin.concurrent.thread(isDaemon = true) { runCatching { p.inputStream.bufferedReader().forEachLine { if (out.size < 20_000) out += it } } }
-                val errReader = kotlin.concurrent.thread(isDaemon = true) { runCatching { err.append(p.errorStream.bufferedReader().readText().take(2000)) } }
-                val done = try { runInterruptible { p.waitFor(60, TimeUnit.SECONDS) } } finally { if (p.isAlive) p.destroyForcibly() }
-                reader.join(2_000); errReader.join(500)
-                val files = out.filter { it.isNotBlank() }.map { File(it) }
-                val problem = when {
-                    !done -> "search stopped after 60s; results are partial — narrow 'dir' or 'name'"
-                    p.exitValue() == 2 && files.isEmpty() -> "search failed: ${err.toString().trim().ifEmpty { "invalid pattern" }}"
-                    else -> null
-                }
-                return files to problem
+                ToolResult.text(if (shown.isEmpty()) "No files found." else
+                    "${sorted.size} match(es)${if (sorted.size > limit) ", showing $limit" else ""}:\n" +
+                        shown.joinToString("\n") { (p, e) -> entryLine(p, e) })
             }
         },
-        object : Tool("file_list", ToolGroup.Files, Risk.read, false, "List a directory (size, modified time).$PRIVATE_NOTE", {
-            string("path", "Directory, default /sdcard")
+        object : Tool("file_list", ToolGroup.Files, Risk.read, false,
+            "List a directory inside a granted storage folder (size, modified time).", {
+            string("path", "Directory, default the first granted folder")
             bool("recursive", "Include subdirectories")
             int("limit", "Max entries, default 300")
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                val dir = resolve(args.str("path") ?: root.path)
+                val t = resolve(args.str("path"))
                 val limit = (args.int("limit") ?: 300).coerceIn(1, 2000)
-                if (viaShell(dir)) {
-                    val raw = shell().fsList(dir.path, args.bool("recursive") == true, limit)
-                    val r = rows(raw)
-                    // 遍历级门：受保护目录内的条目不返回（不泄露其存在）。
-                    val kept = r.rows.filterNot { isProtected(it.path) }
-                    val filtered = r.rows.size - kept.size
-                    val total = r.total?.minus(filtered)?.coerceAtLeast(kept.size)
-                    val more = when {
-                        raw.endsWith("#more") -> "\n…(more entries not shown; use file_search or a narrower folder)"
-                        (total ?: 0) > kept.size -> "\n…(${total!! - kept.size} more not shown; raise limit or use file_search)"
-                        else -> ""
-                    }
-                    return@io ToolResult.text(if (kept.isEmpty()) "(empty)" else kept.joinToString("\n") { it.describe() } + more)
-                }
-                if (!dir.isDirectory) throw InvalidArgsException("Not a directory: ${dir.path}")
-                val (entries, total) = if (args.bool("recursive") == true) {
-                    // onEnter 剪枝：不进入受保护目录（否则会列出其后代条目名）。
-                    val all = dir.walkTopDown().onEnter { !isProtected(it.path) }.drop(1).take(limit + 1).toList()
-                    all.take(limit) to (if (all.size > limit) null else all.size)
-                } else {
-                    val all = dir.listFiles()?.filterNot { isProtected(it.path) }?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
-                    all.take(limit) to all.size
-                }
-                val more = when {
-                    total == null -> "\n…(more entries not shown; use file_search or a narrower folder)"
-                    total > entries.size -> "\n…(${total - entries.size} more not shown; raise limit or use file_search)"
+                val (all, more) = saf.list(t.root, t.path, recursive = args.bool("recursive") == true, limit = limit + 1)
+                val kept = all.filter { (p, _) -> allowed(p) }
+                val shown = kept.take(limit)
+                val tail = when {
+                    more || kept.size > limit -> "\n…(more entries not shown; use file_search or a narrower folder)"
                     else -> ""
                 }
-                ToolResult.text(if (entries.isEmpty()) "(empty)" else entries.joinToString("\n") { it.describe() } + more)
+                ToolResult.text(if (shown.isEmpty()) "(empty)" else shown.joinToString("\n") { (p, e) -> entryLine(p, e) } + tail)
             }
         },
         object : Tool("file_read", ToolGroup.Files, Risk.read, false,
-            "Read a file. Text files return text (use offset/limit lines for big files; GBK/GB18030 is detected); images return the image " +
-                "(any size, HEIC included); PDF, Word (docx), Excel (xlsx) and PowerPoint (pptx) return their text.$PRIVATE_NOTE", {
+            "Read a file inside a granted storage folder. Text files return text (use offset/limit lines for big files; GBK/GB18030 is detected); " +
+                "images return the image (any size, HEIC included); PDF, Word (docx), Excel (xlsx) and PowerPoint (pptx) return their text.", {
                 string("path", "File path", required = true)
                 int("offset", "First line (0-based)")
                 int("limit", "Number of lines, default 400")
                 string("pages", "PDF only: page range like \"1-5\" (default the first 10 pages)")
             }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                val f = resolve(args.reqStr("path"))
-                if (!viaShell(f)) {
-                    if (!f.isFile) throw InvalidArgsException("Not a file: ${f.path}")
-                    return@io read(Src(f.extension, f.length(), f.describe(), { f.inputStream() }, { f }), args)
-                }
-                val svc = shell()
-                val row = svc.fsStat(f.path)?.let { ShellFiles.parseRow(it) }
-                if (row == null || row.dir) throw InvalidArgsException("Not a file: ${f.path}")
-                val open = { ParcelFileDescriptor.AutoCloseInputStream(svc.fsOpen(f.path, "r")) }
-                // Images and documents need a real file: a bounded copy in the cache, removed afterwards.
-                var tmp: File? = null
-                try {
-                    read(Src(f.extension, row.size, row.describe() + " (via Shizuku)", open) {
-                        if (row.size > MAX_SHELL_COPY) throw InvalidArgsException("${f.path} is ${human(row.size)}; files over ${human(MAX_SHELL_COPY)} of this type " +
-                            "cannot be opened through Shizuku. Copy it to another folder with file_move (copy=true) and read the copy.")
-                        File(File(context.cacheDir, "shell-read").apply { mkdirs() }, "${System.nanoTime()}.${f.extension}").also { t ->
-                            tmp = t
-                            open().use { i -> t.outputStream().use { i.copyTo(it) } }
-                        }
-                    }, args)
-                } finally { tmp?.delete() }
-            }
-
-            private fun read(src: Src, args: JsonObject): ToolResult {
-                val ext = src.ext
+                val t = resolve(args.reqStr("path"))
+                val e = saf.stat(t.root, t.path) ?: throw InvalidArgsException("Not a file: ${t.path}")
+                if (e.dir) throw InvalidArgsException("Not a file: ${t.path}")
+                val ext = t.path.substringAfterLast('.', "").lowercase()
                 val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: ""
                 val off = (args.int("offset") ?: 0).coerceAtLeast(0)
                 val lim = (args.int("limit") ?: 400).coerceIn(1, 4000)
-                return when {
+                val described = entryLine(t.path, e)
+                val open = { saf.openRead(t.root, t.path) }
+                when {
                     mime.startsWith("image/") || ext in setOf("heic", "heif", "avif") -> {
-                        val img = Images.downscale(src.file()) ?: return ToolResult.text("Image file (${mime.ifEmpty { ext }}), ${human(src.size)}, but Android cannot decode it (unsupported format such as SVG, or a damaged file).")
-                        ToolResult.image(Images.MIME, Base64.encodeToString(img.bytes, Base64.NO_WRAP), "${src.described} (shown as ${img.width}x${img.height} JPEG)")
+                        var tmp: File? = null
+                        try {
+                            val f = copyToCache(t, ext, e.size).also { tmp = it }
+                            val img = Images.downscale(f) ?: return@io ToolResult.text(
+                                "Image file (${mime.ifEmpty { ext }}), ${human(e.size)}, but Android cannot decode it (unsupported format such as SVG, or a damaged file).")
+                            ToolResult.image(Images.MIME, Base64.encodeToString(img.bytes, Base64.NO_WRAP),
+                                "$described (shown as ${img.width}x${img.height} JPEG)")
+                        } finally { tmp?.delete() }
                     }
                     ext == "pdf" -> {
-                        val (a, b) = pageRange(args.str("pages"))
-                        val doc = DocText.pdf(context, src.file(), a, b)
-                        ToolResult.text("[${doc.note}]\n" + window(doc.text, off, lim))
+                        var tmp: File? = null
+                        try {
+                            val (a, b) = pageRange(args.str("pages"))
+                            val f = copyToCache(t, ext, e.size).also { tmp = it }
+                            val doc = DocText.pdf(context, f, a, b)
+                            ToolResult.text("[${doc.note}]\n" + window(doc.text, off, lim))
+                        } finally { tmp?.delete() }
                     }
                     ext in setOf("docx", "xlsx", "pptx") -> {
-                        val doc = runCatching { DocText.office(src.file()) }.getOrNull() ?: return ToolResult.text("Cannot read this ${ext.uppercase()} file (damaged or not Office Open XML).")
-                        ToolResult.text("[${doc.note}]\n" + window(doc.text, off, lim))
+                        var tmp: File? = null
+                        try {
+                            val f = copyToCache(t, ext, e.size).also { tmp = it }
+                            val doc = runCatching { DocText.office(f) }.getOrNull()
+                                ?: return@io ToolResult.text("Cannot read this ${ext.uppercase()} file (damaged or not Office Open XML).")
+                            ToolResult.text("[${doc.note}]\n" + window(doc.text, off, lim))
+                        } finally { tmp?.delete() }
                     }
-                    looksBinary(src.open) -> ToolResult.text("Binary file (${mime.ifEmpty { ext }}), ${human(src.size)}. Cannot show content" +
+                    looksBinary(open) -> ToolResult.text("Binary file (${mime.ifEmpty { ext }}), ${human(e.size)}. Cannot show content" +
                         (if (ext in setOf("doc", "xls", "ppt")) " (legacy Office format; only docx/xlsx/pptx text can be read)." else "."))
                     else -> {
-                        val cs = charsetOf(src.open)
-                        val lines = src.open().bufferedReader(cs).useLines { it.drop(off).take(lim + 1).toList() }
+                        val cs = charsetOf(open)
+                        val lines = open().bufferedReader(cs).useLines { it.drop(off).take(lim + 1).toList() }
                         val note = if (cs != Charsets.UTF_8) "[decoded as ${cs.name()}]\n" else ""
-                        ToolResult.text(note + capChars(lines.take(lim).joinToString("\n"), off) + if (lines.size > lim) "\n… (more lines; use offset=${off + lim})" else "")
+                        ToolResult.text(note + capChars(lines.take(lim).joinToString("\n"), off) +
+                            if (lines.size > lim) "\n… (more lines; use offset=${off + lim})" else "")
                     }
                 }
-            }
-
-            private fun pageRange(spec: String?): Pair<Int, Int> {
-                val m = spec?.trim()?.let { Regex("^(\\d+)(?:\\s*-\\s*(\\d+))?$").find(it) } ?: return 1 to 10
-                val a = m.groupValues[1].toInt().coerceAtLeast(1)
-                val b = m.groupValues[2].toIntOrNull() ?: a
-                return a to b.coerceIn(a, a + 49)
-            }
-
-            /** offset/limit lines of extracted text, with a character cap. */
-            private fun window(text: String, off: Int, lim: Int): String {
-                val lines = text.lines()
-                val part = lines.drop(off).take(lim)
-                return capChars(part.joinToString("\n"), off) + if (lines.size > off + lim) "\n… (more lines; use offset=${off + lim})" else ""
-            }
-
-            private fun capChars(text: String, off: Int): String =
-                if (text.length <= MAX_CHARS) text
-                else text.take(MAX_CHARS) + "\n… (truncated at $MAX_CHARS characters; very long lines — use a smaller limit or offset=${off + text.take(MAX_CHARS).count { it == '\n' } + 1})"
-
-            /** UTF-8 when the first 64 KB decode cleanly, otherwise GB18030 (common for Chinese .txt files). */
-            private fun charsetOf(open: () -> InputStream): java.nio.charset.Charset {
-                val head = open().use { s -> ByteArray(65_536).let { b -> b.copyOf(maxOf(0, s.read(b))) } }
-                val ok = runCatching {
-                    Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(head))
-                }.isSuccess || head.size == 65_536 && runCatching { // a multi-byte char may be cut at the boundary
-                    Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(head, 0, head.size - 4))
-                }.isSuccess
-                return if (ok) Charsets.UTF_8 else java.nio.charset.Charset.forName("GB18030")
-            }
-
-            private fun looksBinary(open: () -> InputStream): Boolean = open().use { s ->
-                val buf = ByteArray(4096); val n = s.read(buf)
-                (0 until maxOf(n, 0)).any { buf[it] == 0.toByte() }
             }
         },
         object : Tool("file_stat", ToolGroup.Files, Risk.read, false, "Get size/type/modified time of files or folders (folder size is computed).", {
@@ -409,52 +320,38 @@ class FileTools @Inject constructor(
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
                 ToolResult.text(args.strs("paths").map { p ->
-                    val f = resolve(p)
-                    if (viaShell(f)) {
-                        val row = shell().fsStat(f.path)?.let { ShellFiles.parseRow(it) }
-                        return@map when {
-                            row == null -> "$p: not found"
-                            row.dir -> "${f.path}/: folder, ${row.count ?: 0} files, ${human(row.size)}"
-                            else -> row.describe()
-                        }
-                    }
-                    when {
-                        !f.exists() -> "$p: not found"
-                        f.isDirectory -> { val files = f.walkTopDown().filter { it.isFile }.toList()
-                            "${f.path}/: folder, ${files.size} files, ${human(files.sumOf { it.length() })}" }
-                        else -> f.describe()
-                    }
+                    val t = resolve(p)
+                    val e = saf.stat(t.root, t.path) ?: return@map "$p: not found"
+                    if (e.dir) {
+                        val files = saf.walk(t.root, t.path)
+                        "${t.path}/: folder, ${files.size} files, ${human(files.sumOf { it.size })}"
+                    } else entryLine(t.path, e)
                 }.joinToString("\n"))
             }
         },
-        object : Tool("file_write", ToolGroup.Files, Risk.write, false, "Create or overwrite a text file (or append).$PRIVATE_NOTE", {
+        object : Tool("file_write", ToolGroup.Files, Risk.write, false, "Create or overwrite a text file (or append) inside a granted storage folder.", {
             string("path", "File path", required = true)
             string("content", "Text content", required = true)
             bool("append", "Append instead of overwrite")
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                val f = resolve(args.reqStr("path"))
-                if (viaShell(f)) {
-                    val svc = shell()
-                    val bytes = (args.str("content") ?: "").toByteArray(Charsets.UTF_8)
-                    ParcelFileDescriptor.AutoCloseOutputStream(svc.fsOpen(f.path, if (args.bool("append") == true) "wa" else "w")).use { it.write(bytes) }
-                    val size = svc.fsStat(f.path)?.let { ShellFiles.parseRow(it) }?.size ?: bytes.size.toLong()
-                    return@io ToolResult.text("Wrote ${f.path} (${human(size)}, via Shizuku)")
-                }
-                f.parentFile?.mkdirs()
-                if (args.bool("append") == true) f.appendText(args.str("content") ?: "") else f.writeText(args.str("content") ?: "")
-                ToolResult.text("Wrote ${f.path} (${human(f.length())})")
+                val t = resolve(args.reqStr("path"))
+                val bytes = (args.str("content") ?: "").toByteArray(Charsets.UTF_8)
+                saf.mkdirs(t.root, t.path.substringBeforeLast('/', ""))
+                saf.openWrite(t.root, t.path, append = args.bool("append") == true).use { it.write(bytes) }
+                val size = saf.stat(t.root, t.path)?.size ?: bytes.size.toLong()
+                ToolResult.text("Wrote ${t.path} (${human(size)})")
             }
         },
-        object : Tool("file_mkdir", ToolGroup.Files, Risk.write, false, "Create folders (with parents).", {
+        object : Tool("file_mkdir", ToolGroup.Files, Risk.write, false, "Create folders (with parents) inside a granted storage folder.", {
             strings("paths", "Folders to create", required = true)
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                ToolResult.text(args.strs("paths").map { val f = resolve(it); if (viaShell(f)) shell().fsMkdirs(f.path) else { f.mkdirs(); "ok ${f.path}" } }.joinToString("\n"))
+                ToolResult.text(args.strs("paths").map { p -> val t = resolve(p); saf.mkdirs(t.root, t.path) }.joinToString("\n"))
             }
         },
         object : Tool("file_move", ToolGroup.Files, Risk.write, false,
-            "Move or rename files/folders. Each item is {from,to}; 'to' may be an existing folder.$PRIVATE_NOTE", {
+            "Move or rename files/folders inside granted storage folders. Each item is {from,to}; 'to' may be an existing folder.", {
                 raw("items", kotlinx.serialization.json.buildJsonObject {
                     put("type", kotlinx.serialization.json.JsonPrimitive("array"))
                     put("items", kotlinx.serialization.json.buildJsonObject {
@@ -471,92 +368,43 @@ class FileTools @Inject constructor(
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
                 val copy = args.bool("copy") == true
                 val items = (args["items"] as? kotlinx.serialization.json.JsonArray) ?: throw InvalidArgsException("missing items")
-                // Each item is independent: one failure is reported and the rest still run.
                 ToolResult.text(items.map { el ->
                     runCatching {
                         val o = el as? JsonObject ?: throw InvalidArgsException("item is not {from,to}")
                         val rawTo = o.reqStr("to")
                         val from = resolve(o.reqStr("from"))
-                        var to = resolve(rawTo)
-                        if (!copy && PrivateStorage.isScopeRoot(from.path)) return@runCatching "refused: ${from.path} (moving all of Android/data or Android/obb)"
-                        // resolve(rawTo) checked only the pre-rewrite path. The "into this folder"
-                        // rewrite (to=/sdcard/ + from.name=DCIM → /sdcard/DCIM) can land the final
-                        // target inside a protected folder, so re-check the effective destination.
-                        val intoFolder = rawTo.endsWith("/") || to.isDirectory
-                        val finalTo = if (intoFolder) File(to, from.name) else to
-                        if (isProtected(finalTo.path)) return@runCatching "refused: ${finalTo.path} (destination is in a protected privacy folder)"
-                        // App 视图在 Android 11+ 看不到 Android/data|obb 下的目录，isDirectory 会是 false，
-                        // 于是 intoFolder=false、上面只查了 to 本身；但 shell 视图重判该目录存在后会写入
-                        // to/from.name，恰好命中保护根。补查 shell 视图落点，封住这个两视图分歧。
-                        if (!intoFolder) {
-                            val shellChild = ProtectedPaths.shellMoveChild(to.path, from.name, externalRoot)
-                            if (isProtected(shellChild)) return@runCatching "refused: $shellChild (destination is in a protected privacy folder)"
-                        }
-                        // Either end in Android/data|obb: the shell user does the whole item (it reaches both).
-                        val fromShell = viaShell(from)
-                        if (fromShell || viaShell(to))
-                            return@runCatching shell().fsMove(from.path, to.path + if (rawTo.endsWith("/")) "/" else "", copy) + " (via Shizuku)"
-                        if (!from.exists()) return@runCatching "failed ${from.path}: not found"
-                        // A trailing slash means "into this folder", even if it does not exist yet.
-                        if (rawTo.endsWith("/") || to.isDirectory) { to.mkdirs(); to = File(to, from.name) }
-                        val caseOnly = to.path != from.path && to.path.equals(from.path, ignoreCase = true)
-                        if (to.path == from.path) return@runCatching "skip ${from.path}: same path"
-                        if (to.exists() && !caseOnly) return@runCatching "skip ${from.path}: ${to.path} exists"
-                        to.parentFile?.mkdirs()
-                        when {
-                            copy -> { from.copyRecursively(to); "copied ${from.path} → ${to.path}" }
-                            caseOnly -> { // case-insensitive storage: rename through a temporary name
-                                val tmp = File(from.parentFile, ".dsh-rename-${System.nanoTime()}")
-                                if (from.renameTo(tmp) && tmp.renameTo(to)) "renamed ${from.path} → ${to.path}" else "failed ${from.path}: rename refused"
-                            }
-                            from.renameTo(to) -> "moved ${from.path} → ${to.path}"
-                            else -> { from.copyRecursively(to); from.deleteRecursively(); "moved ${from.path} → ${to.path}" }
-                        }
-                    }.getOrElse { e -> if (e is kotlinx.coroutines.CancellationException || e is NeedsShizuku) throw e; "failed ${(el as? JsonObject)?.str("from")}: ${e.message}" }
+                        val to = resolve(rawTo)
+                        if (from.root.uri != to.root.uri)
+                            throw InvalidArgsException("Cannot move between different granted folders; copy inside one folder or grant their parent.")
+                        val intoFolder = rawTo.endsWith("/") || saf.stat(to.root, to.path)?.dir == true
+                        val finalPath = if (intoFolder) "${to.path}/${from.path.substringAfterLast('/')}" else to.path
+                        if (isProtected(finalPath)) return@runCatching "refused: $finalPath (destination is in a protected privacy folder)"
+                        if (!allowed(finalPath)) return@runCatching "refused: $finalPath (outside the granted folders)"
+                        saf.move(from.root, from.path, if (intoFolder) "${to.path}/" else to.path, copy)
+                    }.getOrElse { e -> "failed ${(el as? JsonObject)?.str("from")}: ${e.message}" }
                 }.joinToString("\n"))
             }
         },
-        // SAF two-stage deletion (port of D's NEEDS_CONFIRM + one-shot token + consume-once):
-        // stage 1 resolves and snapshots exact paths (read-only, no approval card), returns a token;
-        // stage 2 re-verifies identity and deletes, behind the framework's dangerous-approval card.
-        // The old single-call "file_delete" is intentionally NOT registered: leaving it would let
-        // the model skip the token entirely and defeat the two-stage gate.
+        // SAF two-stage deletion (port of D's NEEDS_CONFIRM + one-shot token + consume-once).
         object : Tool("file_delete_probe", ToolGroup.Files, Risk.read, false,
-            "Probe exact files/folders for deletion. Returns NEEDS_CONFIRM with a one-shot token (valid 60s) and the exact list. Call file_delete_confirm with that token to actually delete.$PRIVATE_NOTE", {
+            "Probe exact files/folders for deletion. Returns NEEDS_CONFIRM with a one-shot token (valid 60s) and the exact list. Call file_delete_confirm with that token to actually delete.", {
                 strings("paths", "Exact paths to delete", required = true)
             }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
                 val paths = args.strs("paths")
                 if (paths.isEmpty()) throw InvalidArgsException("no paths")
-                val rootPath = root.canonicalPath
                 val canonical = mutableListOf<String>()
                 val identity = mutableMapOf<String, DeleteConfirmation.Identity>()
-                // Collapse overlapping targets (parent+child) to the outermost paths BEFORE probing:
-                // only the outermost path is actually deleted (deleteRecursively), and a child-first
-                // delete would otherwise change its parent's mtime and fail the parent's identity
-                // check with no external change. Confirm applies the same collapse.
-                val effective = DeleteConfirmation.collapseOverlaps(paths.map { resolve(it).canonicalPath })
+                val effective = DeleteConfirmation.collapseOverlaps(paths.map { resolve(it).path })
                 val lines = effective.map { path ->
-                    val f = File(path)
-                    if (PrivateStorage.isScopeRoot(path)) return@map "refused: ${f.path} (all of Android/data or Android/obb)"
-                    val shell = viaShell(f)
-                    // Register every deletable path (ordinary storage AND Shizuku private dirs) so the
-                    // two-stage gate does not regress private-directory deletion. Snapshot identity
-                    // (size + modified + type) for BOTH kinds: a file→folder swap at the same path
-                    // must be caught at confirm (otherwise confirm recursively deletes a new folder).
-                    // For a shell-only path the shell user's fsStat is authoritative (File.length()
-                    // from the app process is not reliable there).
+                    val t = resolve(path)
+                    val e = saf.stat(t.root, path) ?: return@map "not found ${t.path}"
                     canonical += path
-                    if (shell) {
-                        val row = shell().fsStat(path)?.let { ShellFiles.parseRow(it) }
-                        if (row != null) identity[path] = DeleteConfirmation.Identity(row.size, row.mtime, row.dir)
-                    } else {
-                        identity[path] = DeleteConfirmation.Identity(f.length(), f.lastModified(), f.isDirectory)
-                    }
-                    val size = if (f.exists() && !f.isDirectory) f.length() else 0L
-                    "${f.describe()}${if (shell) " (via Shizuku)" else ""}  size=$size"
+                    identity[path] = DeleteConfirmation.Identity(e.size, e.mtime, e.dir)
+                    entryLine(t.path, e) + "  size=${e.size}"
                 }
-                if (canonical.isEmpty()) return@io ToolResult.error("nothing_to_confirm", "No deletable paths could be confirmed: ${lines.joinToString("; ")}")
+                if (canonical.isEmpty()) return@io ToolResult.error("nothing_to_confirm",
+                    "No deletable paths could be confirmed: ${lines.joinToString("; ")}")
                 val token = deletions.issue(call.sessionId, canonical, identity)
                 ToolResult.text(buildString {
                     append("NEEDS_CONFIRM\n")
@@ -567,7 +415,7 @@ class FileTools @Inject constructor(
             }
         },
         object : Tool("file_delete_confirm", ToolGroup.Files, Risk.dangerous, false,
-            "Confirm a probed deletion with its one-shot token. Exact paths, session and file identity are re-verified before deleting.$PRIVATE_NOTE", {
+            "Confirm a probed deletion with its one-shot token. Exact paths, session and file identity are re-verified before deleting.", {
                 strings("paths", "Exact paths to delete (same as the probe)", required = true)
                 string("token", "Token returned by file_delete_probe", required = true)
             }) {
@@ -575,123 +423,98 @@ class FileTools @Inject constructor(
                 val token = args.reqStr("token")
                 val paths = args.strs("paths")
                 if (paths.isEmpty()) throw InvalidArgsException("no paths")
-                // consume-once happens FIRST: a wrong-session / expired / replayed attempt burns the token.
                 val entry = deletions.consume(token, call.sessionId)
                     ?: return@io ToolResult.error("TOKEN_INVALID", "Confirm token missing, expired (60s), replayed, or issued for another session. Re-run file_delete_probe.")
-                // Apply the SAME outermost collapse as the probe: a batch containing a parent and
-                // its child reduces to the parent on both sides, so deleting the child does not
-                // invalidate the parent's identity snapshot.
-                val canonical = DeleteConfirmation.collapseOverlaps(paths.map { resolve(it).canonicalPath })
+                val canonical = DeleteConfirmation.collapseOverlaps(paths.map { resolve(it).path })
                 if (canonical.toSet() != entry.paths.toSet())
                     return@io ToolResult.error("PATH_MISMATCH", "Paths differ from the probed list. Re-run file_delete_probe.")
-                val rootPath = root.canonicalPath
                 ToolResult.text(canonical.map { path ->
-                    val f = File(path)
+                    val t = resolve(path)
                     val snap = entry.identity[path]
-                    if (viaShell(f)) {
-                        // Shizuku path: the shell user's view is authoritative; re-stat and compare
-                        // the same (size, mtime, type) snapshot taken at probe time.
-                        val row = shell().fsStat(path)?.let { ShellFiles.parseRow(it) }
-                        if (snap != null && (row == null || row.size != snap.size || row.mtime != snap.modified || row.dir != snap.dir))
-                            return@map "refused: ${f.path} (changed since probe: re-run file_delete_probe)"
-                        return@map shell().fsDelete(f.path) + " (via Shizuku)"
-                    }
-                    // Ordinary path: reject a swap — same path but a different type, size or mtime
-                    // since the probe. A file replaced by a directory must never be deleted here.
-                    if (snap != null && (!f.exists() || f.isDirectory != snap.dir ||
-                        (f.length() != snap.size || f.lastModified() != snap.modified)))
-                        return@map "refused: ${f.path} (changed since probe: re-run file_delete_probe)"
-                    when {
-                        path == rootPath || rootPath.startsWith("$path/") || f.parentFile?.canonicalPath == "/storage" || path == "/storage" ->
-                            "refused: ${f.path} (storage or volume root)"
-                        !f.exists() -> "not found ${f.path}"
-                        f.deleteRecursively() -> "deleted ${f.path}"
-                        else -> "partially deleted ${f.path}: ${f.walkTopDown().count()} item(s) could not be removed"
-                    }
+                    val now = saf.stat(t.root, path)
+                    if (snap != null && (now == null || now.size != snap.size || now.mtime != snap.modified || now.dir != snap.dir))
+                        return@map "refused: ${t.path} (changed since probe: re-run file_delete_probe)"
+                    if (t.path == t.root.path) return@map "refused: ${t.path} (granted folder root)"
+                    saf.delete(t.root, path)
                 }.joinToString("\n"))
             }
         },
-        object : Tool("archive_create", ToolGroup.Files, Risk.write, false, "Zip files/folders into an archive.", {
+        object : Tool("archive_create", ToolGroup.Files, Risk.write, false, "Zip files/folders into an archive inside granted storage folders.", {
             strings("paths", "Inputs", required = true)
             string("output", "Output .zip path", required = true)
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                val out = localOnly(resolve(args.reqStr("output")), name)
-                val inputs = args.strs("paths").map { localOnly(resolve(it), name) }
+                val out = resolve(args.reqStr("output"))
+                val inputs = args.strs("paths").map { resolve(it) }
                 if (inputs.isEmpty()) throw InvalidArgsException("no paths")
-                inputs.firstOrNull { !it.exists() }?.let { throw InvalidArgsException("Not found: ${it.path}") }
-                out.parentFile?.mkdirs()
-                val tmp = File(out.parentFile, ".${out.name}.partial")
+                inputs.firstOrNull { saf.stat(it.root, it.path) == null }?.let { throw InvalidArgsException("Not found: ${it.path}") }
+                saf.mkdirs(out.root, out.path.substringBeforeLast('/', ""))
                 val names = HashSet<String>()
                 var files = 0
-                try {
-                    ZipOutputStream(tmp.outputStream().buffered()).use { zip ->
+                saf.openWrite(out.root, out.path, append = false).use { raw ->
+                    ZipOutputStream(raw.buffered()).use { zip ->
                         inputs.forEach { src ->
-                            val base = src.parentFile!!
-                            src.walkTopDown().filter { it.canonicalPath != out.canonicalPath && it.canonicalPath != tmp.canonicalPath }.forEach { f ->
-                                var name = f.relativeTo(base).path + if (f.isDirectory) "/" else ""
-                                if (f.isDirectory && f.listFiles()?.isNotEmpty() == true) return@forEach // only empty folders need an entry
-                                // Two inputs with the same name: keep both ("a (2).txt") instead of failing mid-archive.
+                            val base = src.path.substringBeforeLast('/', "")
+                            val (all, _) = saf.list(src.root, src.path, recursive = true, limit = 20_000)
+                            for ((p, e) in all) {
+                                if (!allowed(p) || p == out.path) continue
+                                if (e.dir) continue
+                                var name = p.removePrefix("$base/")
+                                if (e.dir) name += "/"
                                 var k = 2
-                                while (!names.add(name)) { name = (f.relativeTo(base).parent?.let { "$it/" } ?: "") + "(${k++}) " + f.name + if (f.isDirectory) "/" else "" }
+                                while (!names.add(name)) name = "(${k++}) $name"
                                 zip.putNextEntry(ZipEntry(name))
-                                if (f.isFile) { f.inputStream().use { it.copyTo(zip) }; files++ }
-                                zip.closeEntry()
+                                saf.openRead(src.root, p).use { it.copyTo(zip) }
+                                zip.closeEntry(); files++
                             }
                         }
                     }
-                    if (out.exists()) out.delete()
-                    if (!tmp.renameTo(out)) throw IllegalStateException("cannot write ${out.path}")
-                } finally { tmp.delete() }
-                ToolResult.text("Created ${out.describe()} ($files files)")
+                }
+                ToolResult.text("Created ${out.path} ($files files)")
             }
         },
-        object : Tool("archive_extract", ToolGroup.Files, Risk.write, false, "Extract a .zip archive.", {
+        object : Tool("archive_extract", ToolGroup.Files, Risk.write, false, "Extract a .zip archive inside granted storage folders.", {
             string("archive", "Zip path", required = true)
             string("dest", "Destination folder, default next to the archive")
             bool("overwrite", "Replace files that already exist (default: skip them)")
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                val zipFile = localOnly(resolve(args.reqStr("archive")), name)
-                val dest = localOnly(resolve(args.str("dest") ?: File(zipFile.parentFile, zipFile.nameWithoutExtension).path), name).apply { mkdirs() }
+                val zip = resolve(args.reqStr("archive"))
+                val zipEntry = saf.stat(zip.root, zip.path) ?: throw InvalidArgsException("Not found: ${zip.path}")
+                if (zipEntry.dir) throw InvalidArgsException("Not a file: ${zip.path}")
+                val destPath = args.str("dest") ?: "${zip.path.substringBeforeLast('/', "")}/${zip.path.substringAfterLast('/').substringBeforeLast('.')}"
+                val dest = resolve(destPath)
                 val overwrite = args.bool("overwrite") == true
+                saf.mkdirs(dest.root, dest.path)
                 var n = 0; var skippedUnsafe = 0; var skippedExisting = 0; var replaced = 0
-                // Names are UTF-8 when the archive says so; Windows tools (Explorer, WinRAR, 360压缩) write GBK
-                // without the flag, which made ZipInputStream throw MALFORMED. ZipFile(charset) handles both:
-                // entries flagged UTF-8 are always decoded as UTF-8, the rest use the fallback charset.
-                val utf8 = java.util.zip.ZipFile(zipFile, Charsets.UTF_8)
-                val zf = if (runCatching { utf8.entries().toList() }.isSuccess) utf8
-                    else { utf8.close(); java.util.zip.ZipFile(zipFile, java.nio.charset.Charset.forName("GBK")) }
-                // Two-pass: collect the entries to write, and refuse the whole call if any
-                // normalised output path lands in a protected folder. A single pass that
-                // skipped the offending entry would leave a partially extracted archive behind,
-                // and the caller could not tell which half happened.
-                //
-                // The refusal is carried out as a value rather than `return@io` because this
-                // runs inside `zf.use { }`: a non-local return would skip ZipFile.close().
                 var protectedEntry: String? = null
-                zf.use { zip ->
-                    val destPath = dest.canonicalPath
-                    val entries = zip.entries().asSequence().toList()
-                    val planned = mutableListOf<Pair<java.util.zip.ZipEntry, File>>()
-                    for (e in entries) {
-                        val out = File(dest, e.name).canonicalFile
-                        if (out.path != destPath && !out.path.startsWith("$destPath/")) { skippedUnsafe++; continue }
-                        // The archive and dest arguments are checked by the tool gate, but an
-                        // entry name is attacker-controlled: a zip can carry `DCIM/x.jpg` and
-                        // write it into a protected folder even though both arguments look fine.
-                        if (isProtected(out.path)) {
-                            protectedEntry = "${e.name} -> ${out.path}"
-                            break
+                fun extract(charset: java.nio.charset.Charset): Boolean {
+                    saf.openRead(zip.root, zip.path).use { raw ->
+                        ZipInputStream(raw, charset).use { zis ->
+                            while (true) {
+                                val e = zis.nextEntry ?: break
+                                val outPath = "${dest.path}/${e.name.trimEnd('/')}"
+                                if (!outPath.startsWith("${dest.path}/")) { skippedUnsafe++; continue }
+                                if (isProtected(outPath)) { protectedEntry = "${e.name} -> $outPath"; return true }
+                                if (e.isDirectory) { saf.mkdirs(dest.root, outPath); continue }
+                                if (saf.stat(dest.root, outPath) != null) {
+                                    if (!overwrite) { skippedExisting++; continue }
+                                    replaced++
+                                }
+                                saf.mkdirs(dest.root, outPath.substringBeforeLast('/', ""))
+                                saf.openWrite(dest.root, outPath, append = false).use { o -> zis.copyTo(o) }
+                                n++
+                            }
                         }
-                        planned += e to out
                     }
-                    if (protectedEntry == null) for ((e, out) in planned) {
-                        if (e.isDirectory) { out.mkdirs(); continue }
-                        if (out.exists()) { if (!overwrite) { skippedExisting++; continue }; replaced++ }
-                        out.parentFile?.mkdirs()
-                        zip.getInputStream(e).use { input -> out.outputStream().use { input.copyTo(it) } }; n++
-                    }
+                    return false
+                }
+                val ok = runCatching { extract(Charsets.UTF_8) }.getOrElse { e ->
+                    if (e is IllegalArgumentException || e is java.nio.charset.CharacterCodingException) {
+                        // Windows tools write GBK names without the UTF-8 flag.
+                        n = 0; skippedExisting = 0; replaced = 0
+                        extract(java.nio.charset.Charset.forName("GBK"))
+                    } else throw e
                 }
                 protectedEntry?.let { hit ->
                     return@io ToolResult.error("protected_path",
@@ -702,13 +525,9 @@ class FileTools @Inject constructor(
                     if (replaced > 0) append("; replaced $replaced existing")
                     if (skippedExisting > 0) append("; skipped $skippedExisting that already exist (overwrite=true to replace)")
                     if (skippedUnsafe > 0) append("; skipped $skippedUnsafe unsafe entries pointing outside the folder")
+                    if (ok) append("")
                 })
             }
         },
     )
 }
-
-/** Broad shared-storage access: "All files access" on Android 11+, the legacy storage permission on Android 10. */
-fun hasAllFilesAccess(context: Context): Boolean =
-    if (android.os.Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
-    else context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED

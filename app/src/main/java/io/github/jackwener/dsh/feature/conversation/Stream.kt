@@ -465,7 +465,6 @@ private fun ErrorRow(e: TurnError, onRetry: (TurnError) -> Unit, onOpenSettings:
     val format = remember(e) { NetDiagnose.formatErrorOf(e.code, e.message) }
     // The account has not enabled the model (js patch 18): not the key, not the network.
     val unavailable = remember(e) { NetDiagnose.modelUnavailableOf(e.code, e.message) }
-    val grantAccess = if (e.kind == io.github.jackwener.dsh.core.session.WORKDIR_ERROR) rememberAllFilesAccessRequest { granted -> if (granted) onRetry(e) } else null
     val title = when {
         needsSignIn -> stringResource(R.string.acct_model_sign_in_required)
         net != null -> stringResource(R.string.net_title)
@@ -519,10 +518,11 @@ private fun ErrorRow(e: TurnError, onRetry: (TurnError) -> Unit, onOpenSettings:
                         DButton(stringResource(R.string.retry), { onRetry(e) }, size = BtnSize.Sm, icon = R.drawable.dsw_refresh_outline)
                         DButton(stringResource(R.string.remote_open_settings), { onOpenSettings("Remote") }, size = BtnSize.Sm, variant = BtnVariant.Outline)
                     }
-                    // #92: the conversation's folder is kept; grant access (then send again), or insert the card and retry.
+                    // #92: the conversation's folder is kept; a working directory on shared storage is no
+                    // longer reachable as a path (SAF route B), so pick another folder in DSH or retry.
                     e.kind == io.github.jackwener.dsh.core.session.WORKDIR_ERROR -> {
-                        if (grantAccess != null && e.code == io.github.jackwener.dsh.core.platform.Workspace.Unavailable.NeedsAllFilesAccess.name)
-                            DButton(stringResource(R.string.go_grant), { grantAccess() }, size = BtnSize.Sm)
+                        if (e.code == io.github.jackwener.dsh.core.platform.Workspace.Unavailable.SharedStorage.name)
+                            DButton(stringResource(R.string.set_storage_access), { onOpenSettings("Phone") }, size = BtnSize.Sm)
                         DButton(stringResource(R.string.retry), { onRetry(e) }, size = BtnSize.Sm, variant = BtnVariant.Outline, icon = R.drawable.dsw_refresh_outline)
                     }
                     e.kind == "engine" || e.kind == "engine_lost" -> {

@@ -159,19 +159,30 @@ class WorkspaceProviderTest {
         File(home, "proj").mkdirs()
         assertEquals(DocumentsContract.buildDocumentUri(Workspace.authority(app), "home/proj"), Workspace.pickerStart(app, File(home, "proj").path))
         assertEquals(Workspace.rootDocumentUri(app), Workspace.pickerStart(app, null))
+        // 工作目录选择器只在 DSH 内打开：共享存储的路径落到 DSH 根（共享存储改在“存储访问”里授予）。
         val primary = android.os.Environment.getExternalStorageDirectory().path
-        assertEquals(DocumentsContract.buildDocumentUri(Workspace.EXTERNAL_STORAGE_AUTHORITY, "primary:Projects/blog"), Workspace.pickerStart(app, "$primary/Projects/blog"))
+        assertEquals(Workspace.rootDocumentUri(app), Workspace.pickerStart(app, "$primary/Projects/blog"))
+        assertEquals(
+            DocumentsContract.buildDocumentUri(Workspace.EXTERNAL_STORAGE_AUTHORITY, "primary:Projects/blog"),
+            Workspace.storagePickerStart(app, "$primary/Projects/blog"),
+        )
+        assertEquals(
+            DocumentsContract.buildDocumentUri(Workspace.EXTERNAL_STORAGE_AUTHORITY, "primary:"),
+            Workspace.storagePickerStart(app, null),
+        )
     }
 
     @Test fun `an unreachable working directory says why (#92)`() {
         val dirs = setOf("/storage/emulated/0/proj", "/data/user/0/app/files/home/blog")
-        assertEquals(Workspace.Unavailable.NeedsAllFilesAccess, Workspace.unavailable("/storage/emulated/0/proj", false, dirs::contains))
-        assertNull(Workspace.unavailable("/storage/emulated/0/proj", true, dirs::contains))
-        assertEquals(Workspace.Unavailable.Missing, Workspace.unavailable("/storage/1A2B-3C4D/code", true, dirs::contains))
-        assertEquals(Workspace.Unavailable.NeedsAllFilesAccess, Workspace.unavailable("/sdcard/x", false, dirs::contains))
+        // 共享存储不能做工作目录（SAF 路线 B）：在不在都算 SharedStorage。
+        assertEquals(Workspace.Unavailable.SharedStorage, Workspace.unavailable("/storage/emulated/0/proj") { true })
+        assertEquals(Workspace.Unavailable.SharedStorage, Workspace.unavailable("/storage/emulated/0/gone") { false })
+        // SD 卡同样在共享存储下：一律 SharedStorage，不再区分是否存在。
+        assertEquals(Workspace.Unavailable.SharedStorage, Workspace.unavailable("/storage/1A2B-3C4D/code", dirs::contains))
+        assertEquals(Workspace.Unavailable.SharedStorage, Workspace.unavailable("/sdcard/x") { true })
         // App storage needs no permission; a deleted folder there is missing.
-        assertNull(Workspace.unavailable("/data/user/0/app/files/home/blog", false, dirs::contains))
-        assertEquals(Workspace.Unavailable.Missing, Workspace.unavailable("/data/user/0/app/files/home/gone", false, dirs::contains))
+        assertNull(Workspace.unavailable("/data/user/0/app/files/home/blog", dirs::contains))
+        assertEquals(Workspace.Unavailable.Missing, Workspace.unavailable("/data/user/0/app/files/home/gone", dirs::contains))
         assertFalse(Workspace.onSharedStorage("/storagex/a"))
     }
 }

@@ -71,6 +71,8 @@ data class Settings(
     val notificationBlocked: Set<String> = emptySet(),
     /** 隐私文件夹黑名单（相对共享存储根的目录）；命中的 file_* 调用直接拒。默认不含 Download。 */
     val protectedPaths: List<String> = ProtectedPaths.DEFAULT,
+    /** SAF 白名单根（系统 tree URI + 映射后的规范路径）；空 = 未向任何共享存储目录授权。 */
+    val safRoots: List<io.github.jackwener.dsh.core.capability.tools.SafRoot> = emptyList(),
     val floatingBall: Boolean = false,
     /** 操作时显示状态: the ball's status capsule, and the border while the agent operates the user's screen. */
     val ballStatus: Boolean = true,
@@ -162,6 +164,7 @@ private val mcpList = ListSerializer(McpServer.serializer())
 private val choiceMap = MapSerializer(String.serializer(), String.serializer())
 private val catalogMap = MapSerializer(String.serializer(), ModelReasoning.serializer())
 private val priceMap = MapSerializer(String.serializer(), ModelPrice.serializer())
+private val safRootList = ListSerializer(io.github.jackwener.dsh.core.capability.tools.SafRoot.serializer())
 
 @Singleton
 class SettingsRepository @Inject constructor(@ApplicationContext private val context: Context) {
@@ -174,6 +177,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val disabledGroups = stringSetPreferencesKey("disabled_groups")
         val notifBlocked = stringSetPreferencesKey("notif_blocked")
         val protectedPaths = stringSetPreferencesKey("protected_paths")
+        val safRoots = stringPreferencesKey("saf_roots_json")
         val ball = booleanPreferencesKey("floating_ball")
         val ballStatus = booleanPreferencesKey("ball_status")
         val dailyTokens = longPreferencesKey("daily_tokens")
@@ -226,6 +230,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         notificationBlocked = this[K.notifBlocked] ?: emptySet(),
         // An explicitly saved empty set means "protect nothing" (kept empty); a missing key = defaults.
         protectedPaths = this[K.protectedPaths]?.toList() ?: ProtectedPaths.DEFAULT,
+        safRoots = this[K.safRoots]?.let { runCatching { json.decodeFromString(safRootList, it) }.getOrNull() } ?: emptyList(),
         floatingBall = this[K.ball] ?: false,
         ballStatus = this[K.ballStatus] ?: true,
         dailyTokenLimit = this[K.dailyTokens] ?: 0,
@@ -309,6 +314,10 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     /** 覆盖隐私文件夹黑名单；空集表示不保护任何目录（与"键缺失=默认清单"区分）。 */
     suspend fun setProtectedPaths(paths: Collection<String>) = context.store.edit {
         it[K.protectedPaths] = paths.map { p -> p.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+    /** SAF 白名单根：整表替换（注册表是唯一写者，见 SafRoots.grant / revoke）。 */
+    suspend fun setSafRoots(roots: Collection<io.github.jackwener.dsh.core.capability.tools.SafRoot>) = context.store.edit {
+        it[K.safRoots] = json.encodeToString(safRootList, roots.toList())
     }
     suspend fun setFloatingBall(on: Boolean) = context.store.edit { it[K.ball] = on }
     suspend fun setBallStatus(on: Boolean) = context.store.edit { it[K.ballStatus] = on }

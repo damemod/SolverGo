@@ -246,32 +246,29 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
     val engineProviders by vm.engineModels.collectAsStateWithLifecycle()
     val pluginCommands by vm.pluginCommands.collectAsStateWithLifecycle()
     val remote by vm.remote.collectAsStateWithLifecycle()
-    // 工作目录 (#76, #92): a folder in DSH, or on shared storage (internal storage, SD card) with all-files access,
-    // picked in the system folder picker.
+    // 工作目录 (#76, #92): 只能是 DSH 内（app storage）的文件夹 —— 引擎是 Node 进程，按 POSIX 路径直读；
+    // 共享存储改走 SAF（见 Settings → 存储访问），不能作为工作目录。
     val workingDirectory by vm.workingDirectory.collectAsStateWithLifecycle()
     val home = remember { io.github.jackwener.dsh.core.platform.Workspace.home(context) }
     val toast = { res: Int -> android.widget.Toast.makeText(context, res, android.widget.Toast.LENGTH_LONG).show() }
     val applyFolder = { dir: java.io.File ->
-        // Unreadable even with access: e.g. another app's Android/data.
+        // Unreadable: e.g. another app's Android/data.
         if (!dir.isDirectory || !dir.canRead()) toast(R.string.workdir_unreadable)
         else vm.setWorkingDirectory(dir.path) { ok -> if (!ok) toast(R.string.workdir_failed) }
-    }
-    // A shared-storage folder waiting for all-files access (kept across the trip to the settings page).
-    var awaitingAccess by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    val requestAccess = rememberAllFilesAccessRequest { granted ->
-        val path = awaitingAccess
-        if (granted && path != null) { awaitingAccess = null; applyFolder(java.io.File(path)) }
     }
     val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         when (val picked = io.github.jackwener.dsh.core.platform.Workspace.pickedDir(context, uri)) {
             null -> toast(R.string.workdir_outside)
-            is io.github.jackwener.dsh.core.platform.Workspace.PickedDir.Shared ->
-                if (io.github.jackwener.dsh.core.capability.tools.hasAllFilesAccess(context)) applyFolder(picked.dir) else awaitingAccess = picked.dir.path
-            else -> applyFolder(picked.dir)
+            is io.github.jackwener.dsh.core.platform.Workspace.PickedDir.Home -> applyFolder(picked.dir)
+            // 共享存储：授予 SAF 根，供 file_* 工具使用；工作目录本身仍是 DSH 内。
+            is io.github.jackwener.dsh.core.platform.Workspace.PickedDir.Shared -> {
+                val store = io.github.jackwener.dsh.core.capability.tools.safRootsStore(context)
+                val root = store.grant(uri, io.github.jackwener.dsh.core.capability.tools.SafSource.User, "working directory picker")
+                toast(if (root == null) R.string.set_storage_failed else R.string.set_storage_added)
+            }
         }
     }
-    awaitingAccess?.let { WorkdirAccessDialog(it, onGrant = requestAccess, onDismiss = { awaitingAccess = null }) }
     val send = {
         val text = prepare(composer.outgoingText(context))
         val images = composer.images.map { it.mime to it.base64 }

@@ -1,6 +1,5 @@
 package io.github.jackwener.dsh.feature.settings
 
-import io.github.jackwener.dsh.core.capability.tools.hasAllFilesAccess
 import io.github.jackwener.dsh.core.trigger.canExact
 import android.Manifest
 import android.app.AlarmManager
@@ -12,7 +11,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import io.github.jackwener.dsh.core.model.ToolGroup
@@ -62,12 +60,6 @@ object PermissionCatalog {
             ToolGroup.entries.toSet(),
             check = { it.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(it.packageName) },
             intent = { Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri(it)) }),
-        PermissionItem("files", "所有文件访问", "All files access", "查找、整理、清理你的文件", "Find, organise and clean up files",
-            setOf(ToolGroup.Files),
-            // Android 10 has no "All files access"; legacy storage + WRITE_EXTERNAL_STORAGE covers it there.
-            runtime = if (Build.VERSION.SDK_INT < 30) listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE) else null,
-            check = { hasAllFilesAccess(it) },
-            intent = { if (Build.VERSION.SDK_INT >= 30) Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkgUri(it)) else null }),
         PermissionItem("accessibility", "无障碍（屏幕操作）", "Accessibility (screen control)", "读取屏幕、替你点按和输入", "Read the screen, tap and type for you",
             setOf(ToolGroup.Screen, ToolGroup.Apps), restrictedSetting = true,
             check = { DshAccessibilityService.instance != null || a11yEnabled(it) },

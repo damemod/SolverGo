@@ -24,6 +24,7 @@ class DshApp : Application(), coil3.SingletonImageLoader.Factory {
     @Inject lateinit var agentScreen: dagger.Lazy<AgentScreen>
     @Inject lateinit var updater: dagger.Lazy<io.github.jackwener.dsh.core.update.AppUpdater>
     @Inject lateinit var engine: dagger.Lazy<io.github.jackwener.dsh.core.engine.EngineManager>
+    @Inject lateinit var safRoots: dagger.Lazy<io.github.jackwener.dsh.core.capability.tools.SafRootsStore>
 
     override fun onCreate() {
         super.onCreate()
@@ -43,6 +44,8 @@ class DshApp : Application(), coil3.SingletonImageLoader.Factory {
             runCatching { triggers.get().sync() }.onFailure { android.util.Log.e("DshApp", "automation sync failed", it) }
             if (settings.get().current().floatingBall) runCatching { FloatingBallService.setEnabled(this@DshApp, true) }
             runCatching { agentScreen.get().restoreLeftoverMutes() }
+            // SAF 白名单根对账：系统持久授权是执行点，注册表跟着系统走（撤销的根剔除、遗留的树补回）。
+            runCatching { safRoots.get().reconcile() }.onFailure { android.util.Log.e("DshApp", "saf roots reconcile failed", it) }
             // 引擎常驻 (#52): every start of :main, including the one boot / an app update / a re-created engine service causes.
             runCatching { engine.get().keepAlive() }
         }

@@ -213,6 +213,39 @@ private fun resumeTick(): Int {
     return tick
 }
 
+/**
+ * 存储访问（SAF 路线 B）：DSH 不再申请"所有文件访问"，文件工具只能读写用户在这里（或选工作目录时）
+ * 授予的文件夹。系统对未授予的路径直接拒绝，这张卡片只展示与增删这些根。
+ */
+@Composable
+private fun StorageAccessCard() {
+    val c = Dsh.colors
+    val context = LocalContext.current
+    val store = remember { io.github.jackwener.dsh.core.capability.tools.safRootsStore(context) }
+    val roots by store.roots.collectAsStateWithLifecycle()
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null && store.grant(uri, io.github.jackwener.dsh.core.capability.tools.SafSource.User, "settings") == null)
+            android.widget.Toast.makeText(context, R.string.set_storage_failed, android.widget.Toast.LENGTH_LONG).show()
+    }
+    SettingsGroupTitle(stringResource(R.string.set_storage_access))
+    Text(stringResource(R.string.set_storage_access_desc), Modifier.padding(start = 4.dp, bottom = 8.dp), style = DshType.xs13, color = c.labelTertiary)
+    SettingsCard {
+        if (roots.isEmpty()) {
+            SettingsRow(stringResource(R.string.set_storage_none), divider = false)
+        } else roots.forEachIndexed { i, r ->
+            SettingsRow(r.path, divider = i > 0, leading = { StateDot(DotKind.Done) },
+                trailing = {
+                    DButton(stringResource(R.string.set_storage_revoke), { store.revoke(r.uri) },
+                        variant = BtnVariant.Outline, size = BtnSize.Sm)
+                })
+        }
+        SettingsRow(stringResource(R.string.set_storage_add), divider = roots.isNotEmpty(),
+            onClick = { runCatching { pick.launch(io.github.jackwener.dsh.core.platform.Workspace.storagePickerStart(context, roots.lastOrNull()?.path)) } },
+            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
+    }
+    Text(stringResource(R.string.set_storage_note), Modifier.padding(start = 4.dp, top = 8.dp), style = DshType.xxs12, color = c.labelTertiary)
+}
+
 @Composable
 private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Unit) {
     val s by vm.settings.collectAsStateWithLifecycle()
@@ -491,6 +524,7 @@ private fun PhoneSection(vm: SettingsViewModel, onNotificationApps: () -> Unit) 
         }
     }
     Text(stringResource(R.string.restricted_hint), Modifier.padding(start = 4.dp, top = 8.dp), style = DshType.xxs12, color = c.labelTertiary)
+    StorageAccessCard()
     SettingsGroupTitle(stringResource(R.string.set_more))
     SettingsCard {
         SettingsRow(stringResource(R.string.notification_apps), stringResource(R.string.notification_apps_desc), divider = false, onClick = onNotificationApps,
