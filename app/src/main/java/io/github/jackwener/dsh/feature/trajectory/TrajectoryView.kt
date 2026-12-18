@@ -2,6 +2,7 @@ package io.github.jackwener.dsh.feature.trajectory
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,14 +22,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +65,9 @@ import io.github.jackwener.dsh.core.session.RecordStatus
 import io.github.jackwener.dsh.core.session.TrajRecord
 import io.github.jackwener.dsh.core.session.TrajTurn
 import io.github.jackwener.dsh.feature.conversation.ConversationController
+import io.github.jackwener.dsh.feature.conversation.TailFollow
 import io.github.jackwener.dsh.feature.conversation.ToolPresentation
+import io.github.jackwener.dsh.feature.conversation.tailFollowGuard
 import kotlinx.coroutines.launch
 
 private const val PAGE_TURNS = 12
@@ -101,17 +105,30 @@ fun TrajectoryView(vm: ConversationController) {
     val scope = rememberCoroutineScope()
     val hasMore = t.turns.size > shownTurns
     val offset = if (hasMore) 1 else 0
-    var follow by remember { mutableStateOf(true) }
-    val atBottom by remember { derivedStateOf { !list.canScrollForward } }
-    LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) follow = atBottom }
-    LaunchedEffect(rows.size, live.running) { if (follow && focus == null && rows.isNotEmpty()) list.scrollToItem(rows.size - 1 + offset) }
+    val follow = remember { TailFollow() }
+    // Same follow drive as ChatStream: a drag stops following; where the fling settles decides.
+    LaunchedEffect(list) {
+        var dragged = false
+        launch { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) { dragged = true; follow.stopFollowing() } } }
+        snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling && dragged) { dragged = false; follow.onScrollSettled(!list.canScrollForward) }
+        }
+    }
+    // Triggered by content growth exactly as before; the shared guard now stops a streamed
+    // scrollToItem from cancelling a tap on a record/collapse row in the same frame (#107 class).
+    LaunchedEffect(rows.size, live.running) {
+        follow.pin(scope, follow.shouldPin(list.isScrollInProgress, list.canScrollForward) && focus == null && rows.isNotEmpty()) {
+            list.scrollToItem(rows.size - 1 + offset)
+        }
+    }
+    DisposableEffect(Unit) { onDispose { follow.cancelScroll() } }
     LaunchedEffect(focus, t) {
         val id = focus ?: return@LaunchedEffect
         val turnIdx = t.turns.indexOfFirst { tt -> tt.records.any { it.id == id } }
         if (turnIdx < 0) return@LaunchedEffect
         if (t.turns.size - turnIdx > shownTurns) shownTurns = t.turns.size - turnIdx
         val rec = t.records.first { it.id == id }
-        follow = false
+        follow.stopFollowing()
         val idx = rows.indexOfFirst { it is RecRow && it.rec.id == id }
         if (idx >= 0) list.scrollToItem(idx + offset)
         inspecting = rec
@@ -127,14 +144,14 @@ fun TrajectoryView(vm: ConversationController) {
         Timeline(t.records, t.start, t.end, Modifier.padding(horizontal = 16.dp)) { rec ->
             val turnIdx = t.turns.indexOfFirst { tt -> tt.records.any { it.id == rec.id } }
             if (turnIdx >= 0 && t.turns.size - turnIdx > shownTurns) shownTurns = t.turns.size - turnIdx
-            follow = false
+            follow.stopFollowing()
             scope.launch {
                 val idx = rows.indexOfFirst { it is RecRow && it.rec.id == rec.id }
                 if (idx >= 0) list.animateScrollToItem(idx + offset)
             }
         }
         HDivider(Modifier.padding(top = 6.dp))
-        LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp)) {
+        LazyColumn(Modifier.weight(1f).tailFollowGuard(follow), state = list, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp)) {
             if (hasMore) item(key = "more") {
                 Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
                     DButton(stringResource(R.string.traj_load_earlier), { shownTurns += PAGE_TURNS }, variant = BtnVariant.Outline, size = BtnSize.Sm)
