@@ -152,10 +152,15 @@ private fun MarkdownBody(text: String, modifier: Modifier, compact: Boolean, col
         components = markdownComponents(
             checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) },
             table = { DshTable(it.content, it.node, it.typography.table) },
-            // mikepenz renders no HTML: a block-level <tag> becomes an empty padded ("black") block.
-            // Show its literal source as plain text. For every other unknown node, reproduce the
-            // renderer's default child recursion so nothing else is swallowed (custom returns Unit,
-            // which the library reads as "handled" — without this the children would be dropped).
+            // mikepenz has no HTML support: a block-level <tag> becomes an empty padded ("black") block.
+            // Show its literal source as plain text. The renderer reads a non-null custom return as
+            // "handled" (MarkdownExtension.kt:93), so for every other fallback node we MUST recurse
+            // children ourselves — otherwise all unknown block nodes would silently lose their text.
+            // MarkdownElement defaults to includeSpacer=true, matching the library's top-level path;
+            // nested alert/quote/list children pass false internally (their own components call
+            // MarkdownElement), so an unknown node directly inside one of those gets one extra small
+            // spacer. That is a harmless visual gap, never lost text; the custom API carries no
+            // includeSpacer flag, so this is the closest faithful fallback without forking the lib.
             custom = { _, model ->
                 val literal = htmlText(model.content, model.node)
                 if (literal != null) Text(literal, style = body)

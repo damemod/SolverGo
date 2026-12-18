@@ -47,10 +47,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
@@ -102,7 +99,6 @@ import io.github.jackwener.dsh.core.designsystem.DMenu
 import io.github.jackwener.dsh.core.designsystem.MenuDivider
 import io.github.jackwener.dsh.core.designsystem.MenuItem
 import androidx.compose.foundation.gestures.detectTapGestures
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -136,54 +132,40 @@ fun ChatStream(
     onOpenSession: (String) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
-    var follow by rememberSaveable { mutableStateOf(true) }
+    // Persist the follow decision across config changes / process restore (#76): returning to the
+    // conversation shows the tail, or where the user was reading.
+    val followState = rememberSaveable { mutableStateOf(true) }
+    val tailFollow = remember(followState) { TailFollow(followState) }
     val atBottom by remember { derivedStateOf { !listState.canScrollForward } }
-    // A tap in the list (opening a step group, a long message) grows it under the finger: keep the view
-    // where the user looks until the user returns to the bottom or a new turn starts. Streaming events
-    // must NOT end the hold: they arrive every few ms and the pin below would then yank the list back
-    // to the tail, out from under a finger that is still reading what it just opened.
-    var hold by remember { mutableStateOf(false) }
-    // A finger on the list: while it is down the pin below never runs, so a streaming tail cannot
-    // scroll the list out from under the gesture.
-    var touching by remember { mutableStateOf(false) }
-    // The in-flight tail-scroll Job, shared by the pin effect and pointerInput. A finger-down cancels
-    // it synchronously (Initial pass runs before the tapped row's clickable): a State write waits for
-    // recomposition, too late to stop a streamed snap from sliding the row out from under the tap —
-    // which made a tool-row tap "do nothing" while following at the bottom (#107 follow-up).
-    val tailScrollJob = remember { mutableStateOf<Job?>(null) }
-    LaunchedEffect(atBottom) { if (atBottom) { follow = true; hold = false } }
     // One stream shown for another conversation (the quick panel): its latest.
     var shown by rememberSaveable { mutableStateOf(live.sessionId) }
-    LaunchedEffect(live.sessionId) { if (shown != live.sessionId) { shown = live.sessionId; follow = true; hold = false } }
+    LaunchedEffect(atBottom) { if (atBottom) tailFollow.onAtBottom() }
+    LaunchedEffect(live.sessionId) { if (shown != live.sessionId) { shown = live.sessionId; tailFollow.onSessionChanged() } }
     // A drag stops following; where the scroll comes to rest (after any fling) decides.
     LaunchedEffect(listState) {
         var dragged = false
-        launch { listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) { dragged = true; follow = false } } }
+        launch { listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) { dragged = true; tailFollow.stopFollowing() } } }
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
             if (!scrolling && dragged) {
                 dragged = false
-                val bottom = !listState.canScrollForward
-                follow = bottom
-                if (bottom) hold = false
+                tailFollow.onScrollSettled(!listState.canScrollForward)
             }
         }
     }
-    // The user sends something (a new turn, a steer), switches the conversation or returns to the bottom:
-    // the hold ends. Streaming and the turn's end deliberately do not clear it (see [hold]).
-    LaunchedEffect(conv.turns.size, conv.turns.lastOrNull()?.key, live.steers.size) { hold = false }
-    // Keep the tail in view while following, whatever made the content grow — but never while a finger
-    // is on the list or a drag is in flight: scrollToItem cancels an in-progress drag, which is what
-    // made the list feel stuck for seconds after a tap.
+    // A new turn / steer clears the hold; streaming and the turn's end deliberately do not (see TailFollow).
+    LaunchedEffect(conv.turns.size, conv.turns.lastOrNull()?.key, live.steers.size) { tailFollow.onNewTurn() }
+    // Keep the tail in view while following, whatever made the content grow. The synchronous finger
+    // guard lives in TailFollow.pin — a State write here would only be visible on the next frame.
     LaunchedEffect(listState) {
-        snapshotFlow { follow && !hold && !touching && !listState.isScrollInProgress && listState.canScrollForward }.collect { pin ->
-            if (pin) tailScrollJob.value = launch {
+        snapshotFlow { tailFollow.shouldPin(listState.isScrollInProgress, listState.canScrollForward) }.collect { pin ->
+            tailFollow.pin(scope, pin) {
                 listState.layoutInfo.totalItemsCount.takeIf { it > 0 }?.let { listState.scrollToItem(it - 1, Int.MAX_VALUE / 2) }
             }
         }
     }
     // Cancel any in-flight tail scroll when this composable leaves, so a detached Job cannot scroll a
     // stale list state.
-    DisposableEffect(Unit) { onDispose { tailScrollJob.value?.cancel() } }
+    DisposableEffect(Unit) { onDispose { tailFollow.cancelScroll() } }
 
     // How this conversation's images resolve (#102): the local engine's files, or a remote computer's.
     val context = LocalContext.current
@@ -191,19 +173,7 @@ fun ChatStream(
         ImageScope(live.hostId != null, java.io.File(context.filesDir, "dsh-home"), io.github.jackwener.dsh.core.platform.Workspace.home(context), conv.cwd)
     }
     CompositionLocalProvider(LocalImageScope provides imageScope) { Box(modifier) {
-        LazyColumn(Modifier.fillMaxSize().pointerInput(Unit) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                // Initial pass runs before the tapped row's clickable. Cancel the in-flight tail
-                // scroll NOW so the row does not slide out from under the tap while press→up resolves.
-                tailScrollJob.value?.cancel()
-                tailScrollJob.value = null
-                hold = true
-                touching = true
-                // Released (or cancelled) ends the touch; the pin may resume after this.
-                try { do { val event = awaitPointerEvent(PointerEventPass.Initial) } while (event.changes.any { it.pressed }) } finally { touching = false }
-            }
-        },
+        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, holdOnTap = true),
             state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
             // Forking needs the conversation at rest (no turn running, no fork being made).
@@ -222,11 +192,11 @@ fun ChatStream(
             }
         }
         // A hold stops following as much as a drag does: the way back is offered either way.
-        AnimatedVisibility((!follow || hold) && !atBottom, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp), enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(tailFollow.detached && !atBottom, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp), enter = fadeIn(), exit = fadeOut()) {
             val c = Dsh.colors
             Box(Modifier.size(34.dp).elevated(CircleShape, c.borderL2).clip(CircleShape).background(c.floating)
                 .pressable({
-                    follow = true; hold = false
+                    tailFollow.onBackToBottom()
                     scope.launch {
                         val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
                         listState.animateScrollToItem(target, Int.MAX_VALUE / 2)
