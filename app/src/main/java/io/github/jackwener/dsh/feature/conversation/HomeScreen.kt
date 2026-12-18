@@ -289,6 +289,9 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
     val usage by vm.usage.collectAsStateWithLifecycle()
     var usageOpen by remember { mutableStateOf(false) }
     if (usageOpen) UsageSheet(usage, settings, remote = remote != null, onPrices = onPrices, onDismiss = { usageOpen = false })
+    // 审批审计 (M4/A-2): read-only ledger from the same session log; empty until a decision is made.
+    var auditOpen by remember { mutableStateOf(false) }
+    if (auditOpen) AuditSheet(conv.audit, onDismiss = { auditOpen = false })
     val cardShown = live.takeover != null || live.permission != null || live.approval != null || live.question != null
     // A summon can land just before the panel switches to its recent session (a new composer, so a new
     // VoiceInput): a request taken in the last moment is replayed on the new one.
@@ -325,6 +328,8 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
                 onTrajectory = if (conv.isEmpty) null else ({ vm.view.value = SessionView.Trajectory }),
                 onUsage = if (usage.usage.isEmpty) null else ({ usageOpen = true }),
                 usageSummary = if (usage.usage.isEmpty) null else usageSummary(usage),
+                onAudit = if (conv.audit.isEmpty()) null else ({ auditOpen = true }),
+                auditCount = conv.audit.size,
                 onAutomation = onAutomation,
                 // The folder picker browses this phone; a remote conversation starts in its host's directory (#51).
                 onWorkingDirectory = if (remote != null) null else ({

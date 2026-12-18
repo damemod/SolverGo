@@ -319,10 +319,34 @@ data class Conversation(
     val usage: Usage = Usage(),
     /** The conversation's working directory when it changed from the starting one (home), else null (#76). */
     val cwd: String? = null,
+    /** Local approval-ledger records for this session (M4/A-2), oldest first; never sent to the model. */
+    val audit: List<AuditEntry> = emptyList(),
 ) {
     val isEmpty get() = turns.isEmpty()
     fun tool(callId: String): Block.Tool? = turns.asSequence().flatMap { it.blocks }.filterIsInstance<Block.Tool>().firstOrNull { it.callId == callId }
 }
+
+/**
+ * One local `app/audit` ledger record, shown read-only (M4/A-2).
+ *
+ * Fields stay raw strings on purpose: [scope] and [result] gain new values when a new authorization
+ * surface lands (SAF, execution-point verdicts). The sheet maps known values to labels with a
+ * fallback showing the raw value, so a new scope is visible without a code change. The ledger never
+ * carries call arguments or the model's reason (ApprovalAudit's contract), so nothing sensitive is
+ * re-exposed here.
+ */
+data class AuditEntry(
+    val key: String,
+    val time: Long,
+    val tool: String,
+    val scope: String,
+    val result: String,
+    val preset: String,
+    val risk: String?,
+    val outward: Boolean?,
+    val stage: String?,
+    val callId: String?,
+)
 
 object Projector {
     private class TurnB(val key: String, var number: Int?, var start: Long) {
@@ -343,6 +367,9 @@ object Projector {
         var context = 0L
         var total = Usage()
         var cwd: String? = null
+        // M4/A-2: the local approval ledger is a sibling projection of the same log. Collected here
+        // in one pass, but never folded into a turn — an audit record is not a chat message.
+        val audit = mutableListOf<AuditEntry>()
         fun open(): TurnB? = turns.lastOrNull()?.takeIf { it.end == null }
         fun close(t: TurnB, time: Long, status: TurnStatus) {
             t.end = time; t.status = status
@@ -508,6 +535,18 @@ object Projector {
                     close(t, e.time, TurnStatus.Failed)
                 }
                 "app/stopped" -> open()?.let { close(it, e.time, TurnStatus.Stopped) }
+                "app/audit" -> audit += AuditEntry(
+                    key = "a${e.seq}",
+                    time = e.time,
+                    tool = d.s("tool") ?: "",
+                    scope = d.s("scope") ?: "",
+                    result = d.s("result") ?: "",
+                    preset = d.s("preset") ?: "",
+                    risk = d.s("risk"),
+                    outward = d.b("outward"),
+                    stage = d.s("stage"),
+                    callId = d.s("callId"),
+                )
                 "app/notice" -> {
                     // The failure it follows is not final: the turn stays open until the continuation (or a stop).
                     val kind = d.s("kind")
@@ -522,7 +561,7 @@ object Projector {
         }
         if (!running) open()?.let { t -> close(t, events.lastOrNull()?.time ?: t.start, TurnStatus.Stopped) }
         turns += pendingCommands
-        return Conversation(turns.map { it.build() }, todos, context, total, cwd)
+        return Conversation(turns.map { it.build() }, todos, context, total, cwd, audit.toList())
     }
 
     // ---- trajectory projection (port of dsh ui-trajectory, phone subset) -----------------------

@@ -1094,6 +1094,21 @@
     <string name="lineage_open_source">Открыть исходный</string>
     <string name="lineage_newer">У этого диалога есть более новая версия</string>
     <string name="lineage_open_newer">Открыть новую версию</string>
+    <!-- M4/A-2: read-only approval audit ledger -->
+    <string name="audit_cmd">Журнал разрешений</string>
+    <string name="audit_cmd_desc">%1$d разрешений в этом разговоре</string>
+    <string name="audit_sheet_title">Журнал аудита разрешений</string>
+    <string name="audit_empty">Разрешений пока нет.</string>
+    <string name="audit_result_allowed_once">Разрешено один раз</string>
+    <string name="audit_result_allow_session">Всегда разрешено</string>
+    <string name="audit_result_rejected">Отклонено</string>
+    <string name="audit_scope_unattended">Автономное правило</string>
+    <string name="audit_scope_preset">Режим доступа</string>
+    <string name="audit_scope_session_grant">Разрешение сессии</string>
+    <string name="audit_scope_card">Подтверждение карточкой</string>
+    <string name="audit_preset">режим %1$s</string>
+    <string name="audit_risk">риск %1$s</string>
+    <string name="audit_outward">передача вовне</string>
     <!-- #91: session usage and cost estimate -->
     <string name="usage_cmd">Расход</string>
     <string name="usage_cmd_desc">%1$s токенов в этом разговоре</string>

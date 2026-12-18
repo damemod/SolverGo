@@ -1,0 +1,107 @@
+package io.github.jackwener.dsh.feature.conversation
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import io.github.jackwener.dsh.R
+import io.github.jackwener.dsh.core.designsystem.Dsh
+import io.github.jackwener.dsh.core.designsystem.DshType
+import io.github.jackwener.dsh.core.designsystem.Fmt
+import io.github.jackwener.dsh.core.designsystem.Radius
+import io.github.jackwener.dsh.core.designsystem.SettingsCard
+import io.github.jackwener.dsh.core.designsystem.Tag
+import io.github.jackwener.dsh.core.designsystem.Tone
+import io.github.jackwener.dsh.core.session.ApprovalAudit
+import io.github.jackwener.dsh.core.session.AuditEntry
+
+/**
+ * M4/A-2: read-only view of the session's local approval ledger.
+ *
+ * The ledger is append-only on-device evidence (ApprovalAudit); it never carries call arguments or
+ * the model's reason, so nothing sensitive is re-exposed here. New [scope]/[result] values from a
+ * future authorization surface (SAF, execution-point verdicts) fall back to the raw value instead
+ * of needing a code change — the sheet stays honest about what was recorded.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AuditSheet(audit: List<AuditEntry>, onDismiss: () -> Unit) {
+    val c = Dsh.colors
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismiss, sheetState = sheet, containerColor = c.bgLayer2,
+        shape = Radius.panel.copy(bottomStart = CornerSize(0.dp), bottomEnd = CornerSize(0.dp)),
+        scrimColor = c.scrim, tonalElevation = 0.dp) {
+        Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp)
+            .navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.audit_sheet_title), style = DshType.s14m, color = c.labelPrimary)
+            if (audit.isEmpty()) {
+                Text(stringResource(R.string.audit_empty), style = DshType.xs13, color = c.labelTertiary)
+                return@Column
+            }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(audit.asReversed(), key = { it.key }) { entry -> AuditRow(entry) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun resultLabel(result: String): String = when (result) {
+    ApprovalAudit.RESULT_ALLOWED_ONCE -> stringResource(R.string.audit_result_allowed_once)
+    ApprovalAudit.RESULT_ALLOW_SESSION -> stringResource(R.string.audit_result_allow_session)
+    ApprovalAudit.RESULT_REJECTED -> stringResource(R.string.audit_result_rejected)
+    else -> result
+}
+
+@Composable
+private fun scopeLabel(scope: String): String = when (scope) {
+    ApprovalAudit.SCOPE_UNATTENDED -> stringResource(R.string.audit_scope_unattended)
+    ApprovalAudit.SCOPE_PRESET -> stringResource(R.string.audit_scope_preset)
+    ApprovalAudit.SCOPE_SESSION_GRANT -> stringResource(R.string.audit_scope_session_grant)
+    ApprovalAudit.SCOPE_CARD -> stringResource(R.string.audit_scope_card)
+    else -> scope
+}
+
+@Composable
+private fun AuditRow(entry: AuditEntry) {
+    val c = Dsh.colors
+    val resultTone = when (entry.result) {
+        ApprovalAudit.RESULT_REJECTED -> Tone.Error
+        ApprovalAudit.RESULT_ALLOWED_ONCE, ApprovalAudit.RESULT_ALLOW_SESSION -> Tone.Success
+        else -> Tone.Neutral
+    }
+    SettingsCard {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(entry.tool, style = DshType.s14m, color = c.labelPrimary, modifier = Modifier.weight(1f))
+                Tag(resultLabel(entry.result), tone = resultTone)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Tag(scopeLabel(entry.scope), tone = Tone.Info)
+                Tag(stringResource(R.string.audit_preset, entry.preset))
+                entry.risk?.let { Tag(stringResource(R.string.audit_risk, it), tone = Tone.Warn) }
+                if (entry.outward == true) Tag(stringResource(R.string.audit_outward), tone = Tone.Warn)
+            }
+            Text(Fmt.clock(entry.time), style = DshType.mono11, color = c.labelTertiary)
+        }
+    }
+}

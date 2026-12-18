@@ -1096,6 +1096,21 @@
     <string name="lineage_open_source">Open the original</string>
     <string name="lineage_newer">This conversation has a newer version</string>
     <string name="lineage_open_newer">Open the newer version</string>
+    <!-- M4/A-2: read-only approval audit ledger -->
+    <string name="audit_cmd">Audit log</string>
+    <string name="audit_cmd_desc">%1$d approvals in this conversation</string>
+    <string name="audit_sheet_title">Approval audit log</string>
+    <string name="audit_empty">No approvals recorded yet.</string>
+    <string name="audit_result_allowed_once">Allowed once</string>
+    <string name="audit_result_allow_session">Always allowed</string>
+    <string name="audit_result_rejected">Rejected</string>
+    <string name="audit_scope_unattended">Unattended rule</string>
+    <string name="audit_scope_preset">Preset</string>
+    <string name="audit_scope_session_grant">Session grant</string>
+    <string name="audit_scope_card">Card approval</string>
+    <string name="audit_preset">mode %1$s</string>
+    <string name="audit_risk">risk %1$s</string>
+    <string name="audit_outward">outward</string>
     <!-- #91: session usage and cost estimate -->
     <string name="usage_cmd">Usage</string>
     <string name="usage_cmd_desc">%1$s tokens in this conversation</string>

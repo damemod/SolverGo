@@ -230,6 +230,9 @@ data class ComposerActions(
     /** 用量 (#91): opens the conversation's usage sheet; [usageSummary] is its line in the menu. */
     val onUsage: (() -> Unit)? = null,
     val usageSummary: String? = null,
+    /** 审批审计 (M4/A-2): opens the session's read-only approval ledger. */
+    val onAudit: (() -> Unit)? = null,
+    val auditCount: Int = 0,
 )
 
 /**
@@ -362,6 +365,8 @@ fun Composer(
         actions.onNewSession?.let { add(ComposerCommand("new", stringResource(R.string.new_session), R.drawable.dsw_new_chat_outline, run = it)) }
         actions.onTrajectory?.let { add(ComposerCommand("trajectory", stringResource(R.string.view_trajectory), R.drawable.dsw_inspect_outline, stringResource(R.string.cmd_trajectory_desc), run = it)) }
         actions.onUsage?.let { add(ComposerCommand("usage", stringResource(R.string.usage_cmd), R.drawable.dsw_gauge_outline, actions.usageSummary, run = it)) }
+        actions.onAudit?.let { add(ComposerCommand("audit", stringResource(R.string.audit_cmd), R.drawable.dsw_shield_outline,
+            stringResource(R.string.audit_cmd_desc, actions.auditCount), run = it)) }
         actions.onWorkingDirectory?.let { add(ComposerCommand("cwd", stringResource(R.string.workdir_cmd), R.drawable.dsw_folder_open_outline,
             stringResource(R.string.workdir_cmd_desc, actions.workingDirectory ?: "~"), run = it)) }
         actions.onAutomation?.let { add(ComposerCommand("automation", stringResource(R.string.automation), R.drawable.dsw_clock_outline, run = it)) }

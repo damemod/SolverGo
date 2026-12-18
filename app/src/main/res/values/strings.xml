@@ -1097,6 +1097,21 @@
     <string name="lineage_open_source">查看原对话</string>
     <string name="lineage_newer">这个对话有更新的版本</string>
     <string name="lineage_open_newer">查看新版本</string>
+    <!-- M4/A-2: read-only approval audit ledger -->
+    <string name="audit_cmd">审批记录</string>
+    <string name="audit_cmd_desc">本对话 %1$d 条审批</string>
+    <string name="audit_sheet_title">审批审计记录</string>
+    <string name="audit_empty">还没有审批记录。</string>
+    <string name="audit_result_allowed_once">允许一次</string>
+    <string name="audit_result_allow_session">始终允许</string>
+    <string name="audit_result_rejected">已拒绝</string>
+    <string name="audit_scope_unattended">无人值守规则</string>
+    <string name="audit_scope_preset">权限模式</string>
+    <string name="audit_scope_session_grant">会话授权</string>
+    <string name="audit_scope_card">弹卡批准</string>
+    <string name="audit_preset">模式 %1$s</string>
+    <string name="audit_risk">风险 %1$s</string>
+    <string name="audit_outward">外传</string>
     <!-- #91: session usage and cost estimate -->
     <string name="usage_cmd">用量</string>
     <string name="usage_cmd_desc">本对话 %1$s Token</string>
