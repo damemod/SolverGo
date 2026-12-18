@@ -113,6 +113,8 @@ class SessionStore @Inject constructor(
     private val states = ConcurrentHashMap<String, MutableStateFlow<SessionLive>>()
     private val loadLock = Mutex()
     private val approvals = ConcurrentHashMap<String, CompletableDeferred<ApprovalOutcome>>()
+    /** F-2 / G-1: allowed-once 并发消费状态机；判定与 deferred 兑现分离，见 [ApprovalUnitTable]。 */
+    private val approvalUnits = ApprovalUnitTable()
     private val questions = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
     private val permissions = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val takeovers = ConcurrentHashMap<String, CompletableDeferred<TakeoverAnswer>>()
@@ -758,7 +760,10 @@ class SessionStore @Inject constructor(
     private suspend fun cancelPending(hostId: String?) {
         // Only the cards of that runtime's conversations (#51: another runtime's runs go on).
         val own = states.values.map { it.value }.filter { it.hostId == hostId }
+        // F-2 / G-1: followers hold no card but still await their own deferred. Invalidate their
+        // units so every pending member is rejected (fail-closed), not just the visible leader.
         own.forEach { s ->
+            approvalUnits.invalidate(s.sessionId).forEach { (rk, ro) -> approvals[rk]?.complete(ro) }
             s.approvals.forEach { approvals[it.requestKey]?.complete(ApprovalOutcome.Reject) }
             s.questions.forEach { questions[it.requestKey]?.completeExceptionally(JsonRpcException(-32000, "cancelled")) }
             s.permissions.forEach { permissions[it.requestKey]?.complete(false) }
@@ -1253,34 +1258,76 @@ class SessionStore @Inject constructor(
         val key = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<ApprovalOutcome>()
         approvals[key] = deferred
-        // A read/sensitive, non-outward approval may be answered from the notification's two buttons:
-        // those are the cases whose consequence is reversible and whose context (command, path, amount)
-        // is not the thing being decided. Anything else keeps its full card — the notification carries
-        // no room for that context, and a one-tap allow on a write, a dangerous action or an egress is
-        // exactly the mistake the card exists to prevent.
-        val quickAnswer = if (NotificationApproval.allowsQuickAnswer(risk, outward)) key else null
-        val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, risk != Risk.dangerous), key, approvals, deferred) {
-            if (!AppVisibility.isForeground) announceWaiting(
-                sessionId, context.getString(R.string.notif_approval_title),
-                context.getString(R.string.notif_approval_text, tool), requestKey = quickAnswer)
+        // F-2 / G-1: merge only calls that are provably one user decision. approval/request carries no
+        // batch id (params: sessionId/toolName/callId/reason), so scopeKey binds the tool and its exact
+        // arguments. Different arguments, dangerous tools, outward calls and missing args each keep
+        // their own card — merging by tool name alone would pass a second call the user never saw
+        // (fail-open). Each request still owns its deferred; the unit only carries the verdict.
+        val unitEligible = risk != Risk.dangerous && !outward && args != null
+        val scopeKey = if (unitEligible) "$tool\n$args" else key
+        val arrival = approvalUnits.arrive(sessionId, scopeKey, key, unitEligible)
+
+        // Every member records its own decision in the ledger; the unit only decides where it came from.
+        suspend fun settle(outcome: ApprovalOutcome): String {
+            android.util.Log.i(TAG, "approval $tool answered $outcome; preset now ${flowOf(sessionId).value.preset.id}")
+            return when (outcome) {
+                ApprovalOutcome.AllowOnce -> {
+                    audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, flowOf(sessionId).value.preset.id)
+                    "allowed-once"
+                }
+                ApprovalOutcome.AllowSession -> {
+                    // A persistent grant must have its ledger entry: if the audit write failed, degrade
+                    // to a one-off allow instead of leaving an untraceable "always allow" grant. The
+                    // current call is still allowed (no -32603); only persistence is withheld.
+                    val recorded = audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOW_SESSION, risk, outward, flowOf(sessionId).value.preset.id)
+                    if (recorded) sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool)
+                    "allowed-once"
+                }
+                ApprovalOutcome.Reject -> {
+                    audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_REJECTED, risk, outward, flowOf(sessionId).value.preset.id)
+                    "rejected"
+                }
+            }
         }
-        android.util.Log.i(TAG, "approval $tool answered $outcome; preset now ${flowOf(sessionId).value.preset.id}")
-        return when (outcome) {
-            ApprovalOutcome.AllowOnce -> {
-                audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, flowOf(sessionId).value.preset.id)
-                "allowed-once"
+
+        when (arrival) {
+            is ApprovalUnitTable.Arrival.Leader -> {
+                // A read/sensitive, non-outward approval may be answered from the notification's two buttons:
+                // those are the cases whose consequence is reversible and whose context (command, path, amount)
+                // is not the thing being decided. Anything else keeps its full card — the notification carries
+                // no room for that context, and a one-tap allow on a write, a dangerous action or an egress is
+                // exactly the mistake the card exists to prevent.
+                val quickAnswer = if (NotificationApproval.allowsQuickAnswer(risk, outward)) key else null
+                try {
+                    val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, risk != Risk.dangerous), key, approvals, deferred) {
+                        if (!AppVisibility.isForeground) announceWaiting(
+                            sessionId, context.getString(R.string.notif_approval_title),
+                            context.getString(R.string.notif_approval_text, tool), requestKey = quickAnswer)
+                    }
+                    // Publish the single decision to every follower; each completes its own deferred.
+                    approvalUnits.decide(key, outcome).forEach { (fk, fo) -> approvals[fk]?.complete(fo) }
+                    return settle(outcome)
+                } finally {
+                    // Leader gone before deciding (cancel / engine loss): reject every follower, no hang.
+                    approvalUnits.depart(key).forEach { (rk, ro) -> approvals[rk]?.complete(ro) }
+                    approvals.remove(key)
+                }
             }
-            ApprovalOutcome.AllowSession -> {
-                // A persistent grant must have its ledger entry: if the audit write failed, degrade
-                // to a one-off allow instead of leaving an untraceable "always allow" grant. The
-                // current call is still allowed (no -32603); only persistence is withheld.
-                val recorded = audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOW_SESSION, risk, outward, flowOf(sessionId).value.preset.id)
-                if (recorded) sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool)
-                "allowed-once"
+            is ApprovalUnitTable.Arrival.Follower -> {
+                // No new card, no FIFO slot: wait for the leader's broadcast on this request's own deferred.
+                try {
+                    return settle(deferred.await())
+                } finally {
+                    approvalUnits.depart(key)
+                    approvals.remove(key)
+                }
             }
-            ApprovalOutcome.Reject -> {
-                audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_REJECTED, risk, outward, flowOf(sessionId).value.preset.id)
-                "rejected"
+            is ApprovalUnitTable.Arrival.Decided -> {
+                // The unit was already decided while this request registered; no second card.
+                deferred.complete(arrival.outcome)
+                approvalUnits.depart(key)
+                approvals.remove(key)
+                return settle(arrival.outcome)
             }
         }
     }
