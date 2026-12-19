@@ -1165,4 +1165,13 @@
     <string name="saf_grant_session">Этот сеанс</string>
     <string name="saf_grant_global">Глобально (постоянно)</string>
     <string name="saf_grant_pick">Выбрать папку и разрешить</string>
+    <string name="approval_scope_note">«Разрешить всегда» действует только для %1$s в этом диалоге в течение %2$d мин; отменить можно в любой момент.</string>
+    <string name="grants_cmd">Список разрешений</string>
+    <string name="grants_cmd_desc">Разрешений в этом диалоге: %1$d</string>
+    <string name="grants_sheet_title">Разрешения диалога</string>
+    <string name="grants_empty">Разрешений пока нет.</string>
+    <string name="grants_revoke">Отменить</string>
+    <string name="grants_revoke_all">Отменить все</string>
+    <string name="grants_until">до %1$s</string>
+    <string name="grants_scope_any">все ресурсы инструмента</string>
 </resources>

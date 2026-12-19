@@ -1,0 +1,13 @@
+--- a/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js
++++ b/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js
+@@ -382,7 +382,9 @@
+ 				sessionId: request.agent.session.id,
+ 				toolName: request.toolName,
+ 				...request.callId === void 0 ? {} : { callId: request.callId },
+-				...request.reason === void 0 ? {} : { reason: request.reason }
++				...request.reason === void 0 ? {} : { reason: request.reason },
++				// DSH-Android (js patch 27): carry the arguments digest the host computed for this call, so the host can refuse arguments changed after approval.
++				...request.argsDigest === void 0 ? {} : { argsDigest: request.argsDigest }
+ 			};
+ 			const signal = request.signal === void 0 ? this.lifetime.signal : AbortSignal.any([request.signal, this.lifetime.signal]);
+ 			const result = await this.transport.request("approval/request", params, signal);

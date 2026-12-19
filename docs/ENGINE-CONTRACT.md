@@ -275,10 +275,14 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   default, which then becomes its own; the composer says so before the next message.
 - `android/session/mode { sessionId, mode: null | SessionMode }` → `{}` (plugin-mode, through patch 10; §2.5). **The app
   sends it right after `android/session/permission`, before each `session/prompt`** (also after a resume).
-- handles server requests `approval/request` `{ sessionId, toolName, callId?, reason? }` (answer `allowed-once |
+- handles server requests `approval/request` `{ sessionId, toolName, callId?, reason?, argsDigest? }` (answer `allowed-once |
   rejected | cancelled`) and `user-question/ask` `{ requestId, sessionId, questions }` (`ask_user_question` tool, plan
   mode; `user-question.cancelled { requestId }` withdraws one); consumes `session.event` / `session.status`
-  notifications. Both requests come from a conversation's root Agent only: dsh pins a subagent's approval policy to
+  notifications. plugin-guard adds `argsDigest` (canonical-JSON SHA-256 of the call's arguments) and patch 27
+  forwards it; the app binds `(sessionId, callId) → (tool, digest, engine generation)` on every allowed decision and
+  `capability/invoke` must carry the same digest or it is refused with `approval_mismatch`. Direct rule steps (no
+  approval chain) carry no binding and pass. Both requests come from a conversation's root Agent only: dsh pins a
+  subagent's approval policy to
   `never` (a call that needs approval is refused in the engine and the subagent reports it to its parent) and refuses
   its questions (js/test/sdk-requests.test.mjs).
 - Approval friction (plugin-guard, before anything reaches the app): read-only shell commands (`ls`, `cat`, `grep`,

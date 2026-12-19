@@ -1168,4 +1168,13 @@
     <string name="saf_grant_session">本会话</string>
     <string name="saf_grant_global">全局（持久）</string>
     <string name="saf_grant_pick">选择文件夹并授权</string>
+    <string name="approval_scope_note">始终允许仅覆盖本对话的 %1$s，%2$d 分钟内有效，可随时撤销。</string>
+    <string name="grants_cmd">授权列表</string>
+    <string name="grants_cmd_desc">本对话 %1$d 项始终允许</string>
+    <string name="grants_sheet_title">本对话的范围授权</string>
+    <string name="grants_empty">还没有范围授权。</string>
+    <string name="grants_revoke">撤销</string>
+    <string name="grants_revoke_all">全部撤销</string>
+    <string name="grants_until">到期 %1$s</string>
+    <string name="grants_scope_any">该工具的全部资源</string>
 </resources>

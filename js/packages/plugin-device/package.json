@@ -9,9 +9,10 @@
   "exports": {
     ".": "./index.js",
     "./bridge": "./bridge.js",
+    "./args-digest": "./args-digest.js",
     "./package.json": "./package.json"
   },
-  "files": ["index.js", "bridge.js", "invisible-text.js", "package.json"],
+  "files": ["index.js", "bridge.js", "invisible-text.js", "args-digest.js", "package.json"],
   "engines": {
     "dsh": "0.2.2-rc.5"
   }

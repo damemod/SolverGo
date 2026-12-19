@@ -206,7 +206,8 @@ class CapabilityHub @Inject constructor(
             val preset = if (ruleId != null) "rule" else runCatching { sessions.get().state(sessionId).value.preset.id }.getOrDefault("")
             val verdict = when {
                 result.ok -> io.github.jackwener.dsh.core.session.ApprovalAudit.EXEC_OK
-                result.errorCode == "not_authorized" -> io.github.jackwener.dsh.core.session.ApprovalAudit.EXEC_DENIED
+                result.errorCode == "not_authorized" || result.errorCode == "approval_mismatch" ->
+                    io.github.jackwener.dsh.core.session.ApprovalAudit.EXEC_DENIED
                 else -> io.github.jackwener.dsh.core.session.ApprovalAudit.EXEC_ERROR
             }
             runCatching { sessions.get().auditExecution(sessionId, name, callId, verdict, source, ruleId?.toString(), preset) }
@@ -234,6 +235,14 @@ class CapabilityHub @Inject constructor(
                 "tool_not_authorized: '$name' is not in this automation's approved tool list.")
         }
         val unattended = ruleId != null
+        // refuse a bridge call whose approval-bound arguments differ from what the user approved.
+        // Checked before any tool body runs; rule steps (no approval chain) have no binding and pass.
+        if (viaEngine && ruleId == null) {
+            val digest = params["argsDigest"]?.jsonPrimitive?.contentOrNull
+            sessions.get().verifyApproval(sessionId, callId, name, digest)?.let { reason ->
+                return ToolResult.error("approval_mismatch", reason)
+            }
+        }
         val requested = params["timeoutMs"]?.jsonPrimitive?.longOrNull?.takeIf { it > 0 }
         // Bridge calls carry the engine's timeout; rule steps (no engine) may wait longer for an unlock.
         val budget = requested ?: if (sessionId.isEmpty() || unattended && tool.needsUnlock) UNATTENDED_UNLOCK_WAIT_MS else tool.descriptor.timeoutMs

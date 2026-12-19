@@ -127,6 +127,14 @@ open class ConversationController(
     val lineage: StateFlow<io.github.jackwener.dsh.core.session.Lineage> = sessionId.flatMapLatest { id -> store.lineage(id) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, io.github.jackwener.dsh.core.session.Lineage())
 
+    /** active scope grants of this conversation (授权列表); re-read on every grant change. */
+    val grants: StateFlow<List<io.github.jackwener.dsh.core.session.ScopeGrants.Grant>> =
+        combine(sessionId, store.grantsRevision) { id, _ -> store.activeGrants(id) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun revokeGrant(scope: io.github.jackwener.dsh.core.session.ScopeKey) = store.revokeGrant(sessionId.value, scope)
+    fun revokeAllGrants() = store.revokeAllGrants(sessionId.value)
+
     val view = MutableStateFlow(SessionView.Chat)
     /** Trajectory record to scroll to and inspect (set by a tool row's 查看 pill). */
     val focusRecord = MutableStateFlow<String?>(null)

@@ -121,6 +121,12 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
         }
         if (!summary.isNullOrBlank()) Text(summary, style = DshType.xs13, color = c.labelSecondary)
         if (!shownArgs.isNullOrBlank() && shownArgs != "{}") Text(prettyJson(shownArgs).take(1500), style = DshType.mono13, color = c.labelTertiary)
+        // say what "始终允许" would cover here, so the grant is never a blind whole-tool switch.
+        a.scope?.let { scope ->
+            val label = if (scope.resource == io.github.jackwener.dsh.core.session.ScopeKey.ANY)
+                stringResource(R.string.grants_scope_any) else scope.resource
+            Text(stringResource(R.string.approval_scope_note, label, a.scopeTtlMinutes), style = DshType.xs13, color = c.labelSecondary)
+        }
         if (a.risk == Risk.dangerous) Text(stringResource(R.string.approval_dangerous_note), style = DshType.xs13, color = c.labelSecondary)
     }) {
         DButton(stringResource(R.string.reject), { answered = true; onAnswer(ApprovalOutcome.Reject) }, variant = BtnVariant.Outline, enabled = !answered)

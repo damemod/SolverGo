@@ -289,6 +289,10 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
     // 审批审计 (M4/A-2): read-only ledger from the same session log; empty until a decision is made.
     var auditOpen by remember { mutableStateOf(false) }
     if (auditOpen) AuditSheet(conv.audit, onDismiss = { auditOpen = false })
+    // 授权列表: the conversation's active scope grants, with immediate revoke.
+    val grants by vm.grants.collectAsStateWithLifecycle()
+    var grantsOpen by remember { mutableStateOf(false) }
+    if (grantsOpen) GrantsSheet(grants, onRevoke = vm::revokeGrant, onRevokeAll = vm::revokeAllGrants, onDismiss = { grantsOpen = false })
     val cardShown = live.takeover != null || live.permission != null || live.approval != null || live.question != null
     // A summon can land just before the panel switches to its recent session (a new composer, so a new
     // VoiceInput): a request taken in the last moment is replayed on the new one.
@@ -329,6 +333,8 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
                 usageSummary = if (usage.usage.isEmpty) null else usageSummary(usage),
                 onAudit = if (conv.audit.isEmpty()) null else ({ auditOpen = true }),
                 auditCount = conv.audit.size,
+                onGrants = ({ grantsOpen = true }),
+                grantCount = grants.size,
                 onAutomation = onAutomation,
                 // The folder picker browses this phone; a remote conversation starts in its host's directory (#51).
                 onWorkingDirectory = if (remote != null) null else ({

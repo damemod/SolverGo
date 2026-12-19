@@ -15,6 +15,7 @@
 import { EventEmitter } from 'node:events'
 import { BridgePeer } from './bridge.js'
 import { stripInvisible } from './invisible-text.js'
+import { argsDigest } from './args-digest.js'
 
 export const name = 'android-device'
 export const inject = ['tools']
@@ -199,6 +200,7 @@ export function apply(ctx, config = {}) {
           callId,
           tool: d.name,
           args: args ?? {},
+          argsDigest: argsDigest(args),
           timeoutMs: d.timeoutMs,
         }, { signal: exec.signal, timeoutMs: d.timeoutMs + BRIDGE_GRACE_MS })
       } catch (error) {
