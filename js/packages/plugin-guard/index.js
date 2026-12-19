@@ -38,6 +38,7 @@ import { setupSessionModel } from './session-model.js'
 import { listEngineModels } from './engine-models.js'
 import { setupSessionFork } from './session-fork.js'
 import { setupObservations } from './observations.js'
+import { argsDigest } from './args-digest.js'
 
 export { checkCommand, isReadOnlyCommand, refusalText } from './hardline.js'
 
@@ -439,6 +440,9 @@ export function apply(ctx, config = {}) {
       agent: exec.agent,
       toolName: exec.name,
       callId: exec.callId,
+      // the arguments digest this approval is for; the app binds it to (session, callId) and
+      // refuses a bridge call whose digest differs (arguments changed after approval).
+      argsDigest: argsDigest(exec.arguments),
       ...reason === undefined ? {} : { reason },
       ...ask.displayReason === undefined ? {} : { displayReason: ask.displayReason },
       signal: exec.signal,

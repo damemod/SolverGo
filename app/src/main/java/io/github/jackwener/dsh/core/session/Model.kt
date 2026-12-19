@@ -17,6 +17,13 @@ data class PendingApproval(
     val risk: Risk,
     /** dsh shows 始终允许 only when the host offers it; we offer a per-session grant except for dangerous tools. */
     val canAlwaysAllow: Boolean,
+    /**
+     * what "始终允许" would cover here — the scope (tool + resource derived from this call's
+     * arguments) and its TTL; null when no scope grant can be offered (arguments unknown).
+     */
+    val scope: ScopeKey? = null,
+    /** TTL in minutes of the offered grant (display only; the store applies the same default). */
+    val scopeTtlMinutes: Int = (ScopeGrants.DEFAULT_TTL_MS / 60_000L).toInt(),
 )
 
 data class PendingQuestion(

@@ -130,7 +130,39 @@ class SessionStore @Inject constructor(
      * non-app prompt on an idle or network-waiting session, 重试) or stops the run.
      */
     private val autoContinued = ConcurrentHashMap.newKeySet<String>()
-    private val sessionGrants = ConcurrentHashMap<String, MutableSet<String>>()
+    /** 范围授权（工具 + 资源，带 TTL / 可撤销）；见 [ScopeGrants] / [ScopeKey]。 */
+    private val sessionGrants = ScopeGrants()
+    /** 审批→执行绑定（工具 + 参数摘要 + 引擎 generation）；见 [ApprovalBindings]。 */
+    private val bindings = ApprovalBindings()
+    /** 授权集合变动（发放/撤销/过期）时递增，界面据此重读 [activeGrants]。 */
+    private val _grantsRevision = MutableStateFlow(0)
+    val grantsRevision: StateFlow<Int> = _grantsRevision
+    private val externalRoot: String get() = Environment.getExternalStorageDirectory().canonicalPath
+
+    /**
+     * the session's active scope grants for display (授权列表). Recomputed when the UI asks;
+     * [grantsRevision] signals when to ask again.
+     */
+    fun activeGrants(sessionId: String): List<ScopeGrants.Grant> = sessionGrants.active(sessionId)
+
+    /** the user revokes one scope grant mid-session; the next matching call shows a card again. */
+    fun revokeGrant(sessionId: String, scope: ScopeKey) {
+        if (sessionGrants.revoke(sessionId, scope)) _grantsRevision.update { it + 1 }
+    }
+
+    /** revoke every grant of this session. */
+    fun revokeAllGrants(sessionId: String) {
+        if (sessionGrants.revokeSession(sessionId) > 0) _grantsRevision.update { it + 1 }
+    }
+
+    /**
+     * a SAF root was revoked (user action, TTL expiry or system reconcile). Every path-scoped
+     * grant whose target lies under that root is dropped across all sessions, so a revoked folder
+     * is never re-entered on an old "always allow". Called from [SafRootsStore.onRevoked].
+     */
+    private fun onSafRootRevoked(root: String) {
+        if (sessionGrants.revokeUnder(root) > 0) _grantsRevision.update { it + 1 }
+    }
     /** sessionId -> engine generation it was last resumed/created in. */
     private val resumedIn = ConcurrentHashMap<String, Int>()
     /** 工作目录 chosen for conversations that have not reached the engine yet (#76); sent before their first prompt. */
@@ -176,6 +208,8 @@ class SessionStore @Inject constructor(
     }
 
     init {
+        // SAF 根撤销（含过期/对账）时，同步撤销所有落在那棵根下的路径范围授权。
+        safRootsStore.get().onRevoked(::onSafRootRevoked)
         // Rows still marked running belong to a previous app process (both processes died): the
         // turn is gone, so show it as interrupted with 继续 rather than silently idle.
         scope.launch {
@@ -970,6 +1004,9 @@ class SessionStore @Inject constructor(
             deletedIds += id
             // 会话删除即清理该会话的私有 SAF 根（Session/Turn），全局根不动。
             safRootsStore.get().revokeSession(id)
+            sessionGrants.revokeSession(id)
+            bindings.forgetSession(id)
+            if (id == sessionId) _grantsRevision.update { it + 1 }
             dao.delete(id); dao.deleteEvents(id); states.remove(id)
             resumedIn.remove(id); logSeqs.forget(id)
         }
@@ -1252,10 +1289,18 @@ class SessionStore @Inject constructor(
             android.util.Log.w(TAG, "audit write failed for $tool/$sessionId", t)
             false
         }
+        // every allowed decision carries the arguments digest the engine approved (when the
+        // engine sends one), so the execution point can refuse a call whose arguments differ.
+        fun bindApproved() {
+            val cid = callId ?: return
+            val gen = engineOf(flowOf(sessionId).value.hostId).generation
+            bindings.expect(sessionId, cid, tool, p.s("argsDigest"), gen, System.currentTimeMillis())
+        }
         if (ruleId != null) {
             // Unattended: never prompt; allow only what the rule's owner approved.
             val spec = rules.get(ruleId)?.let { RpcJson.decodeFromString(RuleSpec.serializer(), it.specJson) }
             val allowed = spec != null && tool in spec.allowedTools
+            if (allowed) bindApproved()
             audit(ApprovalAudit.SCOPE_UNATTENDED, if (allowed) ApprovalAudit.RESULT_ALLOWED_ONCE else ApprovalAudit.RESULT_REJECTED, null, null, ruleId.toString(),
                 source = ApprovalAudit.SOURCE_RULE_AGENT, ruleId = ruleId.toString())
             return if (allowed) "allowed-once" else "rejected"
@@ -1265,6 +1310,8 @@ class SessionStore @Inject constructor(
         // P0′-SEC T0-3: arguments are needed to classify outward egress (e.g. file_write to shared storage).
         val args = callArguments(sessionId, p.s("sessionId"), callId)
         val outward = isOutward(tool, args)
+        // the scope the user would be granting — tool + resource derived from the call's own arguments.
+        val scope = ScopeKey.derive(tool, args, externalRoot)
         android.util.Log.i(TAG, "approval $tool (risk $risk, outward $outward) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
         when (live.preset) {
             PermissionPreset.ReadOnly -> {
@@ -1277,18 +1324,22 @@ class SessionStore @Inject constructor(
             // user and the risk classification is meaningless.
             PermissionPreset.Full -> if (!outward && risk != Risk.dangerous) {
                 audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
+                bindApproved()
                 return "allowed-once"
             }
             // P0′-SEC T0-3: Ask also confirms outward egress; only pure on-device reads auto-pass.
             PermissionPreset.Ask -> if (!outward && (risk == Risk.sensitive || risk == Risk.read)) {
                 audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
+                bindApproved()
                 return "allowed-once"
             }
         }
-        // A dangerous tool is never covered by a per-session "always allow" (two-stage delete relies on
-        // this). Outward tools ARE: the user decides that risk by tapping "always allow" on the card.
-        if (risk != Risk.dangerous && sessionGrants[sessionId]?.contains(tool) == true) {
+        // a grant covers one scope (tool + the resource its arguments name), never a whole tool.
+        // A different path / recipient / command asks again. Dangerous tools are never covered
+        // (two-stage delete relies on this); outward tools ARE — the user decides that by the grant.
+        if (risk != Risk.dangerous && sessionGrants.allows(sessionId, scope) != null) {
             audit(ApprovalAudit.SCOPE_SESSION_GRANT, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
+            bindApproved()
             return "allowed-once"
         }
         val key = UUID.randomUUID().toString()
@@ -1309,14 +1360,16 @@ class SessionStore @Inject constructor(
             return when (outcome) {
                 ApprovalOutcome.AllowOnce -> {
                     audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, flowOf(sessionId).value.preset.id)
+                    bindApproved()
                     "allowed-once"
                 }
                 ApprovalOutcome.AllowSession -> {
                     // A persistent grant must have its ledger entry: if the audit write failed, degrade
                     // to a one-off allow instead of leaving an untraceable "always allow" grant. The
-                    // current call is still allowed (no -32603); only persistence is withheld.
+                    // current call is still allowed (no -32603); only the grant is withheld.
                     val recorded = audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOW_SESSION, risk, outward, flowOf(sessionId).value.preset.id)
-                    if (recorded) sessionGrants.getOrPut(sessionId) { ConcurrentHashMap.newKeySet() }.add(tool)
+                    if (recorded) sessionGrants.grant(sessionId, scope).also { _grantsRevision.update { it + 1 } }
+                    bindApproved()
                     "allowed-once"
                 }
                 ApprovalOutcome.Reject -> {
@@ -1335,7 +1388,9 @@ class SessionStore @Inject constructor(
                 // exactly the mistake the card exists to prevent.
                 val quickAnswer = if (NotificationApproval.allowsQuickAnswer(risk, outward)) key else null
                 try {
-                    val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, risk != Risk.dangerous), key, approvals, deferred) {
+                    val canAlways = risk != Risk.dangerous && args != null
+                    val shownScope = if (canAlways) scope else null
+                    val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, canAlways, shownScope), key, approvals, deferred) {
                         if (!AppVisibility.isForeground) announceWaiting(
                             sessionId, context.getString(R.string.notif_approval_title),
                             context.getString(R.string.notif_approval_text, tool), requestKey = quickAnswer)
@@ -1421,6 +1476,17 @@ class SessionStore @Inject constructor(
     }
 
     fun answerApproval(requestKey: String, outcome: ApprovalOutcome) { approvals[requestKey]?.complete(outcome) }
+
+    /**
+     * execution-point check of the approval binding for a device-tool call. Returns an error
+     * string when the call differs from what the user approved (tool name, arguments digest, or an
+     * engine run that has since ended); null means allowed — either the binding matched (consumed)
+     * or there is none (a direct rule step, which has no approval chain: 未覆盖，照常放行).
+     */
+    fun verifyApproval(sessionId: String, callId: String, tool: String, digest: String?): String? {
+        val gen = engineOf(states[sessionId]?.value?.hostId).generation
+        return bindings.verify(sessionId, callId, tool, digest, gen, System.currentTimeMillis())
+    }
 
     private suspend fun ask(p: JsonObject): JsonElement {
         val sessionId = p.s("sessionId") ?: throw JsonRpcException(-32602, "no session")

@@ -233,6 +233,9 @@ data class ComposerActions(
     /** 审批审计 (M4/A-2): opens the session's read-only approval ledger. */
     val onAudit: (() -> Unit)? = null,
     val auditCount: Int = 0,
+    /** opens the conversation's active scope grants (授权列表); [grantCount] is its line. */
+    val onGrants: (() -> Unit)? = null,
+    val grantCount: Int = 0,
 )
 
 /**
@@ -367,6 +370,8 @@ fun Composer(
         actions.onUsage?.let { add(ComposerCommand("usage", stringResource(R.string.usage_cmd), R.drawable.dsw_gauge_outline, actions.usageSummary, run = it)) }
         actions.onAudit?.let { add(ComposerCommand("audit", stringResource(R.string.audit_cmd), R.drawable.dsw_shield_outline,
             stringResource(R.string.audit_cmd_desc, actions.auditCount), run = it)) }
+        actions.onGrants?.let { add(ComposerCommand("grants", stringResource(R.string.grants_cmd), R.drawable.dsw_shield_outline,
+            stringResource(R.string.grants_cmd_desc, actions.grantCount), run = it)) }
         actions.onWorkingDirectory?.let { add(ComposerCommand("cwd", stringResource(R.string.workdir_cmd), R.drawable.dsw_folder_open_outline,
             stringResource(R.string.workdir_cmd_desc, actions.workingDirectory ?: "~"), run = it)) }
         actions.onAutomation?.let { add(ComposerCommand("automation", stringResource(R.string.automation), R.drawable.dsw_clock_outline, run = it)) }

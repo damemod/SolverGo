@@ -39,6 +39,20 @@ class SafRootsStore @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** 离开注册表的每一个根（撤销 / 过期 / 对账）都通知这里，带上它的规范路径。 */
+    private val revokedListeners = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
+
+    fun onRevoked(listener: (String) -> Unit): () -> Unit {
+        revokedListeners += listener
+        return { revokedListeners.remove(listener) }
+    }
+
+    private fun notifyRevoked(before: Map<String, SafRoot>, after: Map<String, SafRoot>) {
+        before.forEach { (uri, root) -> if (uri !in after) revokedListeners.forEach { runCatching { it(root.path) } } }
+    }
+
+    private fun rootsByUri(): Map<String, SafRoot> = registry.snapshot().associateBy { it.uri }
+
     init {
         scope.launch {
             settings.settings.map { it.safRoots }.distinctUntilChanged().collect { saved ->
@@ -46,9 +60,11 @@ class SafRootsStore @Inject constructor(
                 // Compare the whole SafRoot, not just (uri, path): source / reason / grantedAt /
                 // expiresAt all matter (a refreshed TTL or a changed source must flow back).
                 // Keyed by uri so list order differences do not trigger a spurious replace.
-                val current = registry.snapshot().filter { it.scope == SafScope.Global }.associateBy { it.uri }
+                val before = rootsByUri()
+                val current = before.values.filter { it.scope == SafScope.Global }.associateBy { it.uri }
                 if (current != saved.associateBy { it.uri }) {
                     registry.replaceGlobal(saved, now)
+                    notifyRevoked(before, rootsByUri())
                 }
                 _roots.value = registry.active(now)
             }
@@ -67,19 +83,25 @@ class SafRootsStore @Inject constructor(
     }
 
     fun revoke(uri: String) {
+        val before = rootsByUri()
         SafRoots.revoke(context, registry, uri)
+        notifyRevoked(before, rootsByUri())
         persist()
     }
 
     /** 清理某会话的私有根（Session/Turn），不落全局盘。 */
     fun revokeSession(sessionId: String, scopes: Set<SafScope> = setOf(SafScope.Session, SafScope.Turn)) {
+        val before = rootsByUri()
         registry.revokeSession(sessionId, scopes)
+        notifyRevoked(before, rootsByUri())
         persist()
     }
 
     /** 启动对账：系统持久授权是执行点，注册表跟着系统走。 */
     fun reconcile() {
+        val before = rootsByUri()
         SafRoots.reconcile(context, registry)
+        notifyRevoked(before, rootsByUri())
         persist()
     }
 

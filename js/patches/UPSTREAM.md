@@ -275,6 +275,23 @@ coming over the device bridge and to the approval card display (`InvisibleText.k
 > variation-selector and tag ranges at the boundary is cheap and loses no legible content. The app
 > side strips the same set for device bridge results and approval-card display.
 
+## 27: approval request carries the arguments digest
+
+**What it changes.** `dsh-sdk-jsonrpc-server`'s `approval/request` listener forwards an optional
+`argsDigest` from the approval waterfall request to the SDK server request params, so the app can
+bind an approval to the exact arguments (plugin-guard computes it; plugin-device sends the same
+digest on `capability/invoke`; the app refuses a mismatch with `approval_mismatch`). No change when
+the field is absent.
+
+**Draft issue** (deepseek-harness `dsh-sdk-jsonrpc-server`):
+
+> **Approval request does not carry what the approval is for**
+>
+> The SDK server request `approval/request` has `{ sessionId, toolName, callId?, reason? }`; the
+> arguments exist only in the host's `tool/call` event. A host that executes through another
+> channel keyed by `callId` cannot prove the executed arguments equal the approved ones. Forward an
+> optional `argsDigest` supplied by the approval waterfall, as this patch does.
+
 ## Not upstream material
 
 Patches 01–13 adapt dsh to Android (bionic, `/system/bin/sh`, `link(2)`, sharp WASM, SDK extensions
