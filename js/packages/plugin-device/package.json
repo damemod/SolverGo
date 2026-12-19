@@ -11,7 +11,7 @@
     "./bridge": "./bridge.js",
     "./package.json": "./package.json"
   },
-  "files": ["index.js", "bridge.js", "package.json"],
+  "files": ["index.js", "bridge.js", "invisible-text.js", "package.json"],
   "engines": {
     "dsh": "0.2.2-rc.5"
   }

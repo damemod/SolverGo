@@ -26,22 +26,42 @@ import kotlinx.serialization.json.put
  *   - `card`         弹卡后由用户选择
  *
  * `result` 取值：`allowed-once` / `allow-session` / `rejected`。
+ *
+ * `source` 说明谁提出了这次调用（审批记录）：
+ *   - `engine`       引擎会话里的模型（preset / session-grant / card 分支）
+ *   - `rule-agent`   自动化规则触发的 Agent 会话
+ *   - `rule-steps`   自动化规则的 Steps 直调（不经审批层，只有执行记录）
  */
 object ApprovalAudit {
     /** 事件类型；与 `app/error`、`app/notice` 等同属 `app/` 本地事件命名空间。 */
     const val TYPE = "app/audit"
 
-    /** 判定发生在审批层（不是执行点）。执行点判定若接入，另记 `stage = "execute"`。 */
+    /** 判定发生在审批层（不是执行点）。执行点记录是 `stage = "execute"`。 */
     const val STAGE_APPROVE = "approve"
+
+    /** 判定发生在执行点（[io.github.jackwener.dsh.core.capability.CapabilityHub.invoke]）。 */
+    const val STAGE_EXECUTE = "execute"
+
+    /** 执行点结果：工具确实跑完且成功 / 工具报错、被策略拒绝或超时未完成。 */
+    const val EXEC_OK = "ok"
+    const val EXEC_ERROR = "error"
+    const val EXEC_DENIED = "denied"
 
     const val SCOPE_UNATTENDED = "unattended"
     const val SCOPE_PRESET = "preset"
     const val SCOPE_SESSION_GRANT = "session-grant"
     const val SCOPE_CARD = "card"
 
+    /** 执行点记录（`stage = "execute"`）：没有审批层判定，只记工具是否真正做成。 */
+    const val SCOPE_EXECUTION = "execution"
+
     const val RESULT_ALLOWED_ONCE = "allowed-once"
     const val RESULT_ALLOW_SESSION = "allow-session"
     const val RESULT_REJECTED = "rejected"
+
+    const val SOURCE_ENGINE = "engine"
+    const val SOURCE_RULE_AGENT = "rule-agent"
+    const val SOURCE_RULE_STEPS = "rule-steps"
 
     /**
      * 构造一条账本记录的数据体。
@@ -53,6 +73,9 @@ object ApprovalAudit {
      * @param risk 风险等级名；无人值守路径不分类，传 null
      * @param outward 是否外传；无人值守路径不判定，传 null
      * @param callId 引擎给的调用 id，用于事后与执行侧记录关联；缺省时省略该字段
+     * @param stage [STAGE_APPROVE] 或 [STAGE_EXECUTE]；旧事件没有该字段，投影按审批处理
+     * @param source 谁提出的调用，见 [SOURCE_ENGINE] / [SOURCE_RULE_AGENT] / [SOURCE_RULE_STEPS]；缺省时省略
+     * @param ruleId 无人值守调用的规则 id；缺省时省略（旧事件的 preset 只有字面量 "rule"）
      */
     fun record(
         tool: String,
@@ -62,6 +85,9 @@ object ApprovalAudit {
         risk: String? = null,
         outward: Boolean? = null,
         callId: String? = null,
+        stage: String = STAGE_APPROVE,
+        source: String? = null,
+        ruleId: String? = null,
     ): JsonObject = buildJsonObject {
         put("tool", tool)
         put("scope", scope)
@@ -69,7 +95,9 @@ object ApprovalAudit {
         put("preset", preset)
         if (risk != null) put("risk", risk)
         if (outward != null) put("outward", outward)
-        put("stage", STAGE_APPROVE)
+        put("stage", stage)
         if (callId != null) put("callId", callId)
+        if (source != null) put("source", source)
+        if (ruleId != null) put("ruleId", ruleId)
     }
 }

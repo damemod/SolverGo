@@ -190,6 +190,33 @@ class CapabilityHub @Inject constructor(
      */
     suspend fun invoke(params: JsonObject, viaEngine: Boolean = false): ToolResult {
         val name = params["tool"]?.jsonPrimitive?.contentOrNull ?: return ToolResult.error("invalid_args", "missing tool")
+        if (allTools[name] == null) return ToolResult.error("invalid_args", "unknown tool $name")
+        val result = dispatch(params, viaEngine)
+        // C3：每次真实调用恰好写一条执行点记录，与审批记录共享 callId。工具名未解析出来
+        // （缺 tool / 未知工具）不算一次调用，不记。
+        val sessionId = params["sessionId"]?.jsonPrimitive?.contentOrNull ?: ""
+        if (sessionId.isNotEmpty()) {
+            val callId = params["callId"]?.jsonPrimitive?.contentOrNull
+            val ruleId = ruleIdOfSession(sessionId)
+            val source = when {
+                ruleId == null -> io.github.jackwener.dsh.core.session.ApprovalAudit.SOURCE_ENGINE
+                viaEngine -> io.github.jackwener.dsh.core.session.ApprovalAudit.SOURCE_RULE_AGENT
+                else -> io.github.jackwener.dsh.core.session.ApprovalAudit.SOURCE_RULE_STEPS
+            }
+            val preset = if (ruleId != null) "rule" else runCatching { sessions.get().state(sessionId).value.preset.id }.getOrDefault("")
+            val verdict = when {
+                result.ok -> io.github.jackwener.dsh.core.session.ApprovalAudit.EXEC_OK
+                result.errorCode == "not_authorized" -> io.github.jackwener.dsh.core.session.ApprovalAudit.EXEC_DENIED
+                else -> io.github.jackwener.dsh.core.session.ApprovalAudit.EXEC_ERROR
+            }
+            runCatching { sessions.get().auditExecution(sessionId, name, callId, verdict, source, ruleId?.toString(), preset) }
+                .onFailure { if (it is CancellationException) throw it }
+        }
+        return result
+    }
+
+    private suspend fun dispatch(params: JsonObject, viaEngine: Boolean): ToolResult {
+        val name = params["tool"]?.jsonPrimitive?.contentOrNull ?: return ToolResult.error("invalid_args", "missing tool")
         val sessionId = params["sessionId"]?.jsonPrimitive?.contentOrNull ?: ""
         val callId = params["callId"]?.jsonPrimitive?.contentOrNull ?: ""
         val args = (params["args"] as? JsonObject) ?: JsonObject(emptyMap())

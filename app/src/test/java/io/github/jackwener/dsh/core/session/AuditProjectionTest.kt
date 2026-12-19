@@ -62,6 +62,24 @@ class AuditProjectionTest {
         assertEquals("denied", audit[1].result)
     }
 
+    @Test fun `source and ruleId survive projection and old records default to null`() {
+        // C1: the read side carries the new fields; a pre-C1 record without them stays readable.
+        val events = listOf(
+            audit(-1, """{"tool":"adb_shell","scope":"unattended","result":"allowed-once","preset":"7","stage":"approve","source":"rule-agent","ruleId":"7"}"""),
+            audit(-2, """{"tool":"file_write","scope":"execute","result":"ok","preset":"workspace-write","stage":"execute","source":"engine","callId":"c-2"}"""),
+            audit(-3, """{"tool":"file_read","scope":"card","result":"allowed-once","preset":"workspace-write","stage":"approve"}"""),
+        )
+        val a = Projector.conversation(events, running = false).audit
+        assertEquals(3, a.size)
+        assertEquals("rule-agent", a[0].source)
+        assertEquals("7", a[0].ruleId)
+        assertEquals("engine", a[1].source)
+        assertNull("engine execution has no ruleId", a[1].ruleId)
+        assertEquals("execute", a[1].stage)
+        assertNull("legacy record has no source", a[2].source)
+        assertNull("legacy record has no ruleId", a[2].ruleId)
+    }
+
     @Test fun `an audit-only session has no turns but a full ledger`() {
         // A plugin's background root session can carry audits with no chat at all (forcePersist).
         val events = listOf(

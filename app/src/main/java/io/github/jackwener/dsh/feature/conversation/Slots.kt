@@ -57,6 +57,7 @@ import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.model.Risk
 import io.github.jackwener.dsh.core.session.ApprovalOutcome
 import io.github.jackwener.dsh.core.session.Block
+import io.github.jackwener.dsh.core.session.InvisibleText
 import io.github.jackwener.dsh.core.session.PendingApproval
 import io.github.jackwener.dsh.core.session.PendingPermission
 import io.github.jackwener.dsh.core.session.PendingTakeover
@@ -104,10 +105,14 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
     var answered by remember(a.requestKey) { mutableStateOf(false) }
     ReenableAfter(answered) { answered = false }
     val info = ToolPresentation.info(a.toolName)
-    val pseudo = Block.Tool("", a.callId ?: "", a.toolName, a.arguments ?: "", parseArgs(a.arguments), ToolState.Running, null, null, null, 0, null)
-    val summary = ToolPresentation.summary(context, pseudo)
+    // A3：审批卡是人类审批人的唯一依据。参数里的 U+202E 等双向覆盖符会把"收件人 / 路径 / URL"
+    // 在眼前重排，零宽字符可把关键字藏成看似无害的一串；展示前按码点表统一剥离，判定用的原文不动。
+    val shownReason = a.reason?.let(InvisibleText::strip)
+    val shownArgs = a.arguments?.let(InvisibleText::strip)
+    val pseudo = Block.Tool("", a.callId ?: "", a.toolName, shownArgs ?: "", parseArgs(shownArgs), ToolState.Running, null, null, null, 0, null)
+    val summary = ToolPresentation.summary(context, pseudo)?.let(InvisibleText::strip)
     AttentionCard(stringResource(R.string.waiting_approval), answered, body = {
-        Text(a.reason?.takeIf { it.isNotBlank() } ?: stringResource(R.string.approval_headline, stringResource(info.title)),
+        Text(shownReason?.takeIf { it.isNotBlank() } ?: stringResource(R.string.approval_headline, stringResource(info.title)),
             style = DshType.s14m.copy(fontSize = DshType.base16.fontSize * 0.94f, lineHeight = DshType.base16.lineHeight), color = c.labelPrimary)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Tag(a.toolName, mono = true)
@@ -115,7 +120,7 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
             else if (a.risk == Risk.sensitive) Tag(stringResource(R.string.risk_sensitive), Tone.Warn)
         }
         if (!summary.isNullOrBlank()) Text(summary, style = DshType.xs13, color = c.labelSecondary)
-        if (!a.arguments.isNullOrBlank() && a.arguments != "{}") Text(prettyJson(a.arguments).take(1500), style = DshType.mono13, color = c.labelTertiary)
+        if (!shownArgs.isNullOrBlank() && shownArgs != "{}") Text(prettyJson(shownArgs).take(1500), style = DshType.mono13, color = c.labelTertiary)
         if (a.risk == Risk.dangerous) Text(stringResource(R.string.approval_dangerous_note), style = DshType.xs13, color = c.labelSecondary)
     }) {
         DButton(stringResource(R.string.reject), { answered = true; onAnswer(ApprovalOutcome.Reject) }, variant = BtnVariant.Outline, enabled = !answered)
