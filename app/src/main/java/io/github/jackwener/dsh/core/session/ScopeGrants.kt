@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * 资源由一次已完成调用的**参数**确定性地派生（路径所在目录、包名、URL host…），不做任何语义/词法
  * 分类，也不作为安全分类器：它只回答"用户上一次批准的是哪一类动作"。
- *  - `file_*` / `archive_*`：资源 = 目标父目录 + `/**`（归一化后的规范路径）；
+ *  - `file_*` / `archive_*`：资源 = 目标父目录 + `/` 与 `**` 组成的通配后缀（归一化后的规范路径）；
  *  - `app_*` / `share_to_app`：`pkg:<包名>`；`browser_open`：`host:<主机名>`；
  *  - 其余（屏幕、shell、短信等，参数语义不足以收窄）：[ANY] = 工具粒度（与旧行为一致）。
  */
@@ -138,7 +138,7 @@ class ScopeGrants(
     companion object {
         const val DEFAULT_TTL_MS: Long = 30 * 60_000L
 
-        /** `resource`（`<dir>/**`）是否落在 SAF 根 [rootPath] 内（边界分隔、大小写不敏感）。 */
+        /** `resource`（`<dir>/` 加 `**`）是否落在 SAF 根 [rootPath] 内（边界分隔、大小写不敏感）。 */
         fun isUnder(resource: String, rootPath: String): Boolean {
             if (!resource.endsWith("/**")) return false
             val dir = resource.removeSuffix("/**").trimEnd('/')
