@@ -1,7 +1,6 @@
 package io.github.jackwener.dsh.core.data
 
 import io.github.jackwener.dsh.core.engine.EngineRuntimeEnv
-import io.github.jackwener.dsh.core.capability.tools.ProtectedPaths
 import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -69,8 +68,6 @@ data class Settings(
     val disabledGroups: Set<ToolGroup> = emptySet(),
     /** Apps whose notifications DSH must not read (default: none — every app is readable). */
     val notificationBlocked: Set<String> = emptySet(),
-    /** 隐私文件夹黑名单（相对共享存储根的目录）；命中的 file_* 调用直接拒。默认不含 Download。 */
-    val protectedPaths: List<String> = ProtectedPaths.DEFAULT,
     /** SAF 白名单根（系统 tree URI + 映射后的规范路径）；空 = 未向任何共享存储目录授权。 */
     val safRoots: List<io.github.jackwener.dsh.core.capability.tools.SafRoot> = emptyList(),
     val floatingBall: Boolean = false,
@@ -176,7 +173,6 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val effort = stringPreferencesKey("effort")
         val disabledGroups = stringSetPreferencesKey("disabled_groups")
         val notifBlocked = stringSetPreferencesKey("notif_blocked")
-        val protectedPaths = stringSetPreferencesKey("protected_paths")
         val safRoots = stringPreferencesKey("saf_roots_json")
         val ball = booleanPreferencesKey("floating_ball")
         val ballStatus = booleanPreferencesKey("ball_status")
@@ -228,8 +224,6 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         deepseekPrices = this[K.deepseekPrices]?.let { runCatching { json.decodeFromString(priceMap, it) }.getOrNull() } ?: emptyMap(),
         disabledGroups = this[K.disabledGroups]?.mapNotNull(ToolGroup::of)?.toSet() ?: emptySet(),
         notificationBlocked = this[K.notifBlocked] ?: emptySet(),
-        // An explicitly saved empty set means "protect nothing" (kept empty); a missing key = defaults.
-        protectedPaths = this[K.protectedPaths]?.toList() ?: ProtectedPaths.DEFAULT,
         safRoots = this[K.safRoots]?.let { runCatching { json.decodeFromString(safRootList, it) }.getOrNull() } ?: emptyList(),
         floatingBall = this[K.ball] ?: false,
         ballStatus = this[K.ballStatus] ?: true,
@@ -311,10 +305,6 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         it[K.disabledGroups] = if (enabled) cur - group.id else cur + group.id
     }
     suspend fun setNotificationBlocked(apps: Set<String>) = context.store.edit { it[K.notifBlocked] = apps }
-    /** 覆盖隐私文件夹黑名单；空集表示不保护任何目录（与"键缺失=默认清单"区分）。 */
-    suspend fun setProtectedPaths(paths: Collection<String>) = context.store.edit {
-        it[K.protectedPaths] = paths.map { p -> p.trim() }.filter { it.isNotEmpty() }.toSet()
-    }
     /** SAF 白名单根：整表替换（注册表是唯一写者，见 SafRoots.grant / revoke）。 */
     suspend fun setSafRoots(roots: Collection<io.github.jackwener.dsh.core.capability.tools.SafRoot>) = context.store.edit {
         it[K.safRoots] = json.encodeToString(safRootList, roots.toList())

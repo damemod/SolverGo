@@ -43,18 +43,25 @@ class SafRootsStore @Inject constructor(
         scope.launch {
             settings.settings.map { it.safRoots }.distinctUntilChanged().collect { saved ->
                 val now = System.currentTimeMillis()
-                val current = registry.active(now)
-                if (current.map { it.uri to it.path } != saved.map { it.uri to it.path }) {
-                    registry.replaceAll(saved, now)
+                // Compare the whole SafRoot, not just (uri, path): source / reason / grantedAt /
+                // expiresAt all matter (a refreshed TTL or a changed source must flow back).
+                // Keyed by uri so list order differences do not trigger a spurious replace.
+                val current = registry.snapshot().filter { it.scope == SafScope.Global }.associateBy { it.uri }
+                if (current != saved.associateBy { it.uri }) {
+                    registry.replaceGlobal(saved, now)
                 }
                 _roots.value = registry.active(now)
             }
         }
     }
 
-    /** 授权一个文件夹：系统持久授权 + 登记 + 落盘；云盘等没有真实路径的位置返回 null（不登记）。 */
-    fun grant(uri: android.net.Uri, source: SafSource, reason: String, ttlMs: Long? = null): SafRoot? {
-        val root = SafRoots.grant(context, registry, uri, source, reason, ttlMs = ttlMs) ?: return null
+    /** 授权一个文件夹：Global 走系统持久授权 + 落盘；Session/Turn 仅内存登记。云盘等无真实路径返回 null。 */
+    fun grant(
+        uri: android.net.Uri, source: SafSource, reason: String, ttlMs: Long? = null,
+        scope: SafScope = SafScope.Global, sessionId: String? = null,
+    ): SafRoot? {
+        val root = SafRoots.grant(context, registry, uri, source, reason, ttlMs = ttlMs, scope = scope, sessionId = sessionId)
+            ?: return null
         persist()
         return root
     }
@@ -64,20 +71,27 @@ class SafRootsStore @Inject constructor(
         persist()
     }
 
+    /** 清理某会话的私有根（Session/Turn），不落全局盘。 */
+    fun revokeSession(sessionId: String, scopes: Set<SafScope> = setOf(SafScope.Session, SafScope.Turn)) {
+        registry.revokeSession(sessionId, scopes)
+        persist()
+    }
+
     /** 启动对账：系统持久授权是执行点，注册表跟着系统走。 */
     fun reconcile() {
         SafRoots.reconcile(context, registry)
         persist()
     }
 
-    /** [path] 现在是否落在某个已授予根内（会话工作目录、设置页展示用）。 */
-    fun granted(path: String): Boolean =
-        registry.decide(path, System.currentTimeMillis()) is SafDecision.Allowed
+    /** [path] 在会话 [sessionId] 内是否已授权（null = 只看全局根）。 */
+    fun granted(path: String, sessionId: String? = null): Boolean =
+        registry.decide(path, System.currentTimeMillis(), sessionId) is SafDecision.Allowed
 
     private fun persist() {
         val snapshot = registry.active(System.currentTimeMillis())
         _roots.value = snapshot
-        scope.launch { settings.setSafRoots(snapshot) }
+        // 只落 Global 根：Session/Turn 根属于会话，绝不写全局盘（否则会话间共享）。
+        scope.launch { settings.setSafRoots(snapshot.filter { it.scope == SafScope.Global }) }
     }
 }
 

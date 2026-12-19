@@ -127,8 +127,45 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
 
 /** The composer slot's permission wait: the Shizuku guide for shell steps, else the Android permission card. */
 @Composable
-fun PermissionCard(p: PendingPermission, onAnswer: (Boolean) -> Unit) {
-    if (p.what == SHIZUKU_WHAT) ShizukuCard(p, onAnswer) else SystemPermissionCard(p, onAnswer)
+fun PermissionCard(
+    p: PendingPermission,
+    onAnswer: (Boolean) -> Unit,
+    onStorageGrant: (String, io.github.jackwener.dsh.core.capability.tools.SafScope?, android.net.Uri?) -> Unit = { _, _, _ -> },
+) {
+    if (p.safPath != null) {
+        StorageGrantCard(p, onGrant = { scope, uri -> onStorageGrant(p.requestKey, scope, uri) })
+    } else if (p.what == SHIZUKU_WHAT) ShizukuCard(p, onAnswer) else SystemPermissionCard(p, onAnswer)
+}
+
+/** SAF 三档授权卡：本轮 / 本会话 / 全局 + 拒绝。选中档后拉起系统目录选择器，拿到 uri 再兑现。 */
+@Composable
+private fun StorageGrantCard(p: PendingPermission, onGrant: (io.github.jackwener.dsh.core.capability.tools.SafScope?, android.net.Uri?) -> Unit) {
+    val c = Dsh.colors
+    val context = LocalContext.current
+    var answered by remember(p.requestKey) { mutableStateOf(false) }
+    /** 记录用户选中的档：选择器返回后才知道用哪个 scope 兑现。null 档 = 用户先点了档但还没选目录。 */
+    var pendingScope by remember(p.requestKey) { mutableStateOf<io.github.jackwener.dsh.core.capability.tools.SafScope?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) { answered = true; onGrant(pendingScope, uri) }
+        else pendingScope = null // 取消选择：留在卡上，允许重选
+    }
+    fun decline() { answered = true; onGrant(null, null) }
+    AttentionCard(stringResource(R.string.saf_grant_strip), answered, body = {
+        Text(stringResource(R.string.saf_grant_body, stringResource(ToolPresentation.info(p.toolName).title), p.safPath ?: p.what),
+            style = DshType.s14m.copy(lineHeight = DshType.base16.lineHeight), color = c.labelPrimary)
+        Text(stringResource(R.string.saf_grant_turn), style = DshType.xxs12, color = c.labelTertiary)
+    }) {
+        DButton(stringResource(R.string.reject), ::decline, variant = BtnVariant.Outline, enabled = !answered)
+        DButton(stringResource(R.string.saf_grant_turn), {
+            pendingScope = io.github.jackwener.dsh.core.capability.tools.SafScope.Turn; pick.launch(null)
+        }, variant = BtnVariant.Outline, enabled = !answered)
+        DButton(stringResource(R.string.saf_grant_session), {
+            pendingScope = io.github.jackwener.dsh.core.capability.tools.SafScope.Session; pick.launch(null)
+        }, variant = BtnVariant.Outline, enabled = !answered)
+        DButton(stringResource(R.string.saf_grant_global), {
+            pendingScope = io.github.jackwener.dsh.core.capability.tools.SafScope.Global; pick.launch(null)
+        }, enabled = !answered)
+    }
 }
 
 /**

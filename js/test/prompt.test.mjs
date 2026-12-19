@@ -57,3 +57,13 @@ test('math is asked for as plain text: the app renders Markdown but not LaTeX (#
   const text = systemPromptSection('zh-CN', [])
   assert.ok(text.includes('not LaTeX') && text.includes('Unicode'))
 })
+
+test('shared storage is not a working directory; file_* needs an SAF grant (SAF route B)', () => {
+  const text = systemPromptSection('zh-CN', [])
+  assert.ok(text.includes('Shared storage (/sdcard, SD cards) is NOT a working directory'))
+  assert.ok(text.includes('Storage access'))
+  assert.ok(text.includes('file_* tools then read and write inside granted folders'))
+  assert.ok(text.includes('HEIC included'))
+  assert.ok(!text.includes('as its working directory: there you work on their original files in place'))
+  assert.ok(!text.includes('cwd set to that folder'))
+})

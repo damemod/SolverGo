@@ -22,24 +22,56 @@ import kotlinx.coroutines.launch
  * cancel the in-progress drag/tap — "cannot scroll for a few seconds while streaming at the bottom"
  * and "tapping a tool row does nothing". [onPointerDown] writes the guard in the pointerInput Initial
  * pass; [pin] re-reads it immediately before the scroll, closing the gap without recombination.
+ *
+ * The settle guard ([guardUntil]) is the second, distinct race: scrolling a list that is already at
+ * the bottom produces an over-scroll rebound. During that rebound `canScrollForward` flips and
+ * `isScrollInProgress` oscillates false→true→false; a settle that reports "at bottom" would flip
+ * follow back on and let `shouldPin` fire a `scrollToItem` that fights the rebound animation — the
+ * list feels stuck and tool rows cannot be opened. [onScrollSettled] therefore opens a short settle
+ * window at the bottom, and both [shouldPin] and [pin] refuse to pin inside it. The clock is injected
+ * so this is unit-testable without sleeping.
  */
 internal class TailFollow(
     private val followState: MutableState<Boolean> = mutableStateOf(true),
+    private val now: () -> Long = { System.currentTimeMillis() },
 ) {
+    companion object {
+        /**
+         * 到底回弹的基础守卫窗口，ms。Android over-scroll 回弹动画约 200–400ms；
+         * 原 160ms 短于回弹，抬手后守卫过期、pin 重新开火与剩余回弹互抢，
+         * 正是用户说的「停下也会卡一段时间」。拉长到覆盖完整回弹。
+         */
+        const val SETTLE_GUARD_MS = 400L
+
+        /**
+         * 回弹窗口内再次手指按下（「滑到底后继续滑」），守卫至少延长到该时长。
+         * Android 过度滚动回弹动画通常 200–400ms，固定 160ms 会在抬手后提前放行 pin，
+         * 于是停手后的那段时间仍会卡一段。把守卫拉长到覆盖完整回弹。
+         */
+        const val REBOUND_GUARD_MS = 500L
+    }
+
     private val holdState = mutableStateOf(false)
     private var job: Job? = null
 
     @Volatile
     private var interacting = false
 
+    /** Epoch ms until which an at-bottom settle keeps pinning suppressed; 0 = no guard. */
+    @Volatile
+    private var guardUntil = 0L
+
     val follow: Boolean get() = followState.value
     val hold: Boolean get() = holdState.value
     /** Show the "back to bottom" affordance whenever following is detached or held. */
     val detached: Boolean get() = !follow || hold
 
+    /** True inside the over-scroll rebound window. */
+    private fun settling(): Boolean = now() < guardUntil
+
     /** Snapshot-observable part of the decision; [pin] adds the synchronous finger guard. */
     fun shouldPin(scrolling: Boolean, canScrollForward: Boolean): Boolean =
-        follow && !hold && !scrolling && canScrollForward
+        follow && !hold && !scrolling && !settling() && canScrollForward
 
     /**
      * @param holdViewport Stream keeps the viewport where the user expanded a row until a new turn;
@@ -47,6 +79,10 @@ internal class TailFollow(
      */
     fun onPointerDown(holdViewport: Boolean = false) {
         interacting = true
+        // 「滑到底继续滑」是回弹窗口内的第二次触摸：既不清除守卫，还要把它延长到覆盖完整回弹。
+        // 否则抬手后 interacting=false 而回弹未完，canScrollForward 瞬间 true 触发 pin 与回弹互抢，
+        // 表现为停手后仍卡一段时间、工具行点不开。手指按下期间的 pin 由 interacting 同步挡住。
+        if (settling()) guardUntil = now() + REBOUND_GUARD_MS
         cancelScroll()
         if (holdViewport) holdState.value = true
     }
@@ -61,13 +97,27 @@ internal class TailFollow(
     }
 
     fun onScrollSettled(atBottom: Boolean) {
-        followState.value = atBottom
-        if (atBottom) holdState.value = false
+        // Only the bottom case over-scrolls into a rebound. Opening the guard here is what stops a
+        // `scrollToItem` from fighting the rebound animation.
+        if (atBottom) {
+            // 回弹期间 isScrollInProgress 振荡会让本方法被反复调用。守卫已开 = 这是回弹振荡触发的
+            // settle，不是用户主动拖回底部的新意图：此时清 hold 会夺走刚点开的工具行视口。
+            val rebounding = settling()
+            // 只增不减：连续 over-scroll 里 onPointerDown 已把守卫延长到 REBOUND_GUARD_MS，
+            // 若这里无条件重置为更短的 SETTLE_GUARD_MS，守卫被削短，停手后 pin 提前开火又抢回弹。
+            guardUntil = maxOf(guardUntil, now() + SETTLE_GUARD_MS)
+            followState.value = true
+            if (!rebounding) holdState.value = false
+        } else {
+            followState.value = false
+        }
     }
 
     fun onAtBottom() {
         followState.value = true
-        holdState.value = false
+        // over-scroll 回弹时 canScrollForward 抖动会让 atBottom effect 反复触发。
+        // 守卫期内保留用户 tap 展开行的视口保持，否则点开的工具行会被回弹拉回底部（「点不开/点开又被拉回」）。
+        if (!settling()) holdState.value = false
     }
 
     fun onSessionChanged() {
@@ -81,6 +131,7 @@ internal class TailFollow(
 
     fun onBackToBottom() {
         interacting = false
+        guardUntil = 0L
         followState.value = true
         holdState.value = false
     }
@@ -92,12 +143,12 @@ internal class TailFollow(
      *   a lambda so this class stays free of LazyListState and is unit-testable with a counter.
      */
     fun pin(scope: CoroutineScope, pinToBottom: Boolean, scroll: suspend () -> Unit) {
-        if (!pinToBottom || interacting || !follow || hold) return
+        if (!pinToBottom || interacting || settling() || !follow || hold) return
         job?.cancel()
         job = scope.launch {
             // Re-check on the dispatcher: a pointer-down can land after the entry check but before
             // this coroutine starts, at which point cancelScroll() still saw a null job.
-            if (interacting || !follow || hold) return@launch
+            if (interacting || settling() || !follow || hold) return@launch
             scroll()
         }
     }

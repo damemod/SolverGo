@@ -24,10 +24,10 @@ class SafFs(private val context: Context, private val registry: SafRootRegistry)
     private val resolver: ContentResolver get() = context.contentResolver
 
     /** 判定 [path] 落在哪个已授予根内；被拒时抛 [SafDeniedException]（带 registry 给的错误码）。 */
-    fun rootOf(path: String, now: Long = System.currentTimeMillis()): SafRoot =
-        when (val d = registry.decide(path, now)) {
+    fun rootOf(path: String, now: Long = System.currentTimeMillis(), sessionId: String? = null): SafRoot =
+        when (val d = registry.decide(path, now, sessionId)) {
             is SafDecision.Allowed -> d.root
-            is SafDecision.Denied -> throw SafDeniedException(d.code, d.message)
+            is SafDecision.Denied -> throw SafDeniedException(d.code, d.message, path)
         }
 
     /** [path] 在 [root] 内的 document id（根本身为 tree document id）。 */
@@ -87,11 +87,16 @@ class SafFs(private val context: Context, private val registry: SafRootRegistry)
         return resolver.openOutputStream(uri, mode) ?: throw IllegalStateException("cannot open $path for writing")
     }
 
-    /** 在 [parentPath] 下建文档；已存在同名则返回已存在的 URI。 */
+    /** 在 [parentPath] 下建文档；已存在同名则返回已存在的真实 URI，都失败则抛（不猜 URI 继续写）。 */
     fun createDocument(root: SafRoot, parentPath: String, name: String, mime: String): Uri {
         val parent = uriOf(root, parentPath.ifEmpty { root.path })
-        return runCatching { DocumentsContract.createDocument(resolver, parent, mime, name) }.getOrNull()
-            ?: uriOf(root, if (parentPath.isEmpty()) name else "$parentPath/$name")
+        DocumentsContract.createDocument(resolver, parent, mime, name)?.let { return it }
+        // provider 可能因重名自动改名（"a (1).txt"）而拒绝精确名；只在父目录里找真实存在的文档，
+        // 绝不凭路径拼一个猜测的 URI 继续写——那会写到非预期目标或静默失败，违背 fail-closed。
+        childNamed(root, parentPath.ifEmpty { root.path }, name)?.let { existing ->
+            return DocumentsContract.buildDocumentUriUsingTree(Uri.parse(root.uri), existing.docId)
+        }
+        throw IllegalStateException("cannot create $name under $parentPath in ${root.path}")
     }
 
     /** 同名文件在 [parentPath] 下是否已存在（用于"存在就跳过/覆盖"的判定）。 */
@@ -201,6 +206,27 @@ class SafFs(private val context: Context, private val registry: SafRootRegistry)
         return out to more
     }
 
+    /**
+     * 流式遍历优化版：边遍历边把条目交给 [sink]，[sink] 返回 false 立即终止（早停）。
+     * [sorted] 为 false 时跳过逐目录排序 —— file_search 最后自行排序，遍历期排序可省。
+     * 与 [list] 的 DFS 顺序一致（深度 <16、目录在前仅当 sorted）。
+     */
+    fun forEachEntry(root: SafRoot, path: String, recursive: Boolean, sorted: Boolean, sink: (String, SafEntry) -> Boolean) {
+        fun kids(p: String): List<SafEntry> {
+            val raw = children(root, p)
+            return if (sorted) raw.sortedWith(compareBy({ !it.dir }, { it.name.lowercase() })) else raw
+        }
+        fun visit(p: String, depth: Int): Boolean {
+            for (k in kids(p)) {
+                val childPath = "$p/${k.name}"
+                if (!sink(childPath, k)) return false // 早停
+                if (recursive && k.dir && depth < 16 && !visit(childPath, depth + 1)) return false
+            }
+            return true
+        }
+        visit(path, 0)
+    }
+
     companion object {
         const val MIME_TEXT = "text/plain"
         private val PROJECTION = arrayOf(
@@ -217,4 +243,4 @@ class SafFs(private val context: Context, private val registry: SafRootRegistry)
 data class SafEntry(val docId: String, val name: String, val dir: Boolean, val size: Long, val mtime: Long)
 
 /** 白名单拒绝：带稳定错误码（[SafDenial.NOT_GRANTED] / [SafDenial.EXPIRED]），由 CapabilityHub 转成 ToolResult.error。 */
-class SafDeniedException(val code: String, message: String) : Exception(message)
+class SafDeniedException(val code: String, message: String, val path: String = "") : Exception(message)

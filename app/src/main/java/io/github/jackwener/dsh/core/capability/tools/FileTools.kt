@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Base64
 import android.webkit.MimeTypeMap
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.capability.CallContext
 import io.github.jackwener.dsh.core.capability.InvalidArgsException
 import io.github.jackwener.dsh.core.capability.Tool
@@ -20,11 +19,7 @@ import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.core.platform.ShellFiles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.io.InputStream
@@ -45,12 +40,10 @@ import javax.inject.Singleton
  * 天花板：本类只约束 file_* / archive_*。shell 通道（adb_shell / termux_run / 引擎 bash）由用户
  * 自决，其可达范围不受本表限制（见 SafRootRegistry 注释）。
  *
- * 受保护路径黑名单（[ProtectedPaths]）作为第二层保留：用户授予了 /sdcard 时 DCIM 等仍在清单里。
  */
 @Singleton
 class FileTools @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val settings: SettingsRepository,
     private val safRoots: SafRootsStore,
 ) : ToolSet {
     private val registry get() = safRoots.registry
@@ -59,71 +52,65 @@ class FileTools @Inject constructor(
     /** Session-scoped one-shot deletion tokens (SAF two-stage confirm); survives across invokes. */
     private val deletions = DeleteConfirmation()
 
-    /** 归一化的受保护根，随设置变化刷新；@Volatile 供跨线程读。null = 设置尚未加载完成（fail-closed）。 */
-    @Volatile private var protectedRoots: List<String>? = null
-    private val gateScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
-    init {
-        gateScope.launch {
-            settings.settings.map { it.protectedPaths }.distinctUntilChanged().collect { paths ->
-                protectedRoots = ProtectedPaths.normalizeRoots(paths, externalRoot)
-            }
-        }
-    }
-
-    private val externalRoot: String get() = android.os.Environment.getExternalStorageDirectory().canonicalPath
-
-    private fun isProtected(path: String): Boolean {
-        val roots = protectedRoots ?: return true
-        return ProtectedPaths.isProtected(path, roots, externalRoot)
-    }
-
-    /** 公共兜底门：给出一次 file_* 调用里首个命中的受保护路径（若没有则 null）。 */
-    fun protectedHit(tool: String, args: JsonObject): String? {
-        val roots = protectedRoots ?: return NOT_READY_HIT
-        val targets = ProtectedPaths.targetsOf(tool, args)
-        targets.firstOrNull { isProtected(it) }?.let { return it }
-        ProtectedPaths.ancestorTargetsOf(tool, args).firstNotNullOfOrNull {
-            ProtectedPaths.containsProtected(it, roots, externalRoot)
-        }?.let { return it }
-        return null
-    }
-
     companion object {
-        /** 设置未加载完成时 [protectedHit] 返回的哨兵。 */
-        const val NOT_READY_HIT = "<settings-not-loaded>"
         const val MAX_CHARS = 100_000
         const val MAX_COPY = 64L shl 20
         const val MAX_SEARCH_BYTES = 32L shl 20
-        const val NO_ROOT =
-            "No storage folder is granted to DSH. Ask the user to grant a folder in DSH → Settings → Phone → Storage access; nothing was read or changed."
     }
 
-    /** A resolved target: canonical path inside a granted SAF root. */
-    private class Target(val path: String, val root: SafRoot)
+    /** A resolved target: canonical path + the backend it lives in (SAF root or local home). */
+    private class Target(val path: String, val fs: BoundFs)
 
-    private fun defaultRoot(): SafRoot = registry.active(System.currentTimeMillis()).firstOrNull()
-        ?: throw SafDeniedException(SafDenial.NOT_GRANTED, NO_ROOT)
+    /** App 私有工作目录（引擎 cwd），file_* 第二个可达后端。 */
+    private val homeBase: String get() = io.github.jackwener.dsh.core.platform.Workspace.home(context).path
+    /** 缓存实例：allowed() 在搜索里对每条 entry 调用，不能每次重建 + canonicalPath。 */
+    private val localFs: LocalFs by lazy { LocalFs(homeBase) }
 
-    /** 归一化 + 白名单判定 + 受保护路径判定。拒绝抛 [SafDeniedException] / [ProtectedPathException]。 */
-    private fun resolve(path: String?): Target {
-        val p = path?.takeIf { it.isNotBlank() } ?: defaultRoot().path
+    /** 归一化 + SAF 白名单判定；命中本地 home 时走 [LocalFs]。拒绝抛 [SafDeniedException]。 */
+    private fun resolve(path: String?, sessionId: String? = null): Target {
+        // 未给路径：优先 SAF 根（历史行为），没有授权根时用本地 home。
+        val p = path?.takeIf { it.isNotBlank() }
+        if (p == null) {
+            val root = registry.active(System.currentTimeMillis()).firstOrNull()
+                ?: return Target(localFs.resolve("~")?.path ?: homeBase, localFs)
+            return Target(root.path, SafFsBackend(saf, root))
+        }
+        // 方向 A：只有 home 绝对路径或 `~`/`~/...` 才走本地后端。
+        // 普通相对路径历史上是相对共享存储根（externalRoot）解析的，不能被本地后端遮蔽——
+        // 否则 `DCIM/a.jpg` 会被误解析成 `<home>/DCIM/a.jpg`，掩盖真正的 SAF 路径。
+        if (p == "~" || p.startsWith("~/") || p.startsWith("/")) {
+            localFs.resolve(p)?.let { f -> return Target(f.path, localFs) }
+        }
+        // 其余路径（含相对共享存储路径）走 SAF 白名单。
         val canonical = registry.canonical(p)
-        if (isProtected(canonical)) throw ProtectedPathException(canonical)
-        return when (val d = registry.decide(canonical, System.currentTimeMillis())) {
-            is SafDecision.Allowed -> Target(canonical, d.root)
-            is SafDecision.Denied -> throw SafDeniedException(d.code, d.message)
+        return when (val d = registry.decide(canonical, System.currentTimeMillis(), sessionId)) {
+            is SafDecision.Allowed -> Target(canonical, SafFsBackend(saf, d.root))
+            is SafDecision.Denied -> throw SafDeniedException(d.code, d.message, canonical)
         }
     }
 
-    /** 子项判定：未授予根内的子项不返回（不泄露存在），受保护路径不返回。 */
-    private fun allowed(path: String): Boolean {
-        if (isProtected(path)) return false
-        return registry.decide(path, System.currentTimeMillis()) is SafDecision.Allowed
+    /**
+     * 子项判定：SAF 或本地 home 内的子项才返回，不泄露未授予路径的存在。
+     * 热路径优化：[localFs.resolve] 内部走 canonicalFile（磁盘 I/O）。file_search 遍历共享存储时
+     * 每条都做一次纯属浪费 —— 先用字符串前缀快筛，只有可能落在 home 内的路径才付 canonical 代价。
+     * 前缀误判（如 home 的兄弟目录）最多多算一次、结果仍正确，不影响安全性。
+     */
+    private fun allowed(path: String, sessionId: String? = null): Boolean {
+        if (path == "~" || path.startsWith("~/") || path.startsWith(homeBase)) {
+            if (localFs.resolve(path) != null) return true
+        }
+        return registry.isAllowed(path, System.currentTimeMillis(), sessionId)
+    }
+
+    // SimpleDateFormat 构造 + 模式解析很贵，而 line() 对每条结果都调用。
+    // 它不是线程安全的（tools 在 Dispatchers.IO 上并发），用 ThreadLocal 复用。
+    private val dateFormat: ThreadLocal<SimpleDateFormat> = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
     }
 
     private fun line(dir: Boolean, size: Long, mtime: Long, path: String): String {
-        val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(mtime))
+        // initialValue 已保证非 null；Java ThreadLocal.get() 被 Kotlin 视作可空，故 !!。
+        val date = dateFormat.get()!!.format(Date(mtime))
         return if (dir) "d  ${"-".padStart(9)}  $date  $path/" else "-  ${human(size).padStart(9)}  $date  $path"
     }
 
@@ -178,7 +165,7 @@ class FileTools @Inject constructor(
             "cannot be opened. Copy it to a smaller file first.")
         val dir = File(context.cacheDir, "saf-read").apply { mkdirs() }
         val f = File(dir, "${System.nanoTime()}.$ext")
-        saf.openRead(t.root, t.path).use { i -> f.outputStream().use { i.copyTo(it) } }
+        t.fs.openRead(t.path).use { i -> f.outputStream().use { i.copyTo(it) } }
         return f
     }
 
@@ -196,44 +183,53 @@ class FileTools @Inject constructor(
                 string("sort", "Order of results", enum = listOf("recent", "largest", "name"))
             }) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult = io {
-                val t = resolve(args.str("dir"))
+                val t = resolve(args.str("dir"), call.sessionId)
                 val limit = (args.int("limit") ?: 100).coerceIn(1, 1000)
                 val name = args.str("name")?.takeIf { it.isNotEmpty() }?.let { ShellFiles.globRegex(it) }
                 val byPath = args.str("name")?.contains('/') == true
                 val text = args.str("content")?.takeIf { it.isNotEmpty() }?.let {
                     if (args.bool("regex") == true) Regex(it, RegexOption.IGNORE_CASE) else Regex(Regex.escape(it), RegexOption.IGNORE_CASE)
                 }
-                val hits = ArrayList<Pair<String, SafEntry>>()
-                val (entries, _) = saf.list(t.root, t.path, recursive = true, limit = 20_000)
-                for ((p, e) in entries) {
-                    if (e.dir || !allowed(p)) continue
+                // 性能优化（排期 §3）：流式遍历 + 早过滤 + 有界 top-N。
+                // 旧实现先把整棵子树物化到 2 万条再过滤、全表排序；现在边遍历边判定，
+                // 内存恒为 O(limit)，不再有 2 万条上限（matchCount 是真实匹配数）。
+                // 排序键与原实现一致（不加 path tie-break）：BoundedTopN 用插入序号模拟 stable sort，
+                // 保证与旧 `hits.sortedWith(rank).take(limit)` 严格等价（含 tie 边界选中的文件）。
+                val rank: Comparator<Pair<String, SafEntry>> = when (args.str("sort")) {
+                    "largest" -> compareByDescending<Pair<String, SafEntry>> { it.second.size }
+                    "name" -> compareBy<Pair<String, SafEntry>> { it.second.name.lowercase() }
+                    else -> compareByDescending<Pair<String, SafEntry>> { it.second.mtime }
+                }
+                val top = BoundedTopN(limit, rank)
+                var matchCount = 0
+                // sorted=false：file_search 最后按 rank 排序，遍历期逐目录排序可省。
+                t.fs.forEachEntry(t.path, recursive = true, sorted = false) { p, e ->
+                    if (e.dir || !allowed(p, call.sessionId)) return@forEachEntry true
                     if (name != null) {
                         val subject = if (byPath) p.removePrefix(t.path).trimStart('/') else e.name
-                        if (!name.matches(subject)) continue
+                        if (!name.matches(subject)) return@forEachEntry true
                     }
                     if (text != null) {
-                        if (e.size > MAX_SEARCH_BYTES) continue
+                        if (e.size > MAX_SEARCH_BYTES) return@forEachEntry true
                         val ok = runCatching {
-                            saf.openRead(t.root, p).use { s ->
+                            t.fs.openRead(p).use { raw ->
+                                // mark/reset 复用同一个流：二进制探测后回退，只读打开一次。
+                                val s = java.io.BufferedInputStream(raw)
                                 val head = ByteArray(4096); s.mark(4096); val n = s.read(head)
                                 if ((0 until maxOf(n, 0)).any { head[it] == 0.toByte() }) return@use false
                                 s.reset()
                                 s.bufferedReader().lineSequence().any { text.containsMatchIn(it) }
                             }
                         }.getOrDefault(false)
-                        if (!ok) continue
+                        if (!ok) return@forEachEntry true
                     }
-                    hits += p to e
-                    if (hits.size >= 20_000) break
+                    matchCount++
+                    top.offer(p to e)
+                    true
                 }
-                val sorted = when (args.str("sort")) {
-                    "largest" -> hits.sortedByDescending { it.second.size }
-                    "name" -> hits.sortedBy { it.second.name.lowercase() }
-                    else -> hits.sortedByDescending { it.second.mtime }
-                }
-                val shown = sorted.take(limit)
+                val shown = top.sorted()
                 ToolResult.text(if (shown.isEmpty()) "No files found." else
-                    "${sorted.size} match(es)${if (sorted.size > limit) ", showing $limit" else ""}:\n" +
+                    "$matchCount match(es)${if (matchCount > limit) ", showing $limit" else ""}:\n" +
                         shown.joinToString("\n") { (p, e) -> entryLine(p, e) })
             }
         },
@@ -244,16 +240,21 @@ class FileTools @Inject constructor(
             int("limit", "Max entries, default 300")
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                val t = resolve(args.str("path"))
+                val t = resolve(args.str("path"), call.sessionId)
                 val limit = (args.int("limit") ?: 300).coerceIn(1, 2000)
-                val (all, more) = saf.list(t.root, t.path, recursive = args.bool("recursive") == true, limit = limit + 1)
-                val kept = all.filter { (p, _) -> allowed(p) }
-                val shown = kept.take(limit)
-                val tail = when {
-                    more || kept.size > limit -> "\n…(more entries not shown; use file_search or a narrower folder)"
-                    else -> ""
+                val shown = ArrayList<Pair<String, SafEntry>>(limit)
+                var more = false
+                // 流式收集：凑够 limit+1 条允许的条目立即停。旧实现先物化 limit+1 条再过滤，
+                // allowed 大量拒绝时结果会不足 limit 却提前截断；现在边过滤边收，结果准确且早停。
+                t.fs.forEachEntry(t.path, recursive = args.bool("recursive") == true, sorted = true) { p, e ->
+                    if (!allowed(p, call.sessionId)) return@forEachEntry true
+                    shown += p to e
+                    if (shown.size > limit) { more = true; return@forEachEntry false }
+                    true
                 }
-                ToolResult.text(if (shown.isEmpty()) "(empty)" else shown.joinToString("\n") { (p, e) -> entryLine(p, e) } + tail)
+                val page = shown.take(limit)
+                val tail = if (more) "\n…(more entries not shown; use file_search or a narrower folder)" else ""
+                ToolResult.text(if (page.isEmpty()) "(empty)" else page.joinToString("\n") { (p, e) -> entryLine(p, e) } + tail)
             }
         },
         object : Tool("file_read", ToolGroup.Files, Risk.read, false,
@@ -265,15 +266,15 @@ class FileTools @Inject constructor(
                 string("pages", "PDF only: page range like \"1-5\" (default the first 10 pages)")
             }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                val t = resolve(args.reqStr("path"))
-                val e = saf.stat(t.root, t.path) ?: throw InvalidArgsException("Not a file: ${t.path}")
+                val t = resolve(args.reqStr("path"), call.sessionId)
+                val e = t.fs.stat(t.path) ?: throw InvalidArgsException("Not a file: ${t.path}")
                 if (e.dir) throw InvalidArgsException("Not a file: ${t.path}")
                 val ext = t.path.substringAfterLast('.', "").lowercase()
                 val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: ""
                 val off = (args.int("offset") ?: 0).coerceAtLeast(0)
                 val lim = (args.int("limit") ?: 400).coerceIn(1, 4000)
                 val described = entryLine(t.path, e)
-                val open = { saf.openRead(t.root, t.path) }
+                val open = { t.fs.openRead(t.path) }
                 when {
                     mime.startsWith("image/") || ext in setOf("heic", "heif", "avif") -> {
                         var tmp: File? = null
@@ -320,10 +321,10 @@ class FileTools @Inject constructor(
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
                 ToolResult.text(args.strs("paths").map { p ->
-                    val t = resolve(p)
-                    val e = saf.stat(t.root, t.path) ?: return@map "$p: not found"
+                    val t = resolve(p, call.sessionId)
+                    val e = t.fs.stat(t.path) ?: return@map "$p: not found"
                     if (e.dir) {
-                        val files = saf.walk(t.root, t.path)
+                        val files = t.fs.walk(t.path, 5000)
                         "${t.path}/: folder, ${files.size} files, ${human(files.sumOf { it.size })}"
                     } else entryLine(t.path, e)
                 }.joinToString("\n"))
@@ -335,11 +336,11 @@ class FileTools @Inject constructor(
             bool("append", "Append instead of overwrite")
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                val t = resolve(args.reqStr("path"))
+                val t = resolve(args.reqStr("path"), call.sessionId)
                 val bytes = (args.str("content") ?: "").toByteArray(Charsets.UTF_8)
-                saf.mkdirs(t.root, t.path.substringBeforeLast('/', ""))
-                saf.openWrite(t.root, t.path, append = args.bool("append") == true).use { it.write(bytes) }
-                val size = saf.stat(t.root, t.path)?.size ?: bytes.size.toLong()
+                t.fs.mkdirs(t.path.substringBeforeLast('/', ""))
+                t.fs.openWrite(t.path, append = args.bool("append") == true).use { it.write(bytes) }
+                val size = t.fs.stat(t.path)?.size ?: bytes.size.toLong()
                 ToolResult.text("Wrote ${t.path} (${human(size)})")
             }
         },
@@ -347,7 +348,7 @@ class FileTools @Inject constructor(
             strings("paths", "Folders to create", required = true)
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                ToolResult.text(args.strs("paths").map { p -> val t = resolve(p); saf.mkdirs(t.root, t.path) }.joinToString("\n"))
+                ToolResult.text(args.strs("paths").map { p -> val t = resolve(p, call.sessionId); t.fs.mkdirs(t.path) }.joinToString("\n"))
             }
         },
         object : Tool("file_move", ToolGroup.Files, Risk.write, false,
@@ -372,15 +373,14 @@ class FileTools @Inject constructor(
                     runCatching {
                         val o = el as? JsonObject ?: throw InvalidArgsException("item is not {from,to}")
                         val rawTo = o.reqStr("to")
-                        val from = resolve(o.reqStr("from"))
-                        val to = resolve(rawTo)
-                        if (from.root.uri != to.root.uri)
+                        val from = resolve(o.reqStr("from"), call.sessionId)
+                        val to = resolve(rawTo, call.sessionId)
+                        if (from.fs.id != to.fs.id)
                             throw InvalidArgsException("Cannot move between different granted folders; copy inside one folder or grant their parent.")
-                        val intoFolder = rawTo.endsWith("/") || saf.stat(to.root, to.path)?.dir == true
+                        val intoFolder = rawTo.endsWith("/") || to.fs.stat(to.path)?.dir == true
                         val finalPath = if (intoFolder) "${to.path}/${from.path.substringAfterLast('/')}" else to.path
-                        if (isProtected(finalPath)) return@runCatching "refused: $finalPath (destination is in a protected privacy folder)"
-                        if (!allowed(finalPath)) return@runCatching "refused: $finalPath (outside the granted folders)"
-                        saf.move(from.root, from.path, if (intoFolder) "${to.path}/" else to.path, copy)
+                        if (!allowed(finalPath, call.sessionId)) return@runCatching "refused: $finalPath (outside the granted folders)"
+                        from.fs.move(from.path, if (intoFolder) "${to.path}/" else to.path, copy)
                     }.getOrElse { e -> "failed ${(el as? JsonObject)?.str("from")}: ${e.message}" }
                 }.joinToString("\n"))
             }
@@ -395,10 +395,10 @@ class FileTools @Inject constructor(
                 if (paths.isEmpty()) throw InvalidArgsException("no paths")
                 val canonical = mutableListOf<String>()
                 val identity = mutableMapOf<String, DeleteConfirmation.Identity>()
-                val effective = DeleteConfirmation.collapseOverlaps(paths.map { resolve(it).path })
+                val effective = DeleteConfirmation.collapseOverlaps(paths.map { resolve(it, call.sessionId).path })
                 val lines = effective.map { path ->
-                    val t = resolve(path)
-                    val e = saf.stat(t.root, path) ?: return@map "not found ${t.path}"
+                    val t = resolve(path, call.sessionId)
+                    val e = t.fs.stat(path) ?: return@map "not found ${t.path}"
                     canonical += path
                     identity[path] = DeleteConfirmation.Identity(e.size, e.mtime, e.dir)
                     entryLine(t.path, e) + "  size=${e.size}"
@@ -425,17 +425,19 @@ class FileTools @Inject constructor(
                 if (paths.isEmpty()) throw InvalidArgsException("no paths")
                 val entry = deletions.consume(token, call.sessionId)
                     ?: return@io ToolResult.error("TOKEN_INVALID", "Confirm token missing, expired (60s), replayed, or issued for another session. Re-run file_delete_probe.")
-                val canonical = DeleteConfirmation.collapseOverlaps(paths.map { resolve(it).path })
+                val canonical = DeleteConfirmation.collapseOverlaps(paths.map { resolve(it, call.sessionId).path })
                 if (canonical.toSet() != entry.paths.toSet())
                     return@io ToolResult.error("PATH_MISMATCH", "Paths differ from the probed list. Re-run file_delete_probe.")
                 ToolResult.text(canonical.map { path ->
-                    val t = resolve(path)
+                    val t = resolve(path, call.sessionId)
                     val snap = entry.identity[path]
-                    val now = saf.stat(t.root, path)
+                    val now = t.fs.stat(path)
                     if (snap != null && (now == null || now.size != snap.size || now.mtime != snap.modified || now.dir != snap.dir))
                         return@map "refused: ${t.path} (changed since probe: re-run file_delete_probe)"
-                    if (t.path == t.root.path) return@map "refused: ${t.path} (granted folder root)"
-                    saf.delete(t.root, path)
+                    // 任何后端的根都不可删除：SAF 授权根、app-private home 根同理。
+                    // 方向 A 之前只判 saf:，会让 home 根被整目录删除，这里补齐。
+                    if (t.fs.isRoot(t.path)) return@map "refused: ${t.path} (backend root cannot be deleted)"
+                    t.fs.delete(path)
                 }.joinToString("\n"))
             }
         },
@@ -444,28 +446,30 @@ class FileTools @Inject constructor(
             string("output", "Output .zip path", required = true)
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                val out = resolve(args.reqStr("output"))
-                val inputs = args.strs("paths").map { resolve(it) }
+                val out = resolve(args.reqStr("output"), call.sessionId)
+                val inputs = args.strs("paths").map { resolve(it, call.sessionId) }
                 if (inputs.isEmpty()) throw InvalidArgsException("no paths")
-                inputs.firstOrNull { saf.stat(it.root, it.path) == null }?.let { throw InvalidArgsException("Not found: ${it.path}") }
-                saf.mkdirs(out.root, out.path.substringBeforeLast('/', ""))
+                inputs.firstOrNull { it.fs.stat(it.path) == null }?.let { throw InvalidArgsException("Not found: ${it.path}") }
+                out.fs.mkdirs(out.path.substringBeforeLast('/', ""))
                 val names = HashSet<String>()
                 var files = 0
-                saf.openWrite(out.root, out.path, append = false).use { raw ->
+                out.fs.openWrite(out.path, append = false).use { raw ->
                     ZipOutputStream(raw.buffered()).use { zip ->
                         inputs.forEach { src ->
                             val base = src.path.substringBeforeLast('/', "")
-                            val (all, _) = saf.list(src.root, src.path, recursive = true, limit = 20_000)
-                            for ((p, e) in all) {
-                                if (!allowed(p) || p == out.path) continue
-                                if (e.dir) continue
+                            // 流式遍历：去掉 2 万条物化上限，边遍历边写 zip。
+                            // sorted=true 保持与原 list() 一致的「目录在前+名字升序」条目顺序，
+                            // 否则 (2) name 去重命名会分配到不同文件。
+                            src.fs.forEachEntry(src.path, recursive = true, sorted = true) { p, e ->
+                                if (!allowed(p, call.sessionId) || p == out.path) return@forEachEntry true
+                                if (e.dir) return@forEachEntry true
                                 var name = p.removePrefix("$base/")
-                                if (e.dir) name += "/"
                                 var k = 2
                                 while (!names.add(name)) name = "(${k++}) $name"
                                 zip.putNextEntry(ZipEntry(name))
-                                saf.openRead(src.root, p).use { it.copyTo(zip) }
+                                src.fs.openRead(p).use { it.copyTo(zip) }
                                 zip.closeEntry(); files++
+                                true
                             }
                         }
                     }
@@ -479,30 +483,37 @@ class FileTools @Inject constructor(
             bool("overwrite", "Replace files that already exist (default: skip them)")
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                val zip = resolve(args.reqStr("archive"))
-                val zipEntry = saf.stat(zip.root, zip.path) ?: throw InvalidArgsException("Not found: ${zip.path}")
+                val zip = resolve(args.reqStr("archive"), call.sessionId)
+                val zipEntry = zip.fs.stat(zip.path) ?: throw InvalidArgsException("Not found: ${zip.path}")
                 if (zipEntry.dir) throw InvalidArgsException("Not a file: ${zip.path}")
                 val destPath = args.str("dest") ?: "${zip.path.substringBeforeLast('/', "")}/${zip.path.substringAfterLast('/').substringBeforeLast('.')}"
-                val dest = resolve(destPath)
+                val dest = resolve(destPath, call.sessionId)
                 val overwrite = args.bool("overwrite") == true
-                saf.mkdirs(dest.root, dest.path)
+                dest.fs.mkdirs(dest.path)
                 var n = 0; var skippedUnsafe = 0; var skippedExisting = 0; var replaced = 0
-                var protectedEntry: String? = null
                 fun extract(charset: java.nio.charset.Charset): Boolean {
-                    saf.openRead(zip.root, zip.path).use { raw ->
+                    zip.fs.openRead(zip.path).use { raw ->
                         ZipInputStream(raw, charset).use { zis ->
                             while (true) {
                                 val e = zis.nextEntry ?: break
-                                val outPath = "${dest.path}/${e.name.trimEnd('/')}"
-                                if (!outPath.startsWith("${dest.path}/")) { skippedUnsafe++; continue }
-                                if (isProtected(outPath)) { protectedEntry = "${e.name} -> $outPath"; return true }
-                                if (e.isDirectory) { saf.mkdirs(dest.root, outPath); continue }
-                                if (saf.stat(dest.root, outPath) != null) {
+                                val name = e.name.trimEnd('/')
+                                // zip-slip: entry names must stay inside dest. A startsWith(dest)
+                                // check on outPath is useless because outPath is built by prefixing
+                                // dest.path, so it always starts with dest regardless of the name.
+                                // Reject absolute paths, backslash separators, empty/dot segments
+                                // and any parent traversal before joining.
+                                val unsafe = name.isEmpty() || name == "." ||
+                                    name.startsWith("/") || name.startsWith("\\") ||
+                                    name.contains('\\') || name.split('/').any { it == ".." || it.isEmpty() }
+                                if (unsafe) { skippedUnsafe++; continue }
+                                val outPath = "${dest.path}/$name"
+                                if (e.isDirectory) { dest.fs.mkdirs(outPath); continue }
+                                if (dest.fs.stat(outPath) != null) {
                                     if (!overwrite) { skippedExisting++; continue }
                                     replaced++
                                 }
-                                saf.mkdirs(dest.root, outPath.substringBeforeLast('/', ""))
-                                saf.openWrite(dest.root, outPath, append = false).use { o -> zis.copyTo(o) }
+                                dest.fs.mkdirs(outPath.substringBeforeLast('/', ""))
+                                dest.fs.openWrite(outPath, append = false).use { o -> zis.copyTo(o) }
                                 n++
                             }
                         }
@@ -515,10 +526,6 @@ class FileTools @Inject constructor(
                         n = 0; skippedExisting = 0; replaced = 0
                         extract(java.nio.charset.Charset.forName("GBK"))
                     } else throw e
-                }
-                protectedEntry?.let { hit ->
-                    return@io ToolResult.error("protected_path",
-                        "The archive contains $hit, which resolves to a protected privacy folder. Nothing was extracted.")
                 }
                 ToolResult.text(buildString {
                     append("Extracted $n files to ${dest.path}")
