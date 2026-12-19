@@ -47,9 +47,12 @@ class SafRootRegistry(private val externalRoot: String) {
         reason: String,
         grantedAt: Long,
         expiresAt: Long? = null,
+        scope: SafScope = SafScope.Global,
+        sessionId: String? = null,
     ): SafRoot {
         require(uri.isNotBlank()) { "uri must not be blank" }
-        val root = SafRoot(uri, ProtectedPaths.normalize(path, externalRoot), source, reason, grantedAt, expiresAt)
+        val root = SafRoot(uri, ProtectedPaths.normalize(path, externalRoot), source, reason, grantedAt,
+            scope = scope, sessionId = sessionId, expiresAt = expiresAt)
         roots[uri] = root
         return root
     }
@@ -59,6 +62,19 @@ class SafRootRegistry(private val externalRoot: String) {
         val next = newRoots.filter { !it.expired(now) }.associateBy { it.uri }
         roots.clear()
         roots.putAll(next)
+    }
+
+    /**
+     * 只替换 Global 根，保留 Session/Turn 内存根。落盘只存 Global，回流时用它避免把未落盘的
+     * 会话私有根冲掉（否则刚授权的会话根会被旧落盘值清空）。
+     */
+    fun replaceGlobal(newGlobal: Collection<SafRoot>, now: Long) {
+        val iterator = roots.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().value.scope == SafScope.Global) iterator.remove()
+        }
+        newGlobal.filter { r -> r.scope == SafScope.Global && !r.expired(now) }
+            .forEach { r -> roots[r.uri] = r }
     }
 
     /** 撤销一个根；不存在返回 null。成功时递增 [epoch] 并逐个通知监听者。 */
@@ -75,13 +91,41 @@ class SafRootRegistry(private val externalRoot: String) {
         return { listeners.remove(listener) }
     }
 
-    /** 当前有效的根（按授予时间排序）；顺带清掉已过期的条目。 */
-    fun active(now: Long): List<SafRoot> {
-        val it = roots.entries.iterator()
-        while (it.hasNext()) {
-            if (it.next().value.expired(now)) it.remove()
-        }
-        return roots.values.sortedBy { it.grantedAt }
+    /**
+     * 当前有效的根（按授予时间排序）。只过滤返回，不修改 [roots]——过期根必须留在 map 里，
+     * 供 [snapshot] 交给 reconcile 分类（reconcile 用全量快照把过期短期根主动释放，绝不复活成永久根）。
+     * 若在这里清理，BUG-1 会重新出现：过期根从快照消失 → 被当成"未知持久授权"补回成 Global 根。
+     */
+    fun active(now: Long): List<SafRoot> =
+        roots.values.filter { !it.expired(now) }.sortedBy { it.grantedAt }
+
+    /**
+     * 原始快照：返回所有根（含已过期），不清理。reconcile 用它区分"过期根"与"未知根"，
+     * 避免把过期短期根误当成新授权补回成永久 User 根（TTL 被绕过）。
+     */
+    fun snapshot(): List<SafRoot> = roots.values.toList()
+
+    /**
+     * 启动对账的分类（纯逻辑，可 JVM 单测）。给定所有根快照 + 系统持久授权集合 + 当前时间：
+     * - 系统授权已无（用户清了 / provider 卸载）→ 撤销注册表条目；
+     * - 过期短期根（系统授权可能还在，但 TTL 已到）→ 撤销 + 释放系统授权，绝不复活成永久根；
+     * - 系统有授权但注册表完全没有 → 真正的遗留持久授权，补回为 User 根。
+     */
+    fun reconcilePlan(all: Collection<SafRoot>, persisted: Set<String>, now: Long): ReconcilePlan {
+        // 只对 Global 根对账：Session/Turn 根不请求系统持久授权，也不会出现在 persisted 里，
+        // 若参与对账会被误判为"系统授权已清除"而撤销（但它们本应由会话生命周期清理）。
+        val global = all.filter { it.scope == SafScope.Global }
+        val toRevoke = global.filter { it.uri !in persisted }.map { it.uri }.toSet()
+        val toRelease = global.filter { it.uri in persisted && it.expired(now) }.map { it.uri }.toSet()
+        val known = global.map { it.uri }.toSet()
+        val toRestore = persisted.filter { it !in known }.toSet()
+        return ReconcilePlan(toRevoke, toRelease, toRestore)
+    }
+
+    /** 清理某会话的 Session/Turn 根（会话删除 / turn 结束调用）。返回被清理的根。 */
+    fun revokeSession(sessionId: String, scopes: Set<SafScope> = setOf(SafScope.Session, SafScope.Turn)): List<SafRoot> {
+        val targets = roots.values.filter { it.sessionId == sessionId && it.scope in scopes }
+        return targets.mapNotNull { revoke(it.uri) }
     }
 
     /**
@@ -90,9 +134,23 @@ class SafRootRegistry(private val externalRoot: String) {
      * 命中有效根 → [SafDecision.Allowed]；只命中一个已过期的临时根 → `saf_expired`；
      * 其余 → `saf_not_granted`。两条拒绝文案都告诉模型下一步该做什么。
      */
-    fun decide(path: String, now: Long): SafDecision {
+    /**
+     * 只判定「是否允许」的快路径：与 [decide] 命中逻辑一致，但不构造 Denied 文案对象。
+     * 供 file_search/file_list 对每条遍历结果调用（热路径），避免海量临时字符串与对象分配。
+     */
+    fun isAllowed(path: String, now: Long, sessionId: String? = null): Boolean {
         val n = ProtectedPaths.normalize(path, externalRoot).lowercase()
-        val matching = roots.values.filter { covers(it, n) }
+        return roots.values.any { root ->
+            (root.scope == SafScope.Global || (sessionId != null && root.sessionId == sessionId)) &&
+                !root.expired(now) && covers(root, n)
+        }
+    }
+
+    fun decide(path: String, now: Long, sessionId: String? = null): SafDecision {
+        val n = ProtectedPaths.normalize(path, externalRoot).lowercase()
+        // 作用域隔离：只有 Global 根或属于本会话的根可见。会话间不共享私有授权。
+        val visible = roots.values.filter { it.scope == SafScope.Global || (sessionId != null && it.sessionId == sessionId) }
+        val matching = visible.filter { covers(it, n) }
         matching.firstOrNull { !it.expired(now) }?.let { return SafDecision.Allowed(it) }
         matching.firstOrNull()?.let { stale ->
             return SafDecision.Denied(
@@ -128,11 +186,19 @@ data class SafRoot(
     val source: SafSource,
     val reason: String,
     val grantedAt: Long,
-    /** null = 长期根；否则为该时刻（epoch ms）起失效。 */
+    /** 作用域：Global 跨会话可见；Session/Turn 仅 [sessionId] 会话可见。旧数据默认 Global。 */
+    val scope: SafScope = SafScope.Global,
+    /** Session/Turn 根的归属会话；Global 为 null。 */
+    val sessionId: String? = null,
+    /** null = 长期根；否则为该时刻（epoch ms）起失效（本轮 Turn 根的时间兜底）。 */
     val expiresAt: Long? = null,
 ) {
     fun expired(now: Long): Boolean = expiresAt != null && now >= expiresAt
 }
+
+/** 授权作用域。只有 [Global] 跨会话可见；[Session]/[Turn] 严格按 sessionId 隔离。 */
+@Serializable
+enum class SafScope { Global, Session, Turn }
 
 /** 结构化判定结果；拒绝带稳定错误码，供工具层原样转成 `ToolResult.error(code, message)`。 */
 sealed interface SafDecision {
@@ -145,3 +211,10 @@ object SafDenial {
     const val NOT_GRANTED = "saf_not_granted"
     const val EXPIRED = "saf_expired"
 }
+
+/** reconcile 的分类结果：要撤销的、要释放系统授权的、要补回的 URI。 */
+data class ReconcilePlan(
+    val toRevoke: Set<String>,
+    val toRelease: Set<String>,
+    val toRestore: Set<String>,
+)

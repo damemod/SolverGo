@@ -1153,4 +1153,11 @@
     <string name="image_remote">The image is on the remote computer (%1$s) and can’t be shown on the phone</string>
     <string name="image_saved">Saved to %1$s</string>
     <string name="image_save_failed">Could not save the image</string>
+    <!-- SAF scope grant card -->
+    <string name="saf_grant_strip">Folder access needed</string>
+    <string name="saf_grant_body">"%1$s" needs folder access to continue. In the system picker, select the folder containing this path: %2$s</string>
+    <string name="saf_grant_turn">This turn only</string>
+    <string name="saf_grant_session">This session</string>
+    <string name="saf_grant_global">Global (persistent)</string>
+    <string name="saf_grant_pick">Pick a folder and grant</string>
 </resources>

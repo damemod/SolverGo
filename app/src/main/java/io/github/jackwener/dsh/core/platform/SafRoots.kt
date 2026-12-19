@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import io.github.jackwener.dsh.core.capability.tools.SafRoot
 import io.github.jackwener.dsh.core.capability.tools.SafRootRegistry
+import io.github.jackwener.dsh.core.capability.tools.SafScope
 import io.github.jackwener.dsh.core.capability.tools.SafSource
 
 /**
@@ -33,11 +34,18 @@ object SafRoots {
         reason: String,
         now: Long = System.currentTimeMillis(),
         ttlMs: Long? = null,
+        scope: SafScope = SafScope.Global,
+        sessionId: String? = null,
     ): SafRoot? {
         val path = Workspace.pickedDir(context, uri)?.dir?.path ?: return null
-        val persisted = runCatching { context.contentResolver.takePersistableUriPermission(uri, FLAGS) }.isSuccess
-        if (!persisted) return null
-        return registry.grant(uri.toString(), path, source, reason, now, ttlMs?.let { now + it })
+        // 只有 Global 根请求系统持久授权。Session/Turn 根若也 takePersistable，进程重启后
+        // 内存态丢失但系统授权还在，reconcile 会把它当"未知持久授权"补回成 Global 根，
+        // 造成会话私有授权跨会话泄漏。不请求持久授权即可从根上阻断。
+        if (scope == SafScope.Global) {
+            val persisted = runCatching { context.contentResolver.takePersistableUriPermission(uri, FLAGS) }.isSuccess
+            if (!persisted) return null
+        }
+        return registry.grant(uri.toString(), path, source, reason, now, ttlMs?.let { now + it }, scope, sessionId)
     }
 
     /** Revoke [uri]: drop it from [registry] and release the system grant. */
@@ -56,9 +64,16 @@ object SafRoots {
             .filter { it.isReadPermission || it.isWritePermission }
             .map { it.uri.toString() }
             .toSet()
-        registry.active(now).filter { it.uri !in persisted }.forEach { registry.revoke(it.uri) }
-        val known = registry.active(now).map { it.uri }.toSet()
-        persisted.filter { it !in known }.forEach { s ->
+        // 用全量快照（含过期）分类，而不是 active()——active() 会先清掉过期根，
+        // 导致过期短期根被误判为"未知持久授权"而复活成永久 User 根（TTL 被绕过）。
+        val plan = registry.reconcilePlan(registry.snapshot(), persisted, now)
+        plan.toRevoke.forEach { registry.revoke(it) }
+        // 过期短期根：系统授权可能还在，主动释放，避免下次重启又被当成遗留授权补回。
+        plan.toRelease.forEach { s ->
+            registry.revoke(s)
+            runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(s), FLAGS) }
+        }
+        plan.toRestore.forEach { s ->
             val uri = Uri.parse(s)
             val path = Workspace.pickedDir(context, uri)?.dir?.path ?: return@forEach
             registry.grant(s, path, SafSource.User, "restored from system grant", now)

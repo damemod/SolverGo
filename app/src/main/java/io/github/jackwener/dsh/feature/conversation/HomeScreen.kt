@@ -307,7 +307,9 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
     }
     when {
         live.takeover != null -> TakeoverCard(live.takeover) { vm.answerTakeover(live.takeover.requestKey, it) }
-        live.permission != null -> PermissionCard(live.permission) { vm.answerPermission(live.permission.requestKey, it) }
+        live.permission != null -> PermissionCard(live.permission,
+            onAnswer = { vm.answerPermission(live.permission.requestKey, it) },
+            onStorageGrant = { key, scope, uri -> vm.answerStorageGrant(key, scope, uri) })
         live.approval != null -> ApprovalCard(live.approval) { vm.approve(live.approval, it) }
         live.question != null -> QuestionCard(live.question, onSubmit = { vm.answer(live.question, it) }, onSkip = { vm.skipQuestion(live.question) })
         else -> Composer(

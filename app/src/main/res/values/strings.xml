@@ -1154,4 +1154,11 @@
     <string name="image_remote">图片在远程电脑上（%1$s），手机无法显示</string>
     <string name="image_saved">已保存到 %1$s</string>
     <string name="image_save_failed">图片保存失败</string>
+    <!-- SAF 三档授权卡 -->
+    <string name="saf_grant_strip">需要文件夹访问权限</string>
+    <string name="saf_grant_body">“%1$s”需要访问文件夹才能继续。请在系统选择器中选中包含此路径的文件夹：%2$s</string>
+    <string name="saf_grant_turn">仅本轮</string>
+    <string name="saf_grant_session">本会话</string>
+    <string name="saf_grant_global">全局（持久）</string>
+    <string name="saf_grant_pick">选择文件夹并授权</string>
 </resources>

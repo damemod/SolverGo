@@ -65,40 +65,6 @@ const DEVICE_SHELL_TOOLS = new Map([
 ])
 /** Built-in file tools whose `file_path` may be auto-allowed inside the app's own directories. */
 const FILE_WRITE_TOOLS = new Set(['write', 'edit'])
-/**
- * 批次1 受保护路径门（引擎侧同源）。结构化文件工具，按真实参数字段取路径：
- * read/read_image/write/edit 用 `file_path`，glob/grep 用 `path`。shell / adb_shell / termux_run 不纳入
- * （诚实标注绕过例外：这些工具可等价访问文件，门只覆盖结构化文件工具，不是硬隔离）。
- */
-const PROTECTED_FILE_TOOLS = new Map([
-  ['read', 'file_path'], ['read_image', 'file_path'], ['write', 'file_path'], ['edit', 'file_path'],
-  ['glob', 'path'], ['grep', 'path'],
-])
-const PROTECTED_ALIASES = [
-  ['/mnt/sdcard', '/storage/emulated/0'],
-  ['/storage/self/primary', '/storage/emulated/0'],
-  ['/sdcard', '/storage/emulated/0'],
-]
-/** Mirror of the app's ProtectedPaths.normalize (expand ~, collapse . / .., canonicalize storage aliases). */
-function normalizeProtected(path, cwd) {
-  // dsh's fs layer expands `~` via homedir() BEFORE resolving; without the same expansion here,
-  // `~/../../sdcard/DCIM/a.jpg` is judged as a literal `~` path and slips past the protected roots.
-  const expanded = path === '~' || path.startsWith('~/') ? `${homedir()}${path.slice(1)}` : path
-  const combined = expanded.startsWith('/') ? expanded : `${cwd ?? ''}/${expanded}`
-  const parts = []
-  for (const p of combined.split('/')) {
-    if (p === '' || p === '.') continue
-    if (p === '..') { parts.pop(); continue }
-    parts.push(p)
-  }
-  let joined = '/' + parts.join('/')
-  for (const [from, to] of PROTECTED_ALIASES) {
-    if (joined.toLowerCase() === from) { joined = to; break }
-    if (joined.toLowerCase().startsWith(from + '/')) { joined = to + joined.slice(from.length); break }
-  }
-  return joined
-}
-
 /** dsh / app permission presets (app PermissionPreset ids). */
 export const PRESETS = Object.freeze({ readOnly: 'read-only', ask: 'workspace-write', full: 'danger-full-access' })
 const PRESET_IDS = new Set(Object.values(PRESETS))
@@ -284,7 +250,7 @@ Approvals and safety:
 - Before deleting, moving or overwriting files, state exactly which files and folders are affected (list them, or give the count and paths) and confirm the scope with the user unless they already named the exact items. Prefer the narrowest scope; never act on whole storage roots.
 - The app hard-blocks some shell commands, in bash, adb_shell and termux_run alike (wiping storage roots or system directories, formatting or writing block devices, reboot/shutdown, fork bombs, executing decoded payloads, uninstalling system packages, deleting system settings): such a call is refused before it runs and returns HARDLINE_BLOCKED. Never try to work around a block.
 
-${screenSection(descriptors)}${shell ? "Shell: the bash tool runs Android's /system/bin/sh (mksh) with toybox utilities, not GNU bash/coreutils; there is no root. " : ''}The user's shared storage is /sdcard (= /storage/emulated/0). Your home folder (the starting working directory) is the user's "DSH" folder: they open and edit it in the system Files app and in other apps' file pickers, so save files they should get there (not in temp folders). The user may instead give a conversation a folder of theirs on shared storage (under /storage/emulated/0 or an SD card's /storage/XXXX-XXXX) as its working directory: there you work on their original files in place. Shared storage has no symlinks, hard links or executable bit (chmod does nothing), so run scripts through their interpreter (sh build.sh), never ./build.sh.${deviceTools ? ' Toolchains Android\'s shell lacks (git, python, node, compilers) are in the user\'s Termux, if installed: termux_run with cwd set to that folder sees the same path once Termux has its own storage permission (termux-setup-storage); git there needs safe.directory for it.' : ''}
+${screenSection(descriptors)}${shell ? "Shell: the bash tool runs Android's /system/bin/sh (mksh) with toybox utilities, not GNU bash/coreutils; there is no root. " : ''}The user's shared storage is /sdcard (= /storage/emulated/0). Your home folder (the starting working directory) is the user's "DSH" folder: they open and edit it in the system Files app and in other apps' file pickers, so save files they should get there (not in temp folders). Shared storage (/sdcard, SD cards) is NOT a working directory — the engine cannot cd into it. To work on the user's files there, ask them to grant a folder in DSH → Settings → Storage access (or pick one in the folder picker); the file_* tools then read and write inside granted folders, including PDF, Word (docx), Excel (xlsx), PowerPoint (pptx) text and images (HEIC included). No working-directory change is needed for file_*. Shared storage has no symlinks, hard links or executable bit (chmod does nothing), so run scripts through their interpreter (sh build.sh), never ./build.sh.${deviceTools ? ' Toolchains Android\'s shell lacks (git, python, node, compilers) are in the user\'s Termux, if installed: termux_run with cwd set to a folder on shared storage sees the same path once Termux has its own storage permission (termux-setup-storage); git there needs safe.directory for it.' : ''}
 
 Long tasks (working through a list, many screens): keep calling tools until the task is done. A reply without a tool call ends the task — there is no automatic next round, so never say you will continue later or automatically. Track progress with todo_write (which items are done) so a resumed task does not repeat actions that already took effect; if you must stop, say why, what is done, what remains and how to continue.
 
@@ -396,34 +362,6 @@ export function apply(ctx, config = {}) {
     try { return agent === undefined ? undefined : ctx.get('workingDirectory')?.get(agent.session) } catch { return undefined }
   }
 
-  // 批次1：受保护路径清单（换行分隔，App 侧规范化后经 DSH_PROTECTED_PATHS 注入）。
-  const protectedRoots = (process.env.DSH_PROTECTED_PATHS ?? '').split('\n').map(s => s.trim()).filter(s => s !== '')
-  const protectedVerdict = exec => {
-    const field = PROTECTED_FILE_TOOLS.get(exec.name)
-    if (field === undefined || protectedRoots.length === 0) return undefined
-    // glob/grep recurse: a path inside OR ABOVE a protected root can surface protected content.
-    // read/write/edit/read_image touch exactly one file, so only the "inside" case applies to them.
-    const recursive = exec.name === 'glob' || exec.name === 'grep'
-    const cwd = sessionCwd(exec.agent) ?? process.env.HOME
-    let raw = exec.arguments?.[field]
-    if (typeof raw !== 'string' || raw.trim() === '') {
-      // glob/grep omitting `path` search the session working directory. Judge that directory
-      // instead of passing silently — otherwise a cwd inside a protected root leaks content.
-      if (!recursive) return undefined
-      const sc = sessionCwd(exec.agent)
-      if (typeof sc !== 'string' || sc.trim() === '') return undefined
-      raw = sc
-    }
-    const n = normalizeProtected(raw, cwd).toLowerCase()
-    const hit = protectedRoots.some(r0 => {
-      const r = normalizeProtected(r0, cwd).toLowerCase()
-      if (n === r || n.startsWith(r + '/')) return true // inside the protected root
-      // Searching an ANCESTOR (e.g. /storage/emulated/0 for root .../DCIM) recurses into it.
-      return recursive && r.startsWith(n.endsWith('/') ? n : n + '/')
-    })
-    return hit ? { path: raw } : undefined
-  }
-
   // ── 5. dsh runtime warnings → engine.log ───────────────────────────────────
   // SDK mode has no console exporter; without this, retries, compaction / spill / attachment
   // failures and fallbacks are invisible in the log users send back.
@@ -523,14 +461,6 @@ export function apply(ctx, config = {}) {
       log(ctx, 'warn', `hardline blocked ${exec.name} (${v.rule})`)
       return { kind: 'deny', reason: refusalText(v), info: { name: 'HardlineBlocked', code: 'HARDLINE_BLOCKED' } }
     }
-    // 批次1 受保护路径门：在 hardline 之后、审批/autoAllowed/sensitive 短路之前判，命中即拒，
-    // 不给"批准一次"绕过隐私目录的机会。只覆盖结构化文件工具，shell 不在范围内（诚实标注）。
-    const p = protectedVerdict(exec)
-    if (p !== undefined) {
-      log(ctx, 'warn', `protected path blocked ${exec.name} (${p.path})`)
-      return { kind: 'deny', reason: `Path '${p.path}' is in a protected privacy folder; access is refused.`,
-        info: { name: 'ProtectedPath', code: 'PROTECTED_PATH' } }
-    }
     // ── 2. approvals ──────────────────────────────────────────────────────────
     const decision = await next()
     const root = rootSessionId(ctx, exec.agent)
@@ -563,8 +493,7 @@ export function apply(ctx, config = {}) {
     ctx.tools.guard(exec => {
       const v = hardlineVerdict(exec)
       if (v !== undefined) return refusalText(v)
-      const p = protectedVerdict(exec)
-      return p === undefined ? undefined : `Path '${p.path}' is in a protected privacy folder; access is refused.`
+      return undefined
     })
   }
 
