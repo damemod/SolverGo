@@ -107,6 +107,8 @@ class SessionStore @Inject constructor(
     private val remotes: RemoteEngines,
     /** P1-1 "会话结束即关": turn-end cleanup of the shared adbd. Lazy to avoid an init-time cycle. */
     private val localAdb: dagger.Lazy<LocalAdb>,
+    /** SAF JIT 授权卡：Lazy 避免 SessionStore→CapabilityHub→FileTools→SafRootsStore 初始化环。 */
+    private val safRootsStore: dagger.Lazy<io.github.jackwener.dsh.core.capability.tools.SafRootsStore>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> android.util.Log.e(TAG, "session task crashed", e) })
     private val states = ConcurrentHashMap<String, MutableStateFlow<SessionLive>>()
@@ -116,6 +118,10 @@ class SessionStore @Inject constructor(
     private val approvalUnits = ApprovalUnitTable()
     private val questions = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
     private val permissions = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    /** SAF JIT 授权卡：会话被拒路径 → 用户选中的 scope（null=拒绝）。与 permissions 分离，回答类型不同。 */
+    private val storageGrants = ConcurrentHashMap<String, CompletableDeferred<io.github.jackwener.dsh.core.capability.tools.SafScope?>>()
+    /** key → (sessionId, 被拒路径)；授权兑现时据此登记根。 */
+    private val storageGrantCtx = ConcurrentHashMap<String, Pair<String, String>>()
     private val takeovers = ConcurrentHashMap<String, CompletableDeferred<TakeoverAnswer>>()
     /**
      * Sessions whose task was already continued automatically once (after an engine loss or an
@@ -962,6 +968,8 @@ class SessionStore @Inject constructor(
         }
         (descendants + sessionId).forEach { id ->
             deletedIds += id
+            // 会话删除即清理该会话的私有 SAF 根（Session/Turn），全局根不动。
+            safRootsStore.get().revokeSession(id)
             dao.delete(id); dao.deleteEvents(id); states.remove(id)
             resumedIn.remove(id); logSeqs.forget(id)
         }
@@ -1454,6 +1462,48 @@ class SessionStore @Inject constructor(
     fun answerPermission(requestKey: String, granted: Boolean) { permissions[requestKey]?.complete(granted) }
 
     /**
+     * 工具命中 `saf_not_granted` 时的 JIT 授权卡：在 composer slot 挂一张三档授权卡，
+     * 挂起当前调用直到用户选 本轮/本会话/全局（返回对应 [SafScope]）或拒绝（null）。
+     */
+    suspend fun requestStorageGrant(sessionId: String, toolName: String, path: String): io.github.jackwener.dsh.core.capability.tools.SafScope? {
+        if (sessionId.isEmpty()) return null
+        val owner = rootOf(sessionId)
+        val key = UUID.randomUUID().toString()
+        val deferred = CompletableDeferred<io.github.jackwener.dsh.core.capability.tools.SafScope?>()
+        storageGrants[key] = deferred
+        storageGrantCtx[key] = owner to path
+        return try {
+            awaitCard(owner, PendingPermission(key, owner, toolName, null, path, safPath = path), key, storageGrants, deferred) {
+                if (!AppVisibility.isForeground) announceWaiting(owner, context.getString(R.string.perm_card_strip), path)
+            }
+        } finally {
+            storageGrantCtx.remove(key)
+        }
+    }
+
+    /**
+     * 用户点了某一档：系统目录选择器返回 [uri] 后，先按 [scope] 登记根，再兑现 deferred。
+     * 顺序关键——工具调用重试前根必须已经生效，否则会二次命中 saf_not_granted。
+     * [uri] 为 null（用户取消选择）或登记失败按拒绝处理，不扩大权限。
+     */
+    fun answerStorageGrant(requestKey: String, scope: io.github.jackwener.dsh.core.capability.tools.SafScope?, uri: android.net.Uri?) {
+        val ctx = storageGrantCtx[requestKey]
+        val store = safRootsStore.get()
+        val granted = if (scope != null && uri != null && ctx != null) {
+            store.grant(
+                uri,
+                if (scope == io.github.jackwener.dsh.core.capability.tools.SafScope.Global)
+                    io.github.jackwener.dsh.core.capability.tools.SafSource.User
+                else io.github.jackwener.dsh.core.capability.tools.SafSource.Request,
+                "just-in-time storage grant",
+                scope = scope,
+                sessionId = ctx.first,
+            ) != null
+        } else false
+        storageGrants[requestKey]?.complete(if (granted) scope else null)
+    }
+
+    /**
      * A step only the user can do (hand_to_user, a protected page): the 我来处理 / 跳过 card. On 我来处理
      * [handOver] puts the app on the user's screen (false: it already is there) and the card turns into
      * 处理好了 / 我自己做完了 / 不做了. Returns the final answer; [TakeoverAnswer.Abort] also when the
@@ -1516,6 +1566,8 @@ class SessionStore @Inject constructor(
     }
 
     private suspend fun onTurnFinished(sessionId: String) {
+        // Turn 根仅本轮有效：turn 结束即清理，expiresAt 只是时间兜底。
+        safRootsStore.get().revokeSession(sessionId, setOf(io.github.jackwener.dsh.core.capability.tools.SafScope.Turn))
         if (waitForNetwork(sessionId)) return
         val live = flowOf(sessionId).value
         if (live.queue.isNotEmpty()) {

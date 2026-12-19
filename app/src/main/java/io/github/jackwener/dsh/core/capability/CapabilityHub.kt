@@ -13,7 +13,6 @@ import io.github.jackwener.dsh.core.capability.tools.FileTools
 import io.github.jackwener.dsh.core.capability.tools.KnowledgeTools
 import io.github.jackwener.dsh.core.capability.tools.MediaTools
 import io.github.jackwener.dsh.core.capability.tools.NotificationTools
-import io.github.jackwener.dsh.core.capability.tools.ProtectedPathException
 import io.github.jackwener.dsh.core.capability.tools.RuleTools
 import io.github.jackwener.dsh.core.capability.tools.ScreenTools
 import io.github.jackwener.dsh.core.capability.tools.SystemTools
@@ -195,16 +194,6 @@ class CapabilityHub @Inject constructor(
         val callId = params["callId"]?.jsonPrimitive?.contentOrNull ?: ""
         val args = (params["args"] as? JsonObject) ?: JsonObject(emptyMap())
         val tool = allTools[name] ?: return ToolResult.error("invalid_args", "unknown tool $name")
-        // 受保护路径公共兜底门：所有设备工具入口（含规则步骤直调）统一拦截 file_* 里的隐私目录。
-        // FileTools.resolve() 内也有一道门；这里覆盖任何绕过 ToolSet 直调的路径，双保险。
-        files.protectedHit(name, args)?.let { hit ->
-            // The gate also fires while the protected-path setting is still loading; that is not a
-            // path refusal and must not be reported as one. Retry is the actionable advice there.
-            return if (hit == io.github.jackwener.dsh.core.capability.tools.FileTools.NOT_READY_HIT) ToolResult.error("not_ready",
-                "The privacy-folder list is still loading; nothing was read or changed. Try again in a moment.")
-            else ToolResult.error("protected_path",
-                "Path '$hit' is in a protected privacy folder. Access is refused; nothing was read or changed.")
-        }
         val group = ToolGroup.of(tool.descriptor.group)
         if (group !in settings.current().enabledGroups) return ToolResult.error("not_authorized",
             "The '${tool.descriptor.group}' capability is turned off. Ask the user to enable it in DSH → Settings → Agent.")
@@ -297,6 +286,27 @@ class CapabilityHub @Inject constructor(
                         "Missing permission: ${e.what}. Automations cannot ask the user for it; skip this step and report that DSH needs '${e.what}' (DSH → Settings → Permissions).")
                     if (attempt++ >= 3 || !call.waitFor("grant '${e.what}'") { sessions.get().requestPermission(sessionId, name, e.what) })
                         return ToolResult.error("permission_missing", "Missing permission: ${e.what}. The user declined to grant it; continue without this capability or explain what is needed.")
+                } catch (e: io.github.jackwener.dsh.core.capability.tools.SafDeniedException) {
+                    // JIT 授权：attended 会话访问未授权文件夹 → 弹三档授权卡（本轮/本会话/全局），
+                    // 选中后 scope 已登记为根，重试同一调用；未授权/过期/无人值守仍返回明确错误。
+                    if (e.code != io.github.jackwener.dsh.core.capability.tools.SafDenial.NOT_GRANTED ||
+                        call.unattended || sessionId.isEmpty() || e.path.isBlank()
+                    ) {
+                        result = ToolResult.error(e.code, e.message ?: "path is outside the granted storage folders")
+                        continue
+                    }
+                    if (attempt++ >= 2) {
+                        result = ToolResult.error(e.code,
+                            "The folder is still not granted after two attempts. Ask the user to grant it in DSH → Settings → Storage access.")
+                        continue
+                    }
+                    val scope = call.waitFor("grant folder '${e.path}'") {
+                        sessions.get().requestStorageGrant(sessionId, name, e.path)
+                    }
+                    if (scope == null) {
+                        result = ToolResult.error(e.code, "The user declined the storage grant; continue without this path or explain what is needed.")
+                    }
+                    // scope != null → 根已登记，不设 result，while 重试工具调用。
                 }
             }
             result.also { r -> ShotStore.save(context, sessionId, call.callId, r.content.filterIsInstance<Content.Image>()) }
@@ -306,10 +316,6 @@ class CapabilityHub @Inject constructor(
             ToolResult.error("failed", "The step timed out internally (${e.message}); check the current state before retrying.")
         } catch (e: InvalidArgsException) {
             ToolResult.error("invalid_args", e.message ?: "invalid arguments")
-        } catch (e: ProtectedPathException) {
-            ToolResult.error("protected_path", e.message ?: "path is protected")
-        } catch (e: io.github.jackwener.dsh.core.capability.tools.SafDeniedException) {
-            ToolResult.error(e.code, e.message ?: "path is outside the granted storage folders")
         } catch (e: Exception) {
             Log.w(TAG, "tool $name failed", e)
             ToolResult.error("failed", "${e.javaClass.simpleName}: ${e.message}")

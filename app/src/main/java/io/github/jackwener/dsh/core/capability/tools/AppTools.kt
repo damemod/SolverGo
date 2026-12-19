@@ -149,8 +149,8 @@ class AppTools @Inject constructor(
                 val saf = SafFs(context, reg)
                 val targets = args.strs("paths").map { raw ->
                     val canonical = reg.canonical(raw)
-                    when (val d = reg.decide(canonical, System.currentTimeMillis())) {
-                        is SafDecision.Denied -> throw SafDeniedException(d.code, d.message)
+                    when (val d = reg.decide(canonical, System.currentTimeMillis(), call.sessionId)) {
+                        is SafDecision.Denied -> throw SafDeniedException(d.code, d.message, canonical)
                         is SafDecision.Allowed -> SafFileTarget(canonical, d.root)
                     }
                 }

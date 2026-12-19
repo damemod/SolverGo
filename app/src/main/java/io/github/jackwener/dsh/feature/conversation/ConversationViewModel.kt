@@ -198,6 +198,9 @@ open class ConversationController(
     fun answer(q: PendingQuestion, answers: Map<String, Pair<List<String>, String?>>) = store.answerQuestion(q.requestKey, answers)
     fun skipQuestion(q: PendingQuestion) = store.answerQuestion(q.requestKey, q.questions.associate { it.id to (emptyList<String>() to null) })
     fun answerPermission(requestKey: String, granted: Boolean) = store.answerPermission(requestKey, granted)
+    /** SAF 三档授权卡：用户选中的 scope + 系统目录选择器返回的 uri（null=拒绝/取消）。 */
+    fun answerStorageGrant(requestKey: String, scope: io.github.jackwener.dsh.core.capability.tools.SafScope?, uri: android.net.Uri?) =
+        store.answerStorageGrant(requestKey, scope, uri)
     fun answerTakeover(requestKey: String, answer: TakeoverAnswer) = store.answerTakeover(requestKey, answer)
     fun removeQueued(id: String) = store.removeQueued(sessionId.value, id)
     fun sendQueuedNow(id: String) = viewModelScope.launch { store.sendQueuedNow(sessionId.value, id) }

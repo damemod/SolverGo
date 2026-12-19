@@ -43,6 +43,8 @@ data class PendingPermission(
     /** PermissionCatalog id, or null when only a description is known (e.g. Shizuku). */
     val permissionId: String?,
     val what: String,
+    /** Non-null for a storage-grant card: the folder path DSH asks the user to grant. */
+    val safPath: String? = null,
 )
 
 /**

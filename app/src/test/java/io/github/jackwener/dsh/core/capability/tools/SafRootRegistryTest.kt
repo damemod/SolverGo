@@ -133,4 +133,117 @@ class SafRootRegistryTest {
         val second = r.grant("content://x/2", "/sdcard/A", SafSource.Request, "a", grantedAt = 1000L)
         assertEquals(listOf(second.uri, first.uri), r.active(3000L).map { it.uri })
     }
+
+    @Test fun `snapshot keeps expired roots so reconcile can tell them from unknown grants`() {
+        val r = registry()
+        r.grantSd("Download", now = 1000L, ttl = 500L)
+        assertTrue(r.active(1600L).isEmpty())
+        // snapshot still has the expired entry (active() purged its own view but roots map is intact)
+        assertEquals(1, r.snapshot().size)
+    }
+
+    @Test fun `reconcile releases an expired temporary root instead of restoring it as permanent`() {
+        val r = registry()
+        val g = r.grantSd("Download", now = 1000L, ttl = 500L)
+        // system still holds the persisted grant; the TTL has elapsed.
+        val plan = r.reconcilePlan(r.snapshot(), setOf(g.uri), now = 1600L)
+        assertTrue(plan.toRevoke.isEmpty())
+        assertEquals(setOf(g.uri), plan.toRelease)
+        assertTrue(plan.toRestore.isEmpty())
+    }
+
+    @Test fun `reconcile restores a genuinely unknown persisted grant`() {
+        val r = registry()
+        val plan = r.reconcilePlan(emptyList(), setOf("content://x/unknown"), now = 1600L)
+        assertTrue(plan.toRevoke.isEmpty())
+        assertTrue(plan.toRelease.isEmpty())
+        assertEquals(setOf("content://x/unknown"), plan.toRestore)
+    }
+
+    @Test fun `reconcile revokes a registry root whose system grant was cleared`() {
+        val r = registry()
+        val g = r.grantSd("Download")
+        val plan = r.reconcilePlan(r.snapshot(), emptySet(), now = 1600L)
+        assertEquals(setOf(g.uri), plan.toRevoke)
+        assertTrue(plan.toRelease.isEmpty())
+        assertTrue(plan.toRestore.isEmpty())
+    }
+
+    // ---- 作用域隔离（m00893：会话间不共享私有授权）----
+
+    @Test fun `session root is invisible to another session`() {
+        val r = registry()
+        r.grant("content://x/s1", "/sdcard/Private", SafSource.Request, "jit", grantedAt = 1000L,
+            scope = SafScope.Session, sessionId = "s1")
+        assertTrue(r.decide("/sdcard/Private/a.txt", 2000L, "s1") is SafDecision.Allowed)
+        assertTrue(r.decide("/sdcard/Private/a.txt", 2000L, "s2") is SafDecision.Denied)
+        assertTrue(r.decide("/sdcard/Private/a.txt", 2000L, null) is SafDecision.Denied)
+    }
+
+    @Test fun `global root is visible to every session`() {
+        val r = registry()
+        r.grant("content://x/g", "/sdcard/Shared", SafSource.User, "settings", grantedAt = 1000L)
+        assertTrue(r.decide("/sdcard/Shared/a.txt", 2000L, "s1") is SafDecision.Allowed)
+        assertTrue(r.decide("/sdcard/Shared/a.txt", 2000L, "s2") is SafDecision.Allowed)
+        assertTrue(r.decide("/sdcard/Shared/a.txt", 2000L, null) is SafDecision.Allowed)
+    }
+
+    @Test fun `reconcile ignores session roots`() {
+        val r = registry()
+        val session = r.grant("content://x/s1", "/sdcard/Private", SafSource.Request, "jit", grantedAt = 1000L,
+            scope = SafScope.Session, sessionId = "s1")
+        // 会话根不请求系统持久授权，persisted 为空；reconcile 不得撤销它（由会话生命周期清理）。
+        val plan = r.reconcilePlan(r.snapshot(), emptySet(), now = 1600L)
+        assertTrue(plan.toRevoke.isEmpty())
+        assertTrue(plan.toRelease.isEmpty())
+        assertTrue(plan.toRestore.isEmpty())
+    }
+
+    @Test fun `revokeSession only clears that session's private roots`() {
+        val r = registry()
+        r.grant("content://x/s1", "/sdcard/A", SafSource.Request, "jit", grantedAt = 1000L, scope = SafScope.Session, sessionId = "s1")
+        r.grant("content://x/s2", "/sdcard/B", SafSource.Request, "jit", grantedAt = 1000L, scope = SafScope.Session, sessionId = "s2")
+        r.grant("content://x/g", "/sdcard/C", SafSource.User, "settings", grantedAt = 1000L)
+        val cleared = r.revokeSession("s1")
+        assertEquals(1, cleared.size)
+        assertTrue(r.decide("/sdcard/A/a.txt", 2000L, "s1") is SafDecision.Denied)
+        assertTrue(r.decide("/sdcard/B/b.txt", 2000L, "s2") is SafDecision.Allowed)
+        assertTrue(r.decide("/sdcard/C/c.txt", 2000L, "s1") is SafDecision.Allowed)
+    }
+
+    @Test fun `isAllowed matches decide on scope and expiry`() {
+        val r = registry()
+        r.grant("content://x/g", "/sdcard/Shared", SafSource.User, "settings", grantedAt = 1000L)
+        r.grant("content://x/s1", "/sdcard/Private", SafSource.Request, "jit", grantedAt = 1000L,
+            scope = SafScope.Session, sessionId = "s1")
+        r.grant("content://x/expired", "/sdcard/Temp", SafSource.Request, "jit", grantedAt = 1000L,
+            scope = SafScope.Session, sessionId = "s1", expiresAt = 1500L)
+        // 快路径与 decide 在允许/拒绝/过期/作用域上必须一致，否则 file_search 会漏或泄露。
+        assertEquals(
+            r.decide("/sdcard/Shared/a.txt", 1200L, "s2") is SafDecision.Allowed,
+            r.isAllowed("/sdcard/Shared/a.txt", 1200L, "s2"),
+        )
+        assertEquals(
+            r.decide("/sdcard/Private/a.txt", 1200L, "s1") is SafDecision.Allowed,
+            r.isAllowed("/sdcard/Private/a.txt", 1200L, "s1"),
+        )
+        assertEquals(
+            r.decide("/sdcard/Private/a.txt", 1200L, "s2") is SafDecision.Allowed,
+            r.isAllowed("/sdcard/Private/a.txt", 1200L, "s2"),
+        )
+        assertEquals(
+            r.decide("/sdcard/Temp/a.txt", 1600L, "s1") is SafDecision.Allowed,
+            r.isAllowed("/sdcard/Temp/a.txt", 1600L, "s1"),
+        )
+    }
+
+    @Test fun `replaceGlobal preserves session roots`() {
+        val r = registry()
+        val session = r.grant("content://x/s1", "/sdcard/Private", SafSource.Request, "jit", grantedAt = 1000L,
+            scope = SafScope.Session, sessionId = "s1")
+        val global = r.grant("content://x/g", "/sdcard/Shared", SafSource.User, "settings", grantedAt = 1000L)
+        r.replaceGlobal(listOf(global.copy(reason = "reloaded")), 2000L)
+        assertTrue(r.decide("/sdcard/Private/a.txt", 2000L, "s1") is SafDecision.Allowed)
+        assertTrue(r.decide("/sdcard/Shared/a.txt", 2000L, "s1") is SafDecision.Allowed)
+    }
 }
