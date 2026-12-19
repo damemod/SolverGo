@@ -11,7 +11,9 @@ class ProtectedPathsTest {
     @Test fun normalizesStorageAliases() {
         assertEquals("/storage/emulated/0/DCIM", ProtectedPaths.normalize("/sdcard/DCIM", root))
         assertEquals("/storage/emulated/0/Pictures", ProtectedPaths.normalize("/mnt/sdcard/Download/../Pictures", root))
-        assertEquals("/storage/self/primary/Music/a.mp3", ProtectedPaths.normalize("/storage/self/primary/Music/a.mp3", root))
+        // /storage/self/primary 是 /storage/emulated/0 的别名，必须归一到规范根
+        // （SafRootRegistry 白名单判定依赖别名归一，绝不保留别名形式）。
+        assertEquals("/storage/emulated/0/Music/a.mp3", ProtectedPaths.normalize("/storage/self/primary/Music/a.mp3", root))
     }
 
     @Test fun collapsesDotDot() {
