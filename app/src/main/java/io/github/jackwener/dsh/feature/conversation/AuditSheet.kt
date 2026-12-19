@@ -76,15 +76,34 @@ private fun scopeLabel(scope: String): String = when (scope) {
     ApprovalAudit.SCOPE_PRESET -> stringResource(R.string.audit_scope_preset)
     ApprovalAudit.SCOPE_SESSION_GRANT -> stringResource(R.string.audit_scope_session_grant)
     ApprovalAudit.SCOPE_CARD -> stringResource(R.string.audit_scope_card)
+    ApprovalAudit.SCOPE_EXECUTION -> stringResource(R.string.audit_scope_execution)
     else -> scope
+}
+
+@Composable
+private fun execLabel(result: String): String = when (result) {
+    ApprovalAudit.EXEC_OK -> stringResource(R.string.audit_exec_ok)
+    ApprovalAudit.EXEC_ERROR -> stringResource(R.string.audit_exec_error)
+    ApprovalAudit.EXEC_DENIED -> stringResource(R.string.audit_exec_denied)
+    else -> result
+}
+
+@Composable
+private fun sourceLabel(source: String): String = when (source) {
+    ApprovalAudit.SOURCE_ENGINE -> stringResource(R.string.audit_source_engine)
+    ApprovalAudit.SOURCE_RULE_AGENT -> stringResource(R.string.audit_source_rule_agent)
+    ApprovalAudit.SOURCE_RULE_STEPS -> stringResource(R.string.audit_source_rule_steps)
+    else -> source
 }
 
 @Composable
 private fun AuditRow(entry: AuditEntry) {
     val c = Dsh.colors
+    // 执行点记录（stage=execute）的结果是 ok/error/denied，和审批结果的 allowed-once 等分属两套词表。
+    val execute = entry.stage == ApprovalAudit.STAGE_EXECUTE
     val resultTone = when (entry.result) {
-        ApprovalAudit.RESULT_REJECTED -> Tone.Error
-        ApprovalAudit.RESULT_ALLOWED_ONCE, ApprovalAudit.RESULT_ALLOW_SESSION -> Tone.Success
+        ApprovalAudit.RESULT_REJECTED, ApprovalAudit.EXEC_ERROR, ApprovalAudit.EXEC_DENIED -> Tone.Error
+        ApprovalAudit.RESULT_ALLOWED_ONCE, ApprovalAudit.RESULT_ALLOW_SESSION, ApprovalAudit.EXEC_OK -> Tone.Success
         else -> Tone.Neutral
     }
     SettingsCard {
@@ -93,11 +112,12 @@ private fun AuditRow(entry: AuditEntry) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(entry.tool, style = DshType.s14m, color = c.labelPrimary, modifier = Modifier.weight(1f))
-                Tag(resultLabel(entry.result), tone = resultTone)
+                Tag(if (execute) execLabel(entry.result) else resultLabel(entry.result), tone = resultTone)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Tag(scopeLabel(entry.scope), tone = Tone.Info)
-                Tag(stringResource(R.string.audit_preset, entry.preset))
+                Tag(if (entry.ruleId != null) "rule #${entry.ruleId}" else stringResource(R.string.audit_preset, entry.preset))
+                entry.source?.let { Tag(sourceLabel(it)) }
                 entry.risk?.let { Tag(stringResource(R.string.audit_risk, it), tone = Tone.Warn) }
                 if (entry.outward == true) Tag(stringResource(R.string.audit_outward), tone = Tone.Warn)
             }

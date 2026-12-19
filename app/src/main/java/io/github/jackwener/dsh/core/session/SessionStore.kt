@@ -1190,6 +1190,31 @@ class SessionStore @Inject constructor(
         else -> throw JsonRpcException(-32601, "unsupported $method")
     }
 
+    /**
+     * C3：执行点记录。审批层只管"能不能做"，这里补"做完没有"——同一次调用与审批记录共享
+     * `callId`（规则 Steps 直调没有审批记录，也照记执行结果）。只写元数据：工具名、调用 id、
+     * 来源、结果；不写参数、不写返回内容。写失败不影响工具结果（账本是最佳努力本地证据）。
+     */
+    suspend fun auditExecution(sessionId: String, tool: String, callId: String?, result: String,
+                               source: String, ruleId: String?, preset: String) {
+        if (sessionId.isEmpty()) return
+        try {
+            appendLocal(sessionId, ApprovalAudit.TYPE, ApprovalAudit.record(
+                tool = tool,
+                scope = ApprovalAudit.SCOPE_EXECUTION,
+                result = result,
+                preset = preset,
+                callId = callId,
+                stage = ApprovalAudit.STAGE_EXECUTE,
+                source = source,
+                ruleId = ruleId,
+            ), forcePersist = true)
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            android.util.Log.w(TAG, "audit execution write failed for $tool/$sessionId", t)
+        }
+    }
+
     private suspend fun approve(p: JsonObject): String {
         // Approvals belong to the root conversation. dsh sends them for root sessions only (a subagent's
         // approval policy is pinned to `never`); a child id would resolve to its root here.
@@ -1207,7 +1232,8 @@ class SessionStore @Inject constructor(
         // failure must not turn an already-made approval into -32603 (the engine would get no outcome),
         // so write failures are logged and reported as false. Callers that persist an authorization
         // (AllowSession) use that result to keep the grant consistent with its ledger entry.
-        suspend fun audit(scope: String, result: String, risk: Risk?, outward: Boolean?, preset: String): Boolean = try {
+        suspend fun audit(scope: String, result: String, risk: Risk?, outward: Boolean?, preset: String,
+                          source: String = ApprovalAudit.SOURCE_ENGINE, ruleId: String? = null): Boolean = try {
             appendLocal(sessionId, ApprovalAudit.TYPE, ApprovalAudit.record(
                 tool = tool,
                 scope = scope,
@@ -1216,6 +1242,8 @@ class SessionStore @Inject constructor(
                 risk = risk?.name,
                 outward = outward,
                 callId = callId,
+                source = source,
+                ruleId = ruleId,
             ), forcePersist = true)
         } catch (t: Throwable) {
             // A cancelled approval (engine exiting mid-write) must propagate cancellation, not be
@@ -1228,7 +1256,8 @@ class SessionStore @Inject constructor(
             // Unattended: never prompt; allow only what the rule's owner approved.
             val spec = rules.get(ruleId)?.let { RpcJson.decodeFromString(RuleSpec.serializer(), it.specJson) }
             val allowed = spec != null && tool in spec.allowedTools
-            audit(ApprovalAudit.SCOPE_UNATTENDED, if (allowed) ApprovalAudit.RESULT_ALLOWED_ONCE else ApprovalAudit.RESULT_REJECTED, null, null, "rule")
+            audit(ApprovalAudit.SCOPE_UNATTENDED, if (allowed) ApprovalAudit.RESULT_ALLOWED_ONCE else ApprovalAudit.RESULT_REJECTED, null, null, ruleId.toString(),
+                source = ApprovalAudit.SOURCE_RULE_AGENT, ruleId = ruleId.toString())
             return if (allowed) "allowed-once" else "rejected"
         }
         val live = flowOf(sessionId).value

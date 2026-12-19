@@ -1,0 +1,32 @@
+--- a/@snnh/dsh-llm-service-lite/lib/index.js
++++ b/@snnh/dsh-llm-service-lite/lib/index.js
+@@ -2232,18 +2232,27 @@
+ * @param versions - prepared request versions, keyed by durable attachment id.
+ * @returns the protocol part.
+ */
++// DSH-Android (js patch 26): text tool output (a file read, a shell command's output, a web page)
++// can carry zero-width or bidi control code points that are invisible in the transcript but reorder
++// or hide text for the model. Strip the same code-point set as the app's InvisibleText before the
++// result enters a model request; the stored transcript keeps the original bytes.
++const INVISIBLE_TEXT_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\uFE00-\uFE0F\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
++function stripInvisibleText(text) {
++	return typeof text === "string" ? text.replace(INVISIBLE_TEXT_RE, "") : text;
++}
+ function toolResultPart(id, output, versions) {
+ 	if (output === void 0) return {
+ 		type: "tool_result",
+ 		tool_use_id: id,
+ 		content: MISSING_RESULT_TEXT
+ 	};
++	const text = stripInvisibleText(output.text);
+ 	return {
+ 		type: "tool_result",
+ 		tool_use_id: id,
+-		content: output.media.length === 0 ? output.text : [{
++		content: output.media.length === 0 ? text : [{
+ 			type: "text",
+-			text: output.text
++			text
+ 		}, ...output.media.map((block) => imagePart$1(block, versions))],
+ 		...output.isError ? { is_error: true } : {}
+ 	};

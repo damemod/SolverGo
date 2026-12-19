@@ -346,6 +346,8 @@ data class AuditEntry(
     val outward: Boolean?,
     val stage: String?,
     val callId: String?,
+    val source: String? = null,
+    val ruleId: String? = null,
 )
 
 object Projector {
@@ -546,6 +548,8 @@ object Projector {
                     outward = d.b("outward"),
                     stage = d.s("stage"),
                     callId = d.s("callId"),
+                    source = d.s("source"),
+                    ruleId = d.s("ruleId"),
                 )
                 "app/notice" -> {
                     // The failure it follows is not final: the turn stays open until the continuation (or a stop).

@@ -14,6 +14,7 @@ current upstream release; the line numbers in our patches are against the versio
 | 22 `llm-lite-declared-reasoning` | `@snnh/dsh-llm-service-lite` 0.2.1 | snnh/dsh-llm-service-lite | no | yes, as a semantics question first (below) |
 | 23 `llm-lite-responses-encrypted-reasoning` | `@snnh/dsh-llm-service-lite` 0.2.1 | snnh/dsh-llm-service-lite | no | yes, as is (below) |
 | 24 `proxy-direct-fallback` | `@deepseek-ai/dsh-http-proxy` + `@snnh/dsh-llm-service-lite` | DeepSeek Harness; snnh/dsh-llm-service-lite | the fallback mirrors Android's HTTP stack; the cause text is general | the cause text yes; the fallback as a question (desktop proxies rarely die silently) |
+| 26 `llm-lite-invisible-text` | `@snnh/dsh-llm-service-lite` 0.2.1 | snnh/dsh-llm-service-lite | no | yes, as is (strip zero-width / bidi control code points from tool results before they enter the model request) |
 
 Only patch 15 targets dsh itself. 14, 16, 17 and 18 target the community adapter; dsh's own
 `dsh-llm-deepseek` adapter is not patched. One dsh-side note belongs with 17 (see "dsh core" below).
@@ -255,6 +256,24 @@ provider's item ids.
 > OpenAI reasoning families on this protocol, always request the payload when it is on, keep
 > empty-summary items that carry one, and omit item ids for turns whose reasoning is not replayed
 > (history written before the fix keeps working). Test: `js/test/provider-protocol.test.mjs` (#84).
+
+## 26: tool-result text loses invisible control characters before the model sees it
+
+**What it changes.** `toolResultPart` strips zero-width / bidi override / variation-selector / tag
+code points (U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+FEFF, U+FE00–U+FE0F,
+U+E0000–U+E007F) from a tool result's text before it enters a model request. The stored transcript
+keeps the original bytes, and the same code-point table is applied on the app side to tool results
+coming over the device bridge and to the approval card display (`InvisibleText.kt`,
+`plugin-device/invisible-text.js`). No semantic change to ordinary text.
+
+**Draft issue** (snnh/dsh-llm-service-lite):
+
+> **tool results keep invisible Unicode direction controls that reach the model verbatim**
+>
+> A tool result (file read, command output, page text) can contain U+202E / U+200B / variation
+> selectors; they pass through `toolResultPart` unchanged. Stripping the zero-width, bidi-control,
+> variation-selector and tag ranges at the boundary is cheap and loses no legible content. The app
+> side strips the same set for device bridge results and approval-card display.
 
 ## Not upstream material
 
