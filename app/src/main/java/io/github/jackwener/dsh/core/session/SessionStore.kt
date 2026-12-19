@@ -1291,7 +1291,7 @@ class SessionStore @Inject constructor(
         }
         // every allowed decision carries the arguments digest the engine approved (when the
         // engine sends one), so the execution point can refuse a call whose arguments differ.
-        fun bindApproved() {
+        suspend fun bindApproved() {
             val cid = callId ?: return
             val gen = engineOf(flowOf(sessionId).value.hostId).generation
             bindings.expect(sessionId, cid, tool, p.s("argsDigest"), gen, System.currentTimeMillis())
