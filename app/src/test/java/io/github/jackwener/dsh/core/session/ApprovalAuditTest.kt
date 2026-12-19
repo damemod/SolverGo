@@ -99,6 +99,56 @@ class ApprovalAuditTest {
             Regex("""if \(t is kotlinx\.coroutines\.CancellationException\) throw t""").containsMatchIn(src))
     }
 
+    @Test fun `source and ruleId are recorded when present and omitted when legacy`() {
+        // C1: an unattended decision names the rule that allowed it, an engine decision names the engine.
+        val unattended = ApprovalAudit.record(
+            tool = "adb_shell", scope = ApprovalAudit.SCOPE_UNATTENDED,
+            result = ApprovalAudit.RESULT_ALLOWED_ONCE, preset = "7",
+            source = ApprovalAudit.SOURCE_RULE_AGENT, ruleId = "7",
+        )
+        assertEquals("7", str(unattended, "ruleId"))
+        assertEquals("rule-agent", str(unattended, "source"))
+        assertEquals("7", str(unattended, "preset"))
+        val engine = ApprovalAudit.record(
+            tool = "file_write", scope = ApprovalAudit.SCOPE_PRESET,
+            result = ApprovalAudit.RESULT_ALLOWED_ONCE, preset = "danger-full-access",
+            source = ApprovalAudit.SOURCE_ENGINE,
+        )
+        assertEquals("engine", str(engine, "source"))
+        assertNull("engine records carry no ruleId", engine["ruleId"])
+        // old events (no source / ruleId) stay readable: record() with defaults omits both keys
+        val legacy = ApprovalAudit.record("file_read", ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOWED_ONCE, "workspace-write")
+        assertNull(legacy["source"])
+        assertNull(legacy["ruleId"])
+        assertNull("stage approve omits execute fields", legacy["ruleId"])
+    }
+
+    @Test fun `execution stage record carries result and callId but no args`() {
+        // C3: the execution-point record is a separate stage with ok/error/denied and the same callId.
+        val exec = ApprovalAudit.record(
+            tool = "file_write", scope = ApprovalAudit.SCOPE_EXECUTION,
+            result = ApprovalAudit.EXEC_ERROR, preset = "workspace-write",
+            callId = "c-9", stage = ApprovalAudit.STAGE_EXECUTE,
+            source = ApprovalAudit.SOURCE_ENGINE,
+        )
+        assertEquals("execute", str(exec, "stage"))
+        assertEquals("error", str(exec, "result"))
+        assertEquals("c-9", str(exec, "callId"))
+        assertEquals("engine", str(exec, "source"))
+        for (k in exec.keys) {
+            assertFalse("execution record must not carry $k", k == "arguments" || k == "args" || k == "reason")
+        }
+        assertEquals("ok", ApprovalAudit.EXEC_OK)
+        assertEquals("denied", ApprovalAudit.EXEC_DENIED)
+    }
+
+    @Test fun `execution record source distinguishes rule steps from engine sessions`() {
+        // C2/C3: a rule "steps" call has no engine approval record, yet its execution must be attributable.
+        assertEquals("rule-steps", ApprovalAudit.SOURCE_RULE_STEPS)
+        assertEquals("rule-agent", ApprovalAudit.SOURCE_RULE_AGENT)
+        assertEquals("engine", ApprovalAudit.SOURCE_ENGINE)
+    }
+
     @Test fun `approval audit source has balanced block comments`() {
         // Kotlin 块注释可嵌套：KDoc 里的字面量 app + 星号 会开启一个永不闭合的嵌套注释，
         // 使文件在 EOF 报 "Unclosed comment" —— 正是 CI 在 ApprovalAudit.kt:76 遇到的。

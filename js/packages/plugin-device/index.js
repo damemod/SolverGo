@@ -14,6 +14,7 @@
 // Without DSH_BRIDGE_FD the plugin logs once and registers nothing.
 import { EventEmitter } from 'node:events'
 import { BridgePeer } from './bridge.js'
+import { stripInvisible } from './invisible-text.js'
 
 export const name = 'android-device'
 export const inject = ['tools']
@@ -112,7 +113,8 @@ async function toDshContent(ctx, exec, content) {
   let imageCapable
   for (const block of Array.isArray(content) ? content : []) {
     if (block?.type === 'text' && typeof block.text === 'string') {
-      out.push({ type: 'text', text: block.text })
+      // A3: text a remote app or page produced must not carry zero-width / bidi controls into the model context.
+      out.push({ type: 'text', text: stripInvisible(block.text) })
     } else if (block?.type === 'image' && typeof block.data === 'string') {
       const mediaType = String(block.mimeType ?? '').toLowerCase()
       const bytes = Buffer.from(block.data, 'base64')

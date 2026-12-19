@@ -1118,6 +1118,13 @@
     <string name="audit_preset">模式 %1$s</string>
     <string name="audit_risk">风险 %1$s</string>
     <string name="audit_outward">外传</string>
+    <string name="audit_scope_execution">执行点</string>
+    <string name="audit_exec_ok">已执行</string>
+    <string name="audit_exec_error">执行失败</string>
+    <string name="audit_exec_denied">执行被拒</string>
+    <string name="audit_source_engine">引擎会话</string>
+    <string name="audit_source_rule_agent">规则代理</string>
+    <string name="audit_source_rule_steps">规则步骤</string>
     <!-- #91: session usage and cost estimate -->
     <string name="usage_cmd">用量</string>
     <string name="usage_cmd_desc">本对话 %1$s Token</string>

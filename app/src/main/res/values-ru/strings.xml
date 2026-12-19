@@ -1115,6 +1115,13 @@
     <string name="audit_preset">режим %1$s</string>
     <string name="audit_risk">риск %1$s</string>
     <string name="audit_outward">передача вовне</string>
+    <string name="audit_scope_execution">Выполнение</string>
+    <string name="audit_exec_ok">Выполнено</string>
+    <string name="audit_exec_error">Ошибка выполнения</string>
+    <string name="audit_exec_denied">Выполнение запрещено</string>
+    <string name="audit_source_engine">Сессия движка</string>
+    <string name="audit_source_rule_agent">Агент правила</string>
+    <string name="audit_source_rule_steps">Шаги правила</string>
     <!-- #91: session usage and cost estimate -->
     <string name="usage_cmd">Расход</string>
     <string name="usage_cmd_desc">%1$s токенов в этом разговоре</string>

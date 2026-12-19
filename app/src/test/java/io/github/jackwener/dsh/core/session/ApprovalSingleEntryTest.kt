@@ -33,7 +33,7 @@ class ApprovalSingleEntryTest {
         assertTrue("source root missing: ${root.absolutePath}", root.isDirectory)
         root.walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
-            .map { it.relativeTo(repoRoot).path to it.readText(Charsets.UTF_8) }
+            .map { it.relativeTo(repoRoot).invariantSeparatorsPath to it.readText(Charsets.UTF_8) }
             .toList()
     }
 

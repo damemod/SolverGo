@@ -1117,6 +1117,13 @@
     <string name="audit_preset">mode %1$s</string>
     <string name="audit_risk">risk %1$s</string>
     <string name="audit_outward">outward</string>
+    <string name="audit_scope_execution">Execution</string>
+    <string name="audit_exec_ok">Executed</string>
+    <string name="audit_exec_error">Execution failed</string>
+    <string name="audit_exec_denied">Execution denied</string>
+    <string name="audit_source_engine">Engine session</string>
+    <string name="audit_source_rule_agent">Rule agent</string>
+    <string name="audit_source_rule_steps">Rule steps</string>
     <!-- #91: session usage and cost estimate -->
     <string name="usage_cmd">Usage</string>
     <string name="usage_cmd_desc">%1$s tokens in this conversation</string>
