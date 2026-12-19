@@ -44,3 +44,4 @@ patch.22-llm-lite-declared-reasoning.patch=a22b141843127377bc38df1d1a843727b1fa7
 patch.23-llm-lite-responses-encrypted-reasoning.patch=731fd4a7e38ed5fd07a550943514d37effd21ffbdbb48e4f1486e361d1fc079d
 patch.24-proxy-direct-fallback.patch=66e5fb44e1cd02519b49dbeae4ec6b7264de46ba4ff1cd197168352bceb34c93
 patch.25-sdk-query-plugin-commands.patch=a2c70fac19ae0373ee35d7d1aa0d5de2c0784c6429a6d280a4d6f006d21b7e1a
+patch.26-llm-lite-invisible-text.patch=beac5e5b949da6b601e767c59c8f7e0211bc571def08cd241dec4ef309fca5ae
