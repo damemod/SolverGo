@@ -532,8 +532,16 @@ class ScreenTools @Inject constructor(
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 val d = t.displayId
                 fun i(k: String) = args.int(k) ?: throw InvalidArgsException("missing $k")
+                val x1 = i("x1"); val y1 = i("y1"); val x2 = i("x2"); val y2 = i("y2")
+                val duration = (args.int("durationMs") ?: 300).toLong().coerceIn(50, 5000)
+                // D-2: coordinates work through the shell alone; without an accessibility tree there is no effect to diff.
+                if (DshAccessibilityService.instance == null) {
+                    if (!shizuku.available()) throw PermissionMissingException("Accessibility service (DSH screen control)")
+                    val ok = shizuku.exec(SwipeFallback.command(d, x1, y1, x2, y2, duration)).code == 0
+                    return ToolResult.text(if (ok) "Swiped (shell input; no accessibility service, so the effect is unknown)" else "Swipe was cancelled")
+                }
                 val before = read(call, d).frame
-                svc().swipe(i("x1").toFloat(), i("y1").toFloat(), i("x2").toFloat(), i("y2").toFloat(), (args.int("durationMs") ?: 300).toLong().coerceIn(50, 5000), d)
+                svc().swipe(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), duration, d)
                 return after(call, t, before, "Swiped")
             }
         },
@@ -544,12 +552,20 @@ class ScreenTools @Inject constructor(
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 val d = t.displayId
                 val dir = args.reqStr("direction")
+                val m = metrics(d)
+                // D-2: without an accessibility tree there is no node to scroll and no effect to diff —
+                // judge the scroll by screen coordinates through the shell alone.
+                if (DshAccessibilityService.instance == null) {
+                    if (!shizuku.available()) throw PermissionMissingException("Accessibility service (DSH screen control)")
+                    val p = SwipeFallback.scrollPoints(dir, m.widthPixels, m.heightPixels)
+                    val ok = shizuku.exec(SwipeFallback.command(d, p[0], p[1], p[2], p[3], 350)).code == 0
+                    return ToolResult.text(if (ok) "Scrolled $dir (shell input; no accessibility service, so the effect is unknown)" else "Scroll was cancelled")
+                }
                 val r = read(call, d)
                 val n = locate(call, d, args.only("node"), r)?.node
                 if (n != null && n.isScrollable) {
                     n.performAction(if (dir == "down" || dir == "right") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
                 } else {
-                    val m = metrics(d)
                     val cx = m.widthPixels / 2f; val cy = m.heightPixels / 2f
                     val dy = m.heightPixels * 0.3f; val dx = m.widthPixels * 0.3f
                     when (dir) {
@@ -650,5 +666,23 @@ class ScreenTools @Inject constructor(
         }
         if (shellKey(66, d)) return "Enter (shell)"
         return null
+    }
+}
+
+/** D-2: shell `input swipe` geometry, shared by screen_swipe and screen_scroll when no accessibility tree exists. */
+internal object SwipeFallback {
+    fun command(displayId: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): String =
+        "input -d $displayId swipe $x1 $y1 $x2 $y2 $durationMs"
+
+    /** Center-based scroll geometry, matching the accessibility path (30% of each axis). */
+    fun scrollPoints(dir: String, width: Int, height: Int): IntArray {
+        val cx = width / 2; val cy = height / 2
+        val dy = (height * 0.3f).toInt(); val dx = (width * 0.3f).toInt()
+        return when (dir) {
+            "down" -> intArrayOf(cx, cy + dy, cx, cy - dy)
+            "up" -> intArrayOf(cx, cy - dy, cx, cy + dy)
+            "right" -> intArrayOf(cx + dx, cy, cx - dx, cy)
+            else -> intArrayOf(cx - dx, cy, cx + dx, cy)
+        }
     }
 }
