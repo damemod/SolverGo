@@ -62,17 +62,38 @@ class SafFs(private val context: Context, private val registry: SafRootRegistry)
         return out
     }
 
-    /** 一项的元数据；不存在返回 null。 */
+    /**
+     * 一项的元数据；不存在返回 null。
+     *
+     * 不用 `query(buildDocumentUriUsingTree(docId))` 直接查子项：Android 13 的
+     * ExternalStorageProvider 在 `enforceTree → isChildDocument` 里对**不存在**的文档抛
+     * `FileNotFoundException`（"Missing file for …"），会让 stat/新建/删除全部炸掉。
+     * 改为列出父目录再按 display name 匹配——父目录一定存在，缺项自然得到 null。
+     */
     fun stat(root: SafRoot, path: String): SafEntry? {
-        val uri = uriOf(root, path)
-        resolver.query(uri, PROJECTION, null, null, null)?.use { c ->
-            if (!c.moveToFirst()) return null
-            val id = c.getString(0) ?: return null
-            val name = c.getString(1) ?: id.substringAfterLast('/')
-            val mime = c.getString(2) ?: ""
-            return SafEntry(id, name, mime == DocumentsContract.Document.MIME_TYPE_DIR, c.getLong(3), c.getLong(4))
+        val canonical = registry.canonical(path)
+        val rootPath = registry.canonical(root.path)
+        val rel = when {
+            canonical == rootPath -> ""
+            canonical.startsWith("$rootPath/") -> canonical.removePrefix("$rootPath/")
+            else -> return null
         }
-        return null
+        if (rel.isEmpty()) {
+            val uri = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(root.uri),
+                DocumentsContract.getTreeDocumentId(Uri.parse(root.uri)))
+            resolver.query(uri, PROJECTION, null, null, null)?.use { c ->
+                if (!c.moveToFirst()) return null
+                val id = c.getString(0) ?: return null
+                val name = c.getString(1) ?: rootPath.substringAfterLast('/')
+                val mime = c.getString(2) ?: ""
+                return SafEntry(id, name, mime == DocumentsContract.Document.MIME_TYPE_DIR, c.getLong(3), c.getLong(4))
+            }
+            return null
+        }
+        val parent = rel.substringBeforeLast('/', "")
+        val name = rel.substringAfterLast('/')
+        val parentPath = if (parent.isEmpty()) rootPath else "$rootPath/$parent"
+        return runCatching { children(root, parentPath) }.getOrNull()?.firstOrNull { it.name == name }
     }
 
     fun openRead(root: SafRoot, path: String): InputStream =

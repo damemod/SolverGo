@@ -48,7 +48,47 @@ class SafRootsStore @Inject constructor(
     }
 
     private fun notifyRevoked(before: Map<String, SafRoot>, after: Map<String, SafRoot>) {
-        before.forEach { (uri, root) -> if (uri !in after) revokedListeners.forEach { runCatching { it(root.path) } } }
+        before.forEach { (uri, root) ->
+            if (uri !in after) {
+                catalog.dropPath(root.path)
+                revokedListeners.forEach { runCatching { it(root.path) } }
+            }
+        }
+    }
+
+    /**
+     * SAF 目录快照缓存（[SafCatalog]）：file_list / file_search 命中即返回，未命中或过期时
+     * 做一次并行扫描再缓存。只保存 Global 根；撤销/过期即清（[notifyRevoked]）。
+     */
+    internal val catalog: SafCatalog = SafCatalog()
+
+    private val scans = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+
+    /** 有效快照（仅 Global 根）；不存在或已过期返回 null，调用方退回实时遍历。 */
+    internal fun freshSnapshot(root: SafRoot): SafCatalog.Snapshot? {
+        if (root.scope != SafScope.Global) return null
+        val snap = catalog.snapshot(root.uri) ?: return null
+        return if (catalog.fresh(snap)) snap else null
+    }
+
+    /** 后台并行扫描并换入快照（同根同时只跑一个；扫描期间仍走实时遍历，不阻塞工具）。 */
+    internal fun requestScan(root: SafRoot) {
+        if (root.scope != SafScope.Global) return
+        catalog.snapshot(root.uri)?.let { if (catalog.fresh(it)) return }
+        scans.computeIfAbsent(root.uri) { uri ->
+            scope.launch {
+                try {
+                    val entries = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        SafScanner(SafFs(context, registry)).scan(root)
+                    } ?: return@launch
+                    if (registry.active(System.currentTimeMillis()).any { it.uri == uri }) {
+                        catalog.put(root, entries, registry.grantCount(uri))
+                    }
+                } finally {
+                    scans.remove(uri)
+                }
+            }
+        }
     }
 
     private fun rootsByUri(): Map<String, SafRoot> = registry.snapshot().associateBy { it.uri }
