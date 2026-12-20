@@ -73,7 +73,7 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
-    val searchIds by vm.searchIds.collectAsStateWithLifecycle()
+    val searchHits by vm.searchHits.collectAsStateWithLifecycle()
     val status by vm.rowStatus.collectAsStateWithLifecycle()
     val currentId by vm.currentId.collectAsStateWithLifecycle()
     // Transient layers close before Back leaves home (BackHandlerAllowlistTest): the open drawer.
@@ -94,14 +94,14 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
                 SessionDrawer(
                     sessions, status, currentId,
                     onNew = { vm.newSession(null); scope.launch { drawer.close() } },
-                    onOpen = { vm.open(it); scope.launch { drawer.close() } },
+                    onOpen = { id, seq -> if (seq != null) vm.openHit(id, seq) else vm.open(id); scope.launch { drawer.close() } },
                     onAutomation = { scope.launch { drawer.close() }; onAutomation() },
                     panels = vm.panelPages.collectAsStateWithLifecycle().value,
                     onPanel = { id -> scope.launch { drawer.close() }; onPanel(id) },
                     onSettings = { section -> scope.launch { drawer.close() }; onSettings(section) },
                     onClose = { scope.launch { drawer.close() } },
                     onRename = vm::rename, onPin = vm::pin, onMute = vm::mute, onArchive = vm::archive, onDelete = vm::delete,
-                    searchIds = searchIds, onSearchQuery = vm::onSearchQuery,
+                    searchHits = searchHits, onSearchQuery = vm::onSearchQuery,
                     workspace = {
                         val ws by vm.workspace.collectAsStateWithLifecycle()
                         val hosts by vm.hosts.collectAsStateWithLifecycle()
@@ -126,6 +126,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     val view by vm.view.collectAsStateWithLifecycle()
     val prefill by vm.prefill.collectAsStateWithLifecycle()
     val lineage by vm.lineage.collectAsStateWithLifecycle()
+    val jump by vm.jump.collectAsStateWithLifecycle()
     val composer = rememberComposerState(live.sessionId)
     // 编辑 / 重试 / 从这里分叉 (#2): each makes a new conversation (dsh's fork), shown right away.
     val actions = remember(vm, composer) {
@@ -182,7 +183,10 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                         val (paneConv, paneLive, paneLineage) = snap
                         ChatStream(paneConv, paneLive, settings.workDetails, rememberLazyListState(), onInspect = vm::inspect, onRetry = vm::retry, onContinue = { vm.continueTask() }, onOpenSettings = { onSettings(it) }, modifier = Modifier.fillMaxSize(),
                             // A computer's stock dsh has no fork (android/session/fork, #51): no 编辑 / 重试 / 分叉 there.
-                            actions = actions.takeIf { paneLive.hostId == null }, lineage = paneLineage, onOpenSession = vm::open)
+                            actions = actions.takeIf { paneLive.hostId == null }, lineage = paneLineage, onOpenSession = vm::open,
+                            // A1: a search hit jumps to the turn carrying this event seq (once).
+                            jumpSeq = jump?.takeIf { it.first == sid }?.second,
+                            onJumpConsumed = { vm.consumeJump(sid) })
                     }
                 }
             }

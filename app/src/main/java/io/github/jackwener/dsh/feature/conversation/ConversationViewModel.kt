@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.jackwener.dsh.core.capability.AgentScreen
 import io.github.jackwener.dsh.core.data.Effort
+import io.github.jackwener.dsh.core.data.SearchHit
 import io.github.jackwener.dsh.core.data.SessionEntity
 import io.github.jackwener.dsh.core.data.Settings
 import io.github.jackwener.dsh.core.data.SettingsRepository
@@ -281,7 +282,13 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    override fun open(id: String) {
+        _jump.value = null
+        super.open(id)
+    }
+
     override fun newSession() {
+        _jump.value = null
         super.newSession()
         val id = this.id
         viewModelScope.launch { store.setHost(id, remoteHosts.workspace.first()) }
@@ -313,16 +320,26 @@ class HomeViewModel @Inject constructor(
 
     /** A1 drawer search: a blank query means no body search; otherwise the matching session ids. */
     val searchQuery = MutableStateFlow("")
-    val searchIds: StateFlow<Set<String>?> = searchQuery
+    /** Hits grouped by session (first hit per session is the drawer snippet); null = not searched. */
+    val searchHits: StateFlow<Map<String, List<SearchHit>>?> = searchQuery
         .debounce(200)
         .distinctUntilChanged()
         .flatMapLatest { q ->
-            flow<Set<String>?> {
-                emit(if (q.isBlank()) null else store.search(q).toSet())
-            }.catch { emit(emptySet()) } // a failed DB read must not kill search for later queries
+            flow<Map<String, List<SearchHit>>?> {
+                emit(if (q.isBlank()) null else store.search(q).groupBy { it.sessionId })
+            }.catch { emit(emptyMap()) } // a failed DB read must not kill search for later queries
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     fun onSearchQuery(q: String) { searchQuery.value = q }
+
+    /**
+     * A1 jump: [sessionId]'s matching event seq, consumed once by ChatStream after it scrolls to
+     * that turn. Opening a hit calls [openHit]; [newSession] and a plain [open] clear any pending jump.
+     */
+    private val _jump = MutableStateFlow<Pair<String, Long>?>(null)
+    val jump: StateFlow<Pair<String, Long>?> = _jump
+    fun openHit(sessionId: String, seq: Long) { open(sessionId); _jump.value = sessionId to seq }
+    fun consumeJump(sessionId: String) { if (_jump.value?.first == sessionId) _jump.value = null }
 
     /** Text to drop into the composer (e.g. "新建" on the automation screen). */
     val prefill = MutableStateFlow<String?>(null)

@@ -8,6 +8,7 @@ import io.github.jackwener.dsh.core.capability.CapabilityHub
 import io.github.jackwener.dsh.core.capability.ShotStore
 import io.github.jackwener.dsh.core.data.EventEntity
 import io.github.jackwener.dsh.core.data.RuleDao
+import io.github.jackwener.dsh.core.data.SearchHit
 import io.github.jackwener.dsh.core.data.SessionDao
 import io.github.jackwener.dsh.core.data.SessionEntity
 import io.github.jackwener.dsh.core.data.SettingsRepository
@@ -199,10 +200,10 @@ class SessionStore @Inject constructor(
     val conversations: Flow<List<SessionEntity>> = dao.observeTopLevel().map { rows -> Forks.listed(rows.filter(SessionVisibility::listed)) }
 
     /**
-     * A1: session ids whose message bodies match [q]. Escape LIKE wildcards before wrapping so a
+     * A1: message-body hits for [q]. Escape LIKE wildcards before wrapping so a
      * literal `%`/`_`/`\` in the query is searched for, not interpreted as a pattern.
      */
-    suspend fun search(q: String): List<String> {
+    suspend fun search(q: String): List<SearchHit> {
         val escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         return dao.search("%$escaped%")
     }

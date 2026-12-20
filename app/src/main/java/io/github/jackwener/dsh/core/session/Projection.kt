@@ -324,6 +324,15 @@ data class Conversation(
 ) {
     val isEmpty get() = turns.isEmpty()
     fun tool(callId: String): Block.Tool? = turns.asSequence().flatMap { it.blocks }.filterIsInstance<Block.Tool>().firstOrNull { it.callId == callId }
+    /**
+     * A1: the index of the turn containing the message logged at [seq], for search-result jumps.
+     * A user message is the turn's own `user.seq`; an assistant text block is keyed `x$seq`. Exact
+     * match only (a continuation prompt is not displayed and has no turn): no match means the UI
+     * opens the session at its normal position.
+     */
+    fun turnIndexForSeq(seq: Long): Int? = turns.indexOfFirst { turn ->
+        turn.user?.seq == seq || turn.blocks.any { it.key == "x$seq" }
+    }.takeIf { it >= 0 }
 }
 
 /**

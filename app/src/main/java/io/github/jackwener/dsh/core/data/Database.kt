@@ -69,6 +69,12 @@ data class SessionEntity(
 @Entity(tableName = "events", primaryKeys = ["sessionId", "seq"])
 data class EventEntity(val sessionId: String, val seq: Long, val type: String, val json: String, val time: Long = 0)
 
+/**
+ * A1 search hit: the event [seq] lets the UI locate the turn whose message body matched, and
+ * [snippet] is the matching text block shown under the session title in the drawer.
+ */
+data class SearchHit(val sessionId: String, val seq: Long, val snippet: String)
+
 @Entity(tableName = "rules")
 data class RuleEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -139,19 +145,20 @@ interface SessionDao {
      * A1 full-text search: session ids whose message body text matches [pattern]. Uses SQLite JSON1
      * to extract only the `text` blocks, so searching structural keys like "text"/"type"/"content"
      * cannot match every session. [pattern] is escaped and `%`-wrapped by the caller. No schema change.
+     * Each hit keeps the event seq (to locate the turn) and the matching text block (the snippet).
      */
     @Query(
         """
-        SELECT DISTINCT e.sessionId FROM events e, json_each(json_extract(e.json, '$.content')) je
+        SELECT DISTINCT e.sessionId, e.seq, json_extract(je.value, '$.text') AS snippet FROM events e, json_each(json_extract(e.json, '$.content')) je
         WHERE e.type = 'user/message' AND json_extract(je.value, '$.type') = 'text'
           AND json_extract(je.value, '$.text') LIKE :pattern ESCAPE '\'
         UNION
-        SELECT DISTINCT e.sessionId FROM events e, json_each(json_extract(e.json, '$.message.content')) je
+        SELECT DISTINCT e.sessionId, e.seq, json_extract(je.value, '$.text') AS snippet FROM events e, json_each(json_extract(e.json, '$.message.content')) je
         WHERE e.type = 'assistant/message' AND json_extract(je.value, '$.type') = 'text'
           AND json_extract(je.value, '$.text') LIKE :pattern ESCAPE '\'
         """
     )
-    suspend fun search(pattern: String): List<String>
+    suspend fun search(pattern: String): List<SearchHit>
     @Query("DELETE FROM events WHERE sessionId = :id")
     suspend fun deleteEvents(id: String)
     /** How the newest runs of top-level conversations ended (诊断信息). */

@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -100,7 +101,9 @@ import io.github.jackwener.dsh.core.designsystem.MenuDivider
 import io.github.jackwener.dsh.core.designsystem.MenuItem
 import androidx.compose.foundation.gestures.detectTapGestures
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The message stream (dsh ChatView): user bubbles, per-turn header, folded process rows, plain
@@ -130,6 +133,10 @@ fun ChatStream(
     /** Where the conversation stands among its forks: a line above its messages. */
     lineage: Lineage = Lineage(),
     onOpenSession: (String) -> Unit = {},
+    /** A1: event seq whose turn to scroll to; null = normal position. */
+    jumpSeq: Long? = null,
+    /** Called once the jump has scrolled (or given up), so the VM clears the pending target. */
+    onJumpConsumed: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     // Persist the follow decision across config changes / process restore (#76): returning to the
@@ -166,6 +173,24 @@ fun ChatStream(
     // Cancel any in-flight tail scroll when this composable leaves, so a detached Job cannot scroll a
     // stale list state.
     DisposableEffect(Unit) { onDispose { tailFollow.cancelScroll() } }
+
+    // A1: an opened search hit scrolls its turn into view. Stop tail following first — otherwise the
+    // pin effect above pulls the viewport straight back down. This effect is declared after
+    // onSessionChanged (which resets follow=true), so the stop here wins. `conv` can still be the
+    // outgoing session for one frame after a jump, so wait for the target turn before scrolling.
+    // The hit's seq is a user message (turn.user.seq) or an assistant text block (key "x$seq"), so
+    // resolve it through the projection — the turn key itself carries a different seq.
+    val latestConv = rememberUpdatedState(conv)
+    LaunchedEffect(jumpSeq, live.sessionId) {
+        if (jumpSeq == null) return@LaunchedEffect
+        tailFollow.stopFollowing()
+        val index = withTimeoutOrNull(1_000) {
+            snapshotFlow { latestConv.value.turnIndexForSeq(jumpSeq) }.first { it != null }
+        }
+        // The lineage row (when present) is the item before the turns.
+        if (index != null) listState.scrollToItem(index + if (lineage.isEmpty) 0 else 1)
+        onJumpConsumed()
+    }
 
     // How this conversation's images resolve (#102): the local engine's files, or a remote computer's.
     val context = LocalContext.current
