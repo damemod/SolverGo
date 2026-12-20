@@ -169,10 +169,34 @@ class MigrationTest {
         }
     }
 
+    @Test fun `7 to 8 creates the FTS table and backfills existing messages`() {
+        create(7).use { c ->
+            c.exec("INSERT INTO sessions (id, title, createdAt, updatedAt, ruleId, running, parentId, pinned, archived, unread, preset, modeId, muted, modelProvider, modelId, modelEffort, forkOf, forkKind, hostId) " +
+                "VALUES ('s1', 't', 1, 2, NULL, 0, NULL, 0, 0, 0, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL)")
+            c.exec("INSERT INTO events (sessionId, seq, type, json, time) VALUES ('s1', 1, 'user/message', " +
+                "'{\"source\":{\"kind\":\"user\"},\"content\":[{\"type\":\"text\",\"text\":\"会话搜索测试\"}]}', 1)")
+            c.exec("INSERT INTO events VALUES ('s1', 2, 'user/message', '{\"source\":{\"kind\":\"user\"},\"content\":[{\"type\":\"text\",\"text\":\"[DSH] hidden\"}]}', 2)")
+            Migrations.SQL_7_8.forEach { c.exec(it) }
+            io.github.jackwener.dsh.core.search.SearchIndex.backfill(JdbcSupportDb(c))
+            // FTS4 virtual tables report their own affinity/constraints via PRAGMA table_info;
+            // assert the table is queryable and Room's four columns are present instead of an exact
+            // TableInfo comparison (Room validates FTS tables specially at open time).
+            val ftsColumns = c.columns("message_fts").map { it[0] }.toSet()
+            assertEquals(setOf("sessionId", "seq", "tokens", "text"), ftsColumns)
+            c.createStatement().use { st ->
+                st.executeQuery("SELECT sessionId, seq, text FROM message_fts ORDER BY seq").use { rs ->
+                    assertTrue(rs.next()); assertEquals("s1", rs.getString(1)); assertEquals(1L, rs.getLong(2)); assertEquals("会话搜索测试", rs.getString(3))
+                    assertFalse("app prompts are not indexed", rs.next())
+                }
+                st.executeQuery("SELECT count(*) FROM message_fts WHERE tokens MATCH 'b会话'").use { rs -> rs.next(); assertEquals(1, rs.getInt(1)) }
+            }
+        }
+    }
+
     @Test fun `a fresh database has the same tables as a migrated one`() {
         create(DB_VERSION).use { fresh ->
             create(2).use { migrated ->
-                (Migrations.SQL_2_3 + Migrations.SQL_3_4 + Migrations.SQL_4_5 + Migrations.SQL_5_6 + Migrations.SQL_6_7).forEach { migrated.exec(it) }
+                (Migrations.SQL_2_3 + Migrations.SQL_3_4 + Migrations.SQL_4_5 + Migrations.SQL_5_6 + Migrations.SQL_6_7 + Migrations.SQL_7_8).forEach { migrated.exec(it) }
                 for (table in listOf("sessions", "events", "rules", "rule_runs", "usage")) assertEquals(table, fresh.columns(table), migrated.columns(table))
             }
         }

@@ -34,7 +34,7 @@
     <string name="settings">Настройки</string>
     <string name="collapse_sidebar">Свернуть боковую панель</string>
     <string name="open_sidebar">Открыть боковую панель</string>
-    <string name="search_sessions">Поиск по названию сессии</string>
+    <string name="search_sessions">Поиск по сессиям и сообщениям</string>
     <string name="search_models">Поиск модели или провайдера</string>
     <string name="search_models_none">Нет подходящих моделей</string>
     <string name="no_sessions">Сессий пока нет</string>

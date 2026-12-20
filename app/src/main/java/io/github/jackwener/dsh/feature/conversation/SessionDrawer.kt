@@ -35,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.jackwener.dsh.R
+import io.github.jackwener.dsh.core.data.SearchHit
 import io.github.jackwener.dsh.core.data.SessionEntity
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.DButton
@@ -68,7 +69,8 @@ fun SessionDrawer(
     status: Map<String, RowStatus>,
     currentId: String,
     onNew: () -> Unit,
-    onOpen: (String) -> Unit,
+    /** Opens the session; [seq] is the matching event to jump to when a search hit was tapped. */
+    onOpen: (String, Long?) -> Unit,
     onAutomation: () -> Unit,
     /** Plugin panels offered here (#103, entry `sidebar`), opened with [onPanel]. */
     panels: List<PanelPage> = emptyList(),
@@ -84,6 +86,9 @@ fun SessionDrawer(
     onDelete: (String) -> Unit,
     /** Remote mode (#51): the workspace switcher (this phone or a computer), shown above the entries. */
     workspace: @Composable () -> Unit = {},
+    /** A1 full-text search: message-body hits grouped by session (null = not searched yet). */
+    searchHits: Map<String, List<SearchHit>>? = null,
+    onSearchQuery: (String) -> Unit = {},
 ) {
     val c = Dsh.colors
     var searching by remember { mutableStateOf(false) }
@@ -94,7 +99,9 @@ fun SessionDrawer(
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     val shown = sessions.filter {
         when (filter) { ArchiveFilter.Hide -> !it.archived; ArchiveFilter.All -> true; ArchiveFilter.Only -> it.archived }
-    }.filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
+    }.filter {
+        query.isBlank() || it.title.contains(query, ignoreCase = true) || (searchHits != null && it.id in searchHits)
+    }
 
     Column(Modifier.fillMaxHeight().background(c.sidebar).statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -116,7 +123,7 @@ fun SessionDrawer(
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.sessions), Modifier.weight(1f), style = DshType.xs13m, color = c.labelTertiary)
-            IconBtn(R.drawable.dsw_search_outline, { searching = !searching; if (!searching) query = "" }, size = 40.dp, iconSize = 14.dp, tint = c.labelTertiary,
+            IconBtn(R.drawable.dsw_search_outline, { searching = !searching; if (!searching) { query = ""; onSearchQuery("") } }, size = 40.dp, iconSize = 14.dp, tint = c.labelTertiary,
                 contentDescription = stringResource(R.string.search_sessions))
             Box {
                 IconBtn(R.drawable.dsw_sliders_two_outline, { filterOpen = true }, size = 40.dp, iconSize = 14.dp, tint = c.labelTertiary,
@@ -129,7 +136,7 @@ fun SessionDrawer(
                 }
             }
         }
-        if (searching) Box(Modifier.padding(horizontal = 2.dp, vertical = 4.dp)) { DInput(query, { query = it }, placeholder = stringResource(R.string.search_sessions), minHeight = 34.dp) }
+        if (searching) Box(Modifier.padding(horizontal = 2.dp, vertical = 4.dp)) { DInput(query, { query = it; onSearchQuery(it) }, placeholder = stringResource(R.string.search_sessions), minHeight = 34.dp) }
         // dsh: 会话已归档，可 [撤销].
         var archived by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(archived) { if (archived != null) { delay(5000); archived = null } }
@@ -137,7 +144,10 @@ fun SessionDrawer(
         LazyColumn(Modifier.weight(1f)) {
             if (shown.isEmpty()) item { EmptyNote(stringResource(if (query.isBlank()) R.string.no_sessions else R.string.no_matching_sessions)) }
             items(shown, key = { it.id }) { s ->
-                SessionRow(s, status[s.id] ?: RowStatus.Idle, s.id == currentId, now, { onOpen(s.id) }, onRename, onPin, onMute, archive, onDelete)
+                val hits = searchHits?.get(s.id)
+                SessionRow(s, status[s.id] ?: RowStatus.Idle, s.id == currentId, now,
+                    { onOpen(s.id, hits?.firstOrNull()?.seq) }, onRename, onPin, onMute, archive, onDelete,
+                    snippet = hits?.firstOrNull()?.snippet?.takeIf { query.isNotBlank() && !s.title.contains(query, ignoreCase = true) })
             }
         }
         archived?.let { id ->
@@ -170,6 +180,7 @@ private fun SessionRow(
     s: SessionEntity, st: RowStatus, selected: Boolean, now: Long, onClick: () -> Unit,
     onRename: (String, String) -> Unit, onPin: (String, Boolean) -> Unit, onMute: (String, Boolean) -> Unit,
     onArchive: (String, Boolean) -> Unit, onDelete: (String) -> Unit,
+    snippet: String? = null,
 ) {
     val c = Dsh.colors
     val context = LocalContext.current
@@ -177,8 +188,9 @@ private fun SessionRow(
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     Box {
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(Radius.md).background(if (selected) c.sidebarActive else androidx.compose.ui.graphics.Color.Transparent)
-            .pressable(onClick, Radius.md, onLongClick = { menu = true }).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().clip(Radius.md).background(if (selected) c.sidebarActive else androidx.compose.ui.graphics.Color.Transparent)
+            .pressable(onClick, Radius.md, onLongClick = { menu = true }).padding(start = 8.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
                 when {
                     st == RowStatus.Approval -> Box(Modifier.size(6.dp).clip(CircleShape).background(c.warn))
@@ -205,6 +217,9 @@ private fun SessionRow(
             // Explicit "…" (spec §1.2): rename / pin / archive / delete are not long-press-only.
             IconBtn(R.drawable.dsw_ellipsis_outline, { menu = true }, size = 36.dp, iconSize = 14.dp, tint = c.labelTertiary,
                 contentDescription = stringResource(R.string.more_actions))
+        }
+        if (snippet != null) Text(snippet, style = DshType.tiny10, color = c.labelTertiary,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 12.dp, bottom = 2.dp))
         }
         DMenu(menu, { menu = false }) {
             MenuItem(stringResource(if (s.pinned) R.string.unpin_session else R.string.pin_session), { menu = false; onPin(s.id, !s.pinned) }, R.drawable.dsw_pin_outline)

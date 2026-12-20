@@ -8,6 +8,7 @@ import io.github.jackwener.dsh.core.capability.CapabilityHub
 import io.github.jackwener.dsh.core.capability.ShotStore
 import io.github.jackwener.dsh.core.data.EventEntity
 import io.github.jackwener.dsh.core.data.RuleDao
+import io.github.jackwener.dsh.core.data.SearchHit
 import io.github.jackwener.dsh.core.data.SessionDao
 import io.github.jackwener.dsh.core.data.SessionEntity
 import io.github.jackwener.dsh.core.data.SettingsRepository
@@ -37,6 +38,7 @@ import io.github.jackwener.dsh.core.platform.Connectivity
 import io.github.jackwener.dsh.core.platform.DeferredRuns
 import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.platform.Workspace
+import io.github.jackwener.dsh.core.search.SearchIndex
 import io.github.jackwener.dsh.core.platform.adb.LocalAdb
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -197,6 +199,12 @@ class SessionStore @Inject constructor(
 
     /** The session list (drawer, quick panel): [SessionVisibility.listed], the rule notifications share. */
     val conversations: Flow<List<SessionEntity>> = dao.observeTopLevel().map { rows -> Forks.listed(rows.filter(SessionVisibility::listed)) }
+
+    /** A1: message-body hits for [q], via the FTS4 term index (see SearchIndex). */
+    suspend fun search(q: String): List<SearchHit> {
+        val match = SearchIndex.matchExpression(q) ?: return emptyList()
+        return dao.search(match, 200).map { SearchHit(it.sessionId, it.seq, SearchIndex.snippet(it.text, q)) }
+    }
 
     /** Where [sessionId] stands among its forks (#2): its source, and its latest edit / retry if it was replaced. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -744,7 +752,10 @@ class SessionStore @Inject constructor(
         // root session has no row. Approval audits must survive a restart even there: the events
         // table has no session FK (only [sessionId, seq], seq globally unique), so an audit event
         // can be stored under its session id without creating a sessions row or a migration.
-        if (forcePersist || dao.get(sessionId) != null) dao.insertEvent(EventEntity(sessionId, e.seq, type, data.toString(), e.time))
+        if (forcePersist || dao.get(sessionId) != null) {
+            dao.insertEvent(EventEntity(sessionId, e.seq, type, data.toString(), e.time))
+            indexEvent(sessionId, e.seq, type, data)
+        }
         mutate(sessionId) { s -> if (s.events.any { it.seq == e.seq }) s else s.copy(events = s.events + e) }
         return true
     }
@@ -1007,7 +1018,7 @@ class SessionStore @Inject constructor(
             sessionGrants.revokeSession(id)
             bindings.forgetSession(id)
             if (id == sessionId) _grantsRevision.update { it + 1 }
-            dao.delete(id); dao.deleteEvents(id); states.remove(id)
+            dao.delete(id); dao.deleteEvents(id); dao.deleteSearch(id); states.remove(id)
             resumedIn.remove(id); logSeqs.forget(id)
         }
         ShotStore.deleteSession(context, sessionId)
@@ -1077,6 +1088,7 @@ class SessionStore @Inject constructor(
                 createdAt = now, updatedAt = now, ruleId = null, running = false, parentId = null, archived = false, unread = false,
                 pinned = row.pinned && kind.replacesSource, forkOf = sessionId, forkKind = kind.id))
             dao.insertEvents(copied.map { EventEntity(child, it.seq, it.type, it.data.toString(), it.time) })
+            indexEvents(child, copied)
             withContext(Dispatchers.IO) { ShotStore.copySession(context, sessionId, child) }
             ownedRoots += child
             mutate(child) { it.copy(running = true, startingEngine = true, runStartedAt = now) }
@@ -1100,6 +1112,7 @@ class SessionStore @Inject constructor(
                 seq = maxOf(c.l("seq") ?: (seq + 1L), seq + 1L)
                 val e = LoggedEvent(seq, type, c.l("time") ?: now, c.o("data") ?: JsonObject(emptyMap()))
                 dao.insertEvent(EventEntity(child, e.seq, e.type, e.data.toString(), e.time))
+                indexEvent(child, e.seq, e.type, e.data)
                 mutate(child) { s -> s.copy(events = s.events + e) }
             }
             android.util.Log.i(TAG, "session $sessionId forked (${kind.id}) into $child: ${copied.size} events, ${closers.size} closers")
@@ -1125,10 +1138,24 @@ class SessionStore @Inject constructor(
         return result?.a("closers")?.mapNotNull { it as? JsonObject }.orEmpty()
     }
 
+    /** A1: keeps message_fts in step with a newly logged event (see SearchIndex.entry / removalRange). */
+    private suspend fun indexEvent(sessionId: String, seq: Long, type: String, data: JsonObject) {
+        SearchIndex.entry(sessionId, seq, type, data)?.let { dao.insertSearch(it.sessionId, it.seq, it.tokens, it.text) }
+        // An empty replace marker took back a span of the surface. Only user/assistant messages are
+        // indexed, so deleting the whole seq range is exact and avoids re-reading the event log.
+        SearchIndex.removalRange(type, data)?.let { dao.deleteSearchRange(sessionId, it.first, it.last) }
+    }
+
+    private suspend fun indexEvents(sessionId: String, events: List<LoggedEvent>) {
+        // Forked histories can contain empty replace markers of their own: index what survives them.
+        val entries = SearchIndex.entriesFor(sessionId, events.map { SearchIndex.IndexedEvent(it.seq, it.type, it.data) })
+        for (e in entries) dao.insertSearch(e.sessionId, e.seq, e.tokens, e.text)
+    }
+
     /** A fork that failed: its conversation goes away without a trace (never shown in the list). */
     private suspend fun discard(child: String) {
         deletedIds += child
-        dao.delete(child); dao.deleteEvents(child)
+        dao.delete(child); dao.deleteEvents(child); dao.deleteSearch(child)
         ShotStore.deleteSession(context, child)
         states.remove(child); ownedRoots -= child
         _status.update { it - child }
@@ -1176,8 +1203,10 @@ class SessionStore @Inject constructor(
                     // Keep a non-append surfaceOp (the pruner's `replace` of an old tool result): it is not a new result.
                     if (op == null || (op is JsonPrimitive && op.contentOrNull == "append")) d else JsonObject(d + (SURFACE_OP_KEY to op))
                 }
-                if (dao.get(sessionId) != null) dao.insertEvent(EventEntity(sessionId, seq, type, data.toString(), time))
-                else if (source.androidExtensions) noteBackgroundSession(sessionId)
+                if (dao.get(sessionId) != null) {
+                    dao.insertEvent(EventEntity(sessionId, seq, type, data.toString(), time))
+                    indexEvent(sessionId, seq, type, data)
+                } else if (source.androidExtensions) noteBackgroundSession(sessionId)
                 val logged = LoggedEvent(seq, type, time, data)
                 mutate(sessionId) { s -> if (s.events.any { it.seq == seq }) s else s.copy(events = s.events + logged).withLogged(logged) }
                 if (type == "session/title") data.s("title")?.let { onEngineTitle(sessionId, it) }

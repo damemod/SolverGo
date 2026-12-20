@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.jackwener.dsh.core.capability.AgentScreen
 import io.github.jackwener.dsh.core.data.Effort
+import io.github.jackwener.dsh.core.data.SearchHit
 import io.github.jackwener.dsh.core.data.SessionEntity
 import io.github.jackwener.dsh.core.data.Settings
 import io.github.jackwener.dsh.core.data.SettingsRepository
@@ -33,12 +34,15 @@ import io.github.jackwener.dsh.core.session.TakeoverAnswer
 import io.github.jackwener.dsh.core.session.Trajectory
 import io.github.jackwener.dsh.core.session.TurnError
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
@@ -250,6 +254,7 @@ open class ConversationController(
 }
 
 @HiltViewModel
+@OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel @Inject constructor(
     store: SessionStore,
     engine: EngineManager,
@@ -277,7 +282,13 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    override fun open(id: String) {
+        _jump.value = null
+        super.open(id)
+    }
+
     override fun newSession() {
+        _jump.value = null
         super.newSession()
         val id = this.id
         viewModelScope.launch { store.setHost(id, remoteHosts.workspace.first()) }
@@ -306,6 +317,29 @@ class HomeViewModel @Inject constructor(
     val sessions: StateFlow<List<SessionEntity>> = combine(store.conversations, remoteHosts.workspace) { rows, ws -> rows.filter { it.hostId == ws } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val rowStatus: StateFlow<Map<String, RowStatus>> = store.status
+
+    /** A1 drawer search: a blank query means no body search; otherwise the matching session ids. */
+    val searchQuery = MutableStateFlow("")
+    /** Hits grouped by session (first hit per session is the drawer snippet); null = not searched. */
+    val searchHits: StateFlow<Map<String, List<SearchHit>>?> = searchQuery
+        .debounce(200)
+        .distinctUntilChanged()
+        .flatMapLatest { q ->
+            flow<Map<String, List<SearchHit>>?> {
+                emit(if (q.isBlank()) null else store.search(q).groupBy { it.sessionId })
+            }.catch { emit(emptyMap()) } // a failed DB read must not kill search for later queries
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    fun onSearchQuery(q: String) { searchQuery.value = q }
+
+    /**
+     * A1 jump: [sessionId]'s matching event seq, consumed once by ChatStream after it scrolls to
+     * that turn. Opening a hit calls [openHit]; [newSession] and a plain [open] clear any pending jump.
+     */
+    private val _jump = MutableStateFlow<Pair<String, Long>?>(null)
+    val jump: StateFlow<Pair<String, Long>?> = _jump
+    fun openHit(sessionId: String, seq: Long) { open(sessionId); _jump.value = sessionId to seq }
+    fun consumeJump(sessionId: String) { if (_jump.value?.first == sessionId) _jump.value = null }
 
     /** Text to drop into the composer (e.g. "新建" on the automation screen). */
     val prefill = MutableStateFlow<String?>(null)
