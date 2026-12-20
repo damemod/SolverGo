@@ -47,6 +47,7 @@ import io.github.jackwener.dsh.core.capability.str
 import io.github.jackwener.dsh.core.model.Risk
 import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.core.platform.DeviceShell
+import io.github.jackwener.dsh.core.platform.ShellResult
 import io.github.jackwener.dsh.core.session.SessionStore
 import io.github.jackwener.dsh.core.session.TakeoverAnswer
 import io.github.jackwener.dsh.service.DshAccessibilityService
@@ -68,7 +69,7 @@ import kotlin.math.hypot
 @Singleton
 class ScreenTools @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val shizuku: DeviceShell,
+    private val deviceShell: DeviceShell,
     private val textInput: TextInput,
     private val sessions: dagger.Lazy<SessionStore>,
     private val agent: AgentScreen,
@@ -285,7 +286,11 @@ class ScreenTools @Inject constructor(
         }
     }
 
-    private suspend fun shellKey(code: Int, d: Int): Boolean = shizuku.available() && shizuku.exec("input -d $d keyevent $code").code == 0
+    private suspend fun shellKey(code: Int, d: Int): Boolean = deviceShell.available() && deviceShell.exec("input -d $d keyevent $code").code == 0
+
+    /** D-2: runs a shell `input swipe` and maps its result; without accessibility there is no effect to diff. */
+    private suspend fun shellSwipe(d: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long, kind: String, successText: String): ToolResult =
+        SwipeFallback.result(kind, successText, deviceShell.exec(SwipeFallback.command(d, x1, y1, x2, y2, durationMs)))
 
     /** An element (or recognized text line) the model referred to by id or text. */
     private class Hit(val node: AccessibilityNodeInfo?, val x: Int, val y: Int, val label: String?, val note: String? = null)
@@ -417,7 +422,7 @@ class ScreenTools @Inject constructor(
                 val long = args.str("kind") == "long"
                 val px = args.int("x"); val py = args.int("y")
                 // Coordinates still work through Shizuku alone, without effects (no accessibility tree to compare).
-                if (DshAccessibilityService.instance == null && px != null && py != null && shizuku.available())
+                if (DshAccessibilityService.instance == null && px != null && py != null)
                     return ToolResult.text(if (tapAt(px.toFloat(), py.toFloat(), long, d)) "Tapped at $px,$py (shell input; no accessibility service, so the effect is unknown)" else "Tap was cancelled")
                 fun target(r: Read) = locate(call, d, args, r) ?: run {
                     val x = px ?: throw InvalidArgsException("Give node, text, or x/y")
@@ -445,9 +450,8 @@ class ScreenTools @Inject constructor(
             private suspend fun tapAt(x: Float, y: Float, long: Boolean, d: Int): Boolean {
                 val a11y = DshAccessibilityService.instance
                 return if (a11y != null) a11y.tap(x, y, if (long) 700 else 60, d)
-                else if (shizuku.available()) shizuku.exec(if (long) "input -d $d swipe ${x.toInt()} ${y.toInt()} ${x.toInt()} ${y.toInt()} 700"
+                else deviceShell.exec(if (long) "input -d $d swipe ${x.toInt()} ${y.toInt()} ${x.toInt()} ${y.toInt()} 700"
                     else "input -d $d tap ${x.toInt()} ${y.toInt()}").code == 0
-                else throw PermissionMissingException("Accessibility service (DSH screen control)")
             }
         },
         object : ScreenTool("screen_type", Risk.write, true,
@@ -532,8 +536,15 @@ class ScreenTools @Inject constructor(
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 val d = t.displayId
                 fun i(k: String) = args.int(k) ?: throw InvalidArgsException("missing $k")
+                val x1 = i("x1"); val y1 = i("y1"); val x2 = i("x2"); val y2 = i("y2")
+                val duration = (args.int("durationMs") ?: 300).toLong().coerceIn(50, 5000)
+                // D-2: coordinates work through the shell alone; without an accessibility tree there is no effect to diff.
+                if (DshAccessibilityService.instance == null) {
+                    return shellSwipe(d, x1, y1, x2, y2, duration, "swipe",
+                        "Swiped (shell input; no accessibility service, so the effect is unknown)")
+                }
                 val before = read(call, d).frame
-                svc().swipe(i("x1").toFloat(), i("y1").toFloat(), i("x2").toFloat(), i("y2").toFloat(), (args.int("durationMs") ?: 300).toLong().coerceIn(50, 5000), d)
+                svc().swipe(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), duration, d)
                 return after(call, t, before, "Swiped")
             }
         },
@@ -543,21 +554,22 @@ class ScreenTools @Inject constructor(
         }) {
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 val d = t.displayId
-                val dir = args.reqStr("direction")
+                val dir = SwipeFallback.validDirection(args.str("direction"))
+                val m = metrics(d)
+                // D-2: without an accessibility tree there is no node to scroll and no effect to diff —
+                // judge the scroll by screen coordinates through the shell alone.
+                if (DshAccessibilityService.instance == null) {
+                    val p = SwipeFallback.scrollPoints(dir, m.widthPixels, m.heightPixels)
+                    return shellSwipe(d, p[0], p[1], p[2], p[3], 350, "scroll",
+                        "Scrolled $dir (shell input; no accessibility service, so the effect is unknown)")
+                }
                 val r = read(call, d)
                 val n = locate(call, d, args.only("node"), r)?.node
                 if (n != null && n.isScrollable) {
                     n.performAction(if (dir == "down" || dir == "right") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
                 } else {
-                    val m = metrics(d)
-                    val cx = m.widthPixels / 2f; val cy = m.heightPixels / 2f
-                    val dy = m.heightPixels * 0.3f; val dx = m.widthPixels * 0.3f
-                    when (dir) {
-                        "down" -> svc().swipe(cx, cy + dy, cx, cy - dy, 350, d)
-                        "up" -> svc().swipe(cx, cy - dy, cx, cy + dy, 350, d)
-                        "right" -> svc().swipe(cx + dx, cy, cx - dx, cy, 350, d)
-                        else -> svc().swipe(cx - dx, cy, cx + dx, cy, 350, d)
-                    }
+                    val p = SwipeFallback.scrollPoints(dir, m.widthPixels, m.heightPixels)
+                    svc().swipe(p[0].toFloat(), p[1].toFloat(), p[2].toFloat(), p[3].toFloat(), 350, d)
                 }
                 return after(call, t, r.frame, "Scrolled $dir")
             }
@@ -650,5 +662,41 @@ class ScreenTools @Inject constructor(
         }
         if (shellKey(66, d)) return "Enter (shell)"
         return null
+    }
+}
+
+/** D-2: shell `input swipe` geometry, shared by screen_swipe and screen_scroll when no accessibility tree exists. */
+internal object SwipeFallback {
+    private val DIRECTIONS = setOf("down", "up", "left", "right")
+    private const val OUTPUT_LIMIT = 400
+
+    fun command(displayId: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): String =
+        "input -d $displayId swipe $x1 $y1 $x2 $y2 $durationMs"
+
+    /** Rejects anything outside down/up/left/right instead of silently treating it as left. */
+    fun validDirection(dir: String?): String =
+        dir?.takeIf { it in DIRECTIONS } ?: throw InvalidArgsException(
+            "Invalid direction '${dir ?: ""}'; use one of: down, up, left, right")
+
+    /** Maps a finished shell `input swipe` to a ToolResult: failures carry code and output for the model. */
+    fun result(kind: String, successText: String, shell: ShellResult): ToolResult {
+        if (shell.code == 0) return ToolResult.text(successText)
+        val output = shell.output.trim().take(OUTPUT_LIMIT)
+        val detail = if (output.isEmpty()) "" else "; output: $output" + if (shell.output.trim().length > OUTPUT_LIMIT) "…" else ""
+        return ToolResult.error("${kind}_failed",
+            "$kind failed via shell input (exit code ${shell.code})$detail. Check the screen and retry, or use accessibility/shell access.")
+    }
+
+    /** Center-based scroll geometry, matching the accessibility path (30% of each axis). */
+    fun scrollPoints(dir: String, width: Int, height: Int): IntArray {
+        val d = validDirection(dir)
+        val cx = width / 2; val cy = height / 2
+        val dy = (height * 0.3f).toInt(); val dx = (width * 0.3f).toInt()
+        return when (d) {
+            "down" -> intArrayOf(cx, cy + dy, cx, cy - dy)
+            "up" -> intArrayOf(cx, cy - dy, cx, cy + dy)
+            "right" -> intArrayOf(cx + dx, cy, cx - dx, cy)
+            else -> intArrayOf(cx - dx, cy, cx + dx, cy)
+        }
     }
 }
