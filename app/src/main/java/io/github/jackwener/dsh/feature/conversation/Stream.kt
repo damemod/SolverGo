@@ -158,7 +158,7 @@ fun ChatStream(
     // guard lives in TailFollow.pin — a State write here would only be visible on the next frame.
     LaunchedEffect(listState) {
         snapshotFlow { tailFollow.shouldPin(listState.isScrollInProgress, listState.canScrollForward) }.collect { pin ->
-            tailFollow.pin(scope, pin) {
+            tailFollow.pin(scope, pin, isScrolling = { listState.isScrollInProgress }) {
                 listState.layoutInfo.totalItemsCount.takeIf { it > 0 }?.let { listState.scrollToItem(it - 1, Int.MAX_VALUE / 2) }
             }
         }
