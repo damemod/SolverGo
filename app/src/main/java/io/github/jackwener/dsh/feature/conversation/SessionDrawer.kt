@@ -84,6 +84,9 @@ fun SessionDrawer(
     onDelete: (String) -> Unit,
     /** Remote mode (#51): the workspace switcher (this phone or a computer), shown above the entries. */
     workspace: @Composable () -> Unit = {},
+    /** A1 full-text search: session ids whose message bodies match [query] (null = not searched yet). */
+    searchIds: Set<String>? = null,
+    onSearchQuery: (String) -> Unit = {},
 ) {
     val c = Dsh.colors
     var searching by remember { mutableStateOf(false) }
@@ -94,7 +97,9 @@ fun SessionDrawer(
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     val shown = sessions.filter {
         when (filter) { ArchiveFilter.Hide -> !it.archived; ArchiveFilter.All -> true; ArchiveFilter.Only -> it.archived }
-    }.filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
+    }.filter {
+        query.isBlank() || it.title.contains(query, ignoreCase = true) || (searchIds != null && it.id in searchIds)
+    }
 
     Column(Modifier.fillMaxHeight().background(c.sidebar).statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -116,7 +121,7 @@ fun SessionDrawer(
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.sessions), Modifier.weight(1f), style = DshType.xs13m, color = c.labelTertiary)
-            IconBtn(R.drawable.dsw_search_outline, { searching = !searching; if (!searching) query = "" }, size = 40.dp, iconSize = 14.dp, tint = c.labelTertiary,
+            IconBtn(R.drawable.dsw_search_outline, { searching = !searching; if (!searching) { query = ""; onSearchQuery("") } }, size = 40.dp, iconSize = 14.dp, tint = c.labelTertiary,
                 contentDescription = stringResource(R.string.search_sessions))
             Box {
                 IconBtn(R.drawable.dsw_sliders_two_outline, { filterOpen = true }, size = 40.dp, iconSize = 14.dp, tint = c.labelTertiary,
@@ -129,7 +134,7 @@ fun SessionDrawer(
                 }
             }
         }
-        if (searching) Box(Modifier.padding(horizontal = 2.dp, vertical = 4.dp)) { DInput(query, { query = it }, placeholder = stringResource(R.string.search_sessions), minHeight = 34.dp) }
+        if (searching) Box(Modifier.padding(horizontal = 2.dp, vertical = 4.dp)) { DInput(query, { query = it; onSearchQuery(it) }, placeholder = stringResource(R.string.search_sessions), minHeight = 34.dp) }
         // dsh: 会话已归档，可 [撤销].
         var archived by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(archived) { if (archived != null) { delay(5000); archived = null } }

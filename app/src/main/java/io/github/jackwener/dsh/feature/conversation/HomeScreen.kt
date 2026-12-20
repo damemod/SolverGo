@@ -73,6 +73,7 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
+    val searchIds by vm.searchIds.collectAsStateWithLifecycle()
     val status by vm.rowStatus.collectAsStateWithLifecycle()
     val currentId by vm.currentId.collectAsStateWithLifecycle()
     // Transient layers close before Back leaves home (BackHandlerAllowlistTest): the open drawer.
@@ -100,6 +101,7 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
                     onSettings = { section -> scope.launch { drawer.close() }; onSettings(section) },
                     onClose = { scope.launch { drawer.close() } },
                     onRename = vm::rename, onPin = vm::pin, onMute = vm::mute, onArchive = vm::archive, onDelete = vm::delete,
+                    searchIds = searchIds, onSearchQuery = vm::onSearchQuery,
                     workspace = {
                         val ws by vm.workspace.collectAsStateWithLifecycle()
                         val hosts by vm.hosts.collectAsStateWithLifecycle()

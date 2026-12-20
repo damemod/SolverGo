@@ -33,12 +33,15 @@ import io.github.jackwener.dsh.core.session.TakeoverAnswer
 import io.github.jackwener.dsh.core.session.Trajectory
 import io.github.jackwener.dsh.core.session.TurnError
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
@@ -250,6 +253,7 @@ open class ConversationController(
 }
 
 @HiltViewModel
+@OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel @Inject constructor(
     store: SessionStore,
     engine: EngineManager,
@@ -306,6 +310,19 @@ class HomeViewModel @Inject constructor(
     val sessions: StateFlow<List<SessionEntity>> = combine(store.conversations, remoteHosts.workspace) { rows, ws -> rows.filter { it.hostId == ws } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val rowStatus: StateFlow<Map<String, RowStatus>> = store.status
+
+    /** A1 drawer search: a blank query means no body search; otherwise the matching session ids. */
+    val searchQuery = MutableStateFlow("")
+    val searchIds: StateFlow<Set<String>?> = searchQuery
+        .debounce(200)
+        .distinctUntilChanged()
+        .flatMapLatest { q ->
+            flow<Set<String>?> {
+                emit(if (q.isBlank()) null else store.search(q).toSet())
+            }.catch { emit(emptySet()) } // a failed DB read must not kill search for later queries
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    fun onSearchQuery(q: String) { searchQuery.value = q }
 
     /** Text to drop into the composer (e.g. "新建" on the automation screen). */
     val prefill = MutableStateFlow<String?>(null)

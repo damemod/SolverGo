@@ -135,6 +135,23 @@ interface SessionDao {
     fun observeForks(id: String): Flow<List<SessionEntity>>
     @Query("SELECT * FROM events WHERE sessionId = :id ORDER BY time, seq")
     suspend fun events(id: String): List<EventEntity>
+    /**
+     * A1 full-text search: session ids whose message body text matches [pattern]. Uses SQLite JSON1
+     * to extract only the `text` blocks, so searching structural keys like "text"/"type"/"content"
+     * cannot match every session. [pattern] is escaped and `%`-wrapped by the caller. No schema change.
+     */
+    @Query(
+        """
+        SELECT DISTINCT e.sessionId FROM events e, json_each(json_extract(e.json, '$.content')) je
+        WHERE e.type = 'user/message' AND json_extract(je.value, '$.type') = 'text'
+          AND json_extract(je.value, '$.text') LIKE :pattern ESCAPE '\'
+        UNION
+        SELECT DISTINCT e.sessionId FROM events e, json_each(json_extract(e.json, '$.message.content')) je
+        WHERE e.type = 'assistant/message' AND json_extract(je.value, '$.type') = 'text'
+          AND json_extract(je.value, '$.text') LIKE :pattern ESCAPE '\'
+        """
+    )
+    suspend fun search(pattern: String): List<String>
     @Query("DELETE FROM events WHERE sessionId = :id")
     suspend fun deleteEvents(id: String)
     /** How the newest runs of top-level conversations ended (诊断信息). */

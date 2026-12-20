@@ -198,6 +198,15 @@ class SessionStore @Inject constructor(
     /** The session list (drawer, quick panel): [SessionVisibility.listed], the rule notifications share. */
     val conversations: Flow<List<SessionEntity>> = dao.observeTopLevel().map { rows -> Forks.listed(rows.filter(SessionVisibility::listed)) }
 
+    /**
+     * A1: session ids whose message bodies match [q]. Escape LIKE wildcards before wrapping so a
+     * literal `%`/`_`/`\` in the query is searched for, not interpreted as a pattern.
+     */
+    suspend fun search(q: String): List<String> {
+        val escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return dao.search("%$escaped%")
+    }
+
     /** Where [sessionId] stands among its forks (#2): its source, and its latest edit / retry if it was replaced. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun lineage(sessionId: String): Flow<Lineage> = dao.observe(sessionId).flatMapLatest { row ->
