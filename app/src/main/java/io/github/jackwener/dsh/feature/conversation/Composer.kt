@@ -20,7 +20,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.horizontalScroll
@@ -61,6 +64,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -503,9 +508,18 @@ fun Composer(
                     }
                     Chevron(Modifier.padding(start = 2.dp), size = 12.dp)
                 }
-                // N-9: cap the model list to half the screen; a long third-party list scrolls inside
-                // instead of covering the whole conversation. Title/current chip stay outside the menu.
-                DMenu(modelOpen, { modelOpen = false }, maxHeight = (LocalConfiguration.current.screenHeightDp * 0.5f).dp) {
+                // N-9: cap the picker by the height this window actually has left (minus IME/navigation
+                // occlusion) instead of a fixed half-screen. The search bar stays fixed; only the list
+                // below scrolls, and its cap leaves room for the search bar and menu padding so the
+                // whole popup fits inside DMenu's cap.
+                val density = LocalDensity.current
+                val windowHeightPx = LocalWindowInfo.current.containerSize.height
+                val windowHeightDp = if (windowHeightPx > 0) with(density) { windowHeightPx.toDp().value }
+                    else LocalConfiguration.current.screenHeightDp.toFloat()
+                val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp().value }
+                val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value }
+                val menuMaxHeight = ModelPickerMetrics.menuMaxHeightDp(windowHeightDp, imeBottomDp, navBottomDp).dp
+                DMenu(modelOpen, { modelOpen = false }, maxHeight = menuMaxHeight) {
                     val listed = providers.filter { it.enabled && it.models.isNotEmpty() }
                     // A long list (many third-party models) gets a search field: model id, display name or provider.
                     val searchable = ModelSearch.shown(Models.size + listed.sumOf { it.models.size } + engineProviders.sumOf { it.models.size })
@@ -518,45 +532,55 @@ fun Composer(
                     // here, and one of these is selected when the conversation runs on a model only the engine lists.
                     val fromEngine = engineProviders.map { p -> p to p.models.filter { m -> ModelSearch.matches(q, m.id, m.label, p.label) } }
                         .filter { it.second.isNotEmpty() }
-                    if (deepseek.isNotEmpty()) MenuSectionTitle("DeepSeek")
-                    deepseek.forEach { (id, label) -> MenuItem(label, { modelOpen = false; onModel("", id) }, R.drawable.dsw_data_outline, selected = model.isDeepSeek && id == model.model) }
-                    var any = deepseek.isNotEmpty()
-                    shown.forEachIndexed { i, (p, models) ->
-                        if (any || i > 0) MenuDivider()
-                        MenuSectionTitle(p.name)
-                        models.forEach { m -> MenuItem(m, { modelOpen = false; onModel(p.id, m) }, R.drawable.dsw_data_outline, selected = model.provider?.id == p.id && model.model == m) }
-                        any = true
-                    }
-                    fromEngine.forEachIndexed { i, (p, models) ->
-                        if (any || i > 0) MenuDivider()
-                        MenuSectionTitle(p.label)
-                        models.forEach { m ->
-                            MenuItem(m.label, { modelOpen = false; onModel(p.id, m.id) }, R.drawable.dsw_data_outline, m.description,
-                                selected = model.engine?.id == p.id && model.model == m.id)
+                    // DropdownMenu already wraps its content Column in a verticalScroll; nesting an
+                    // unconstrained scroll inside it would fight over drags. Constrain the content to the
+                    // popup's cap and keep a single scrolling region for the list, so the outer scroll has
+                    // no range left and only this list moves. Effort sections stay inside the list and
+                    // remain reachable by scrolling.
+                    Column(
+                        Modifier.heightIn(max = ModelPickerMetrics.listMaxHeightDp(menuMaxHeight.value, searchable).dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        if (deepseek.isNotEmpty()) MenuSectionTitle("DeepSeek")
+                        deepseek.forEach { (id, label) -> MenuItem(label, { modelOpen = false; onModel("", id) }, R.drawable.dsw_data_outline, selected = model.isDeepSeek && id == model.model) }
+                        var any = deepseek.isNotEmpty()
+                        shown.forEachIndexed { i, (p, models) ->
+                            if (any || i > 0) MenuDivider()
+                            MenuSectionTitle(p.name)
+                            models.forEach { m -> MenuItem(m, { modelOpen = false; onModel(p.id, m) }, R.drawable.dsw_data_outline, selected = model.provider?.id == p.id && model.model == m) }
+                            any = true
                         }
-                        any = true
-                    }
-                    if (!any) MenuItem(stringResource(R.string.search_models_none), {}, enabled = false)
-                    if (model.isDeepSeek) {
-                        MenuDivider()
-                        MenuSectionTitle(stringResource(R.string.effort))
-                        Effort.entries.forEach { e -> MenuItem(e.label, { modelOpen = false; onEffort(e) }, null, stringResource(effortDesc(e)), selected = e == effort) }
-                    }
-                    if (reasoningMenu != null) {
-                        MenuDivider()
-                        MenuSectionTitle(stringResource(R.string.effort))
-                        reasoningMenu.forEach { e ->
-                            val desc = when {
-                                e.id == null -> stringResource(R.string.effort_default_desc)
-                                e.isDefault -> stringResource(R.string.effort_is_default)
-                                else -> null
+                        fromEngine.forEachIndexed { i, (p, models) ->
+                            if (any || i > 0) MenuDivider()
+                            MenuSectionTitle(p.label)
+                            models.forEach { m ->
+                                MenuItem(m.label, { modelOpen = false; onModel(p.id, m.id) }, R.drawable.dsw_data_outline, m.description,
+                                    selected = model.engine?.id == p.id && model.model == m.id)
                             }
-                            MenuItem(e.name, { modelOpen = false; onReasoning(e.id) }, null, desc, selected = e.selected)
+                            any = true
                         }
+                        if (!any) MenuItem(stringResource(R.string.search_models_none), {}, enabled = false)
+                        if (model.isDeepSeek) {
+                            MenuDivider()
+                            MenuSectionTitle(stringResource(R.string.effort))
+                            Effort.entries.forEach { e -> MenuItem(e.label, { modelOpen = false; onEffort(e) }, null, stringResource(effortDesc(e)), selected = e == effort) }
+                        }
+                        if (reasoningMenu != null) {
+                            MenuDivider()
+                            MenuSectionTitle(stringResource(R.string.effort))
+                            reasoningMenu.forEach { e ->
+                                val desc = when {
+                                    e.id == null -> stringResource(R.string.effort_default_desc)
+                                    e.isDefault -> stringResource(R.string.effort_is_default)
+                                    else -> null
+                                }
+                                MenuItem(e.name, { modelOpen = false; onReasoning(e.id) }, null, desc, selected = e.selected)
+                            }
+                        }
+                        // #53: the chip is this conversation's; the default lives in 设置 → 模型服务.
+                        Text(stringResource(if (modelChangePending) R.string.model_applies_next else R.string.model_this_session), Modifier.padding(8.dp).widthIn(max = 240.dp),
+                            style = DshType.xxs12, color = c.labelCaption)
                     }
-                    // #53: the chip is this conversation's; the default lives in 设置 → 模型服务.
-                    Text(stringResource(if (modelChangePending) R.string.model_applies_next else R.string.model_this_session), Modifier.padding(8.dp).widthIn(max = 240.dp),
-                        style = DshType.xxs12, color = c.labelCaption)
                 }
             }
             }
