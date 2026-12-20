@@ -34,7 +34,7 @@
     <string name="settings">Settings</string>
     <string name="collapse_sidebar">Collapse sidebar</string>
     <string name="open_sidebar">Open sidebar</string>
-    <string name="search_sessions">Search session names</string>
+    <string name="search_sessions">Search sessions and messages</string>
     <string name="search_models">Search models or providers</string>
     <string name="search_models_none">No matching models</string>
     <string name="no_sessions">No sessions yet</string>
