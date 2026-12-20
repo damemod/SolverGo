@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * SAF 白名单根注册表（纯逻辑，无 Android 依赖，JVM 可单测）。
@@ -27,8 +28,13 @@ import java.util.concurrent.atomic.AtomicLong
 class SafRootRegistry(private val externalRoot: String) {
 
     private val roots = ConcurrentHashMap<String, SafRoot>()
+    /** URI → 该根被授权的次数（仅本次进程内累计）；用于目录快照寿命与淘汰的加权。 */
+    private val grantCounts = ConcurrentHashMap<String, AtomicInteger>()
     private val listeners = CopyOnWriteArrayList<(SafRoot) -> Unit>()
     private val epochCounter = AtomicLong(0)
+
+    /** [uri] 累计授权次数（>=1）；未登记时返回 0。 */
+    fun grantCount(uri: String): Int = grantCounts[uri]?.get() ?: 0
 
     /** 规范路径（别名归一、折叠 `.` 和 `..`）。所有判定与映射都先走这里。 */
     fun canonical(path: String): String = ProtectedPaths.normalize(path, externalRoot)
@@ -54,6 +60,7 @@ class SafRootRegistry(private val externalRoot: String) {
         val root = SafRoot(uri, ProtectedPaths.normalize(path, externalRoot), source, reason, grantedAt,
             scope = scope, sessionId = sessionId, expiresAt = expiresAt)
         roots[uri] = root
+        grantCounts.computeIfAbsent(uri) { AtomicInteger(0) }.incrementAndGet()
         return root
     }
 
@@ -62,6 +69,7 @@ class SafRootRegistry(private val externalRoot: String) {
         val next = newRoots.filter { !it.expired(now) }.associateBy { it.uri }
         roots.clear()
         roots.putAll(next)
+        next.keys.forEach { uri -> grantCounts.computeIfAbsent(uri) { AtomicInteger(0) }.incrementAndGet() }
     }
 
     /**

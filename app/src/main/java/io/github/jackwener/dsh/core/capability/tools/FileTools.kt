@@ -108,6 +108,62 @@ class FileTools @Inject constructor(
         override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
     }
 
+    /**
+     * 所有 SAF/本地遍历的统一入口：快照可用时走快照，否则走实时后端并后台补扫。
+     * [allowed] 在此统一过滤：被拒的条目不会交给 [sink]（快照路径还不会下降进被拒目录）。
+     */
+    private fun forEachEntry(
+        t: Target,
+        recursive: Boolean,
+        sorted: Boolean,
+        sessionId: String?,
+        sink: (String, SafEntry) -> Boolean,
+    ) {
+        if (t.fs is SafFsBackend) {
+            val root = (t.fs as SafFsBackend).root
+            val rootPath = registry.canonical(root.path)
+            val p = registry.canonical(t.path)
+            if (p == rootPath || p.startsWith("$rootPath/")) {
+                val snap = safRoots.freshSnapshot(root)
+                if (snap != null) {
+                    SafCatalogQuery.forEachEntry(snap, p, recursive, sorted, { allowed(it, sessionId) }, sink)
+                    return
+                }
+                safRoots.requestScan(root)
+            }
+        }
+        t.fs.forEachEntry(t.path, recursive, sorted) { childPath, e ->
+            !allowed(childPath, sessionId) || sink(childPath, e)
+        }
+    }
+
+    /**
+     * 目录下的非目录文件（最多 [limit] 项）：有可用快照时直接从快照汇总，避免为算文件夹大小
+     * 重新走一遍 SAF 目录树；否则退回实时遍历。
+     */
+    private fun filesUnder(t: Target, limit: Int, sessionId: String?): List<SafEntry> {
+        if (t.fs is SafFsBackend) {
+            val root = (t.fs as SafFsBackend).root
+            val snap = safRoots.freshSnapshot(root)
+            val rootPath = registry.canonical(root.path)
+            val p = registry.canonical(t.path)
+            if (snap != null && (p == rootPath || p.startsWith("$rootPath/"))) {
+                val out = ArrayList<SafEntry>()
+                SafCatalogQuery.forEachEntry(snap, p, recursive = true, sorted = false,
+                    allowed = { allowed(it, sessionId) }) { _, e ->
+                    if (!e.dir) out += e
+                    out.size < limit
+                }
+                return out
+            }
+            safRoots.requestScan(root)
+        }
+        return t.fs.walk(t.path, limit)
+    }
+
+    /** 写/删/移动成功后丢掉受影响根的快照（下次查询重扫，不保留半更新清单）。 */
+    private fun invalidate(path: String) = safRoots.catalog.invalidate(registry.canonical(path))
+
     private fun line(dir: Boolean, size: Long, mtime: Long, path: String): String {
         // initialValue 已保证非 null；Java ThreadLocal.get() 被 Kotlin 视作可空，故 !!。
         val date = dateFormat.get()!!.format(Date(mtime))
@@ -123,22 +179,32 @@ class FileTools @Inject constructor(
 
     private fun entryLine(path: String, e: SafEntry): String = line(e.dir, e.size, e.mtime, path)
 
-    /** 文本判定：前 4KB 有 NUL 即按二进制处理。 */
-    private fun looksBinary(open: () -> InputStream): Boolean = open().use { s ->
-        val buf = ByteArray(4096); val n = s.read(buf)
-        (0 until maxOf(n, 0)).any { buf[it] == 0.toByte() }
+    /** 读入最多 [max] 字节头部（一次打开；短读循环补齐）。 */
+    private fun readHead(open: () -> InputStream, max: Int): ByteArray {
+        open().use { s ->
+            val buf = ByteArray(max)
+            var n = 0
+            while (n < max) {
+                val r = s.read(buf, n, max - n)
+                if (r <= 0) break
+                n += r
+            }
+            return buf.copyOf(n)
+        }
     }
 
+    /** 文本判定：前 4KB 有 NUL 即按二进制处理。 */
+    private fun looksBinary(head: ByteArray): Boolean =
+        head.take(minOf(head.size, 4096)).any { it == 0.toByte() }
+
     /** UTF-8 when the first 64 KB decode cleanly, otherwise GB18030. */
-    private fun charsetOf(open: () -> InputStream): java.nio.charset.Charset {
-        val head = open().use { s -> ByteArray(65_536).let { b -> b.copyOf(maxOf(0, s.read(b))) } }
-        val ok = runCatching {
+    private fun charsetOf(head: ByteArray): java.nio.charset.Charset {
+        fun strict(b: ByteArray): Boolean = runCatching {
             Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(head))
-        }.isSuccess || head.size == 65_536 && runCatching {
-            Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(head, 0, head.size - 4))
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(b))
         }.isSuccess
+        val ok = strict(head) || (head.size == 65_536 && strict(head.copyOf(head.size - 4)))
         return if (ok) Charsets.UTF_8 else java.nio.charset.Charset.forName("GB18030")
     }
 
@@ -203,7 +269,7 @@ class FileTools @Inject constructor(
                 val top = BoundedTopN(limit, rank)
                 var matchCount = 0
                 // sorted=false：file_search 最后按 rank 排序，遍历期逐目录排序可省。
-                t.fs.forEachEntry(t.path, recursive = true, sorted = false) { p, e ->
+                forEachEntry(t, recursive = true, sorted = false, sessionId = call.sessionId) { p, e ->
                     if (e.dir || !allowed(p, call.sessionId)) return@forEachEntry true
                     if (name != null) {
                         val subject = if (byPath) p.removePrefix(t.path).trimStart('/') else e.name
@@ -246,7 +312,7 @@ class FileTools @Inject constructor(
                 var more = false
                 // 流式收集：凑够 limit+1 条允许的条目立即停。旧实现先物化 limit+1 条再过滤，
                 // allowed 大量拒绝时结果会不足 limit 却提前截断；现在边过滤边收，结果准确且早停。
-                t.fs.forEachEntry(t.path, recursive = args.bool("recursive") == true, sorted = true) { p, e ->
+                forEachEntry(t, recursive = args.bool("recursive") == true, sorted = true, sessionId = call.sessionId) { p, e ->
                     if (!allowed(p, call.sessionId)) return@forEachEntry true
                     shown += p to e
                     if (shown.size > limit) { more = true; return@forEachEntry false }
@@ -304,14 +370,19 @@ class FileTools @Inject constructor(
                             ToolResult.text("[${doc.note}]\n" + window(doc.text, off, lim))
                         } finally { tmp?.delete() }
                     }
-                    looksBinary(open) -> ToolResult.text("Binary file (${mime.ifEmpty { ext }}), ${human(e.size)}. Cannot show content" +
-                        (if (ext in setOf("doc", "xls", "ppt")) " (legacy Office format; only docx/xlsx/pptx text can be read)." else "."))
                     else -> {
-                        val cs = charsetOf(open)
-                        val lines = open().bufferedReader(cs).useLines { it.drop(off).take(lim + 1).toList() }
-                        val note = if (cs != Charsets.UTF_8) "[decoded as ${cs.name()}]\n" else ""
-                        ToolResult.text(note + capChars(lines.take(lim).joinToString("\n"), off) +
-                            if (lines.size > lim) "\n… (more lines; use offset=${off + lim})" else "")
+                        // 二进制探测与字符集判定共用一次头部读取（前 64KB），避免多次打开 SAF 流。
+                        val head = readHead(open, 65_536)
+                        if (looksBinary(head)) {
+                            ToolResult.text("Binary file (${mime.ifEmpty { ext }}), ${human(e.size)}. Cannot show content" +
+                                (if (ext in setOf("doc", "xls", "ppt")) " (legacy Office format; only docx/xlsx/pptx text can be read)." else "."))
+                        } else {
+                            val cs = charsetOf(head)
+                            val lines = open().bufferedReader(cs).useLines { it.drop(off).take(lim + 1).toList() }
+                            val note = if (cs != Charsets.UTF_8) "[decoded as ${cs.name()}]\n" else ""
+                            ToolResult.text(note + capChars(lines.take(lim).joinToString("\n"), off) +
+                                if (lines.size > lim) "\n… (more lines; use offset=${off + lim})" else "")
+                        }
                     }
                 }
             }
@@ -324,7 +395,7 @@ class FileTools @Inject constructor(
                     val t = resolve(p, call.sessionId)
                     val e = t.fs.stat(t.path) ?: return@map "$p: not found"
                     if (e.dir) {
-                        val files = t.fs.walk(t.path, 5000)
+                        val files = filesUnder(t, 5000, call.sessionId)
                         "${t.path}/: folder, ${files.size} files, ${human(files.sumOf { it.size })}"
                     } else entryLine(t.path, e)
                 }.joinToString("\n"))
@@ -340,6 +411,7 @@ class FileTools @Inject constructor(
                 val bytes = (args.str("content") ?: "").toByteArray(Charsets.UTF_8)
                 t.fs.mkdirs(t.path.substringBeforeLast('/', ""))
                 t.fs.openWrite(t.path, append = args.bool("append") == true).use { it.write(bytes) }
+                invalidate(t.path)
                 val size = t.fs.stat(t.path)?.size ?: bytes.size.toLong()
                 ToolResult.text("Wrote ${t.path} (${human(size)})")
             }
@@ -348,7 +420,10 @@ class FileTools @Inject constructor(
             strings("paths", "Folders to create", required = true)
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
-                ToolResult.text(args.strs("paths").map { p -> val t = resolve(p, call.sessionId); t.fs.mkdirs(t.path) }.joinToString("\n"))
+                ToolResult.text(args.strs("paths").map { p ->
+                    val t = resolve(p, call.sessionId)
+                    t.fs.mkdirs(t.path).also { invalidate(t.path) }
+                }.joinToString("\n"))
             }
         },
         object : Tool("file_move", ToolGroup.Files, Risk.write, false,
@@ -380,7 +455,9 @@ class FileTools @Inject constructor(
                         val intoFolder = rawTo.endsWith("/") || to.fs.stat(to.path)?.dir == true
                         val finalPath = if (intoFolder) "${to.path}/${from.path.substringAfterLast('/')}" else to.path
                         if (!allowed(finalPath, call.sessionId)) return@runCatching "refused: $finalPath (outside the granted folders)"
-                        from.fs.move(from.path, if (intoFolder) "${to.path}/" else to.path, copy)
+                        val result = from.fs.move(from.path, if (intoFolder) "${to.path}/" else to.path, copy)
+                        invalidate(from.path); invalidate(finalPath)
+                        result
                     }.getOrElse { e -> "failed ${(el as? JsonObject)?.str("from")}: ${e.message}" }
                 }.joinToString("\n"))
             }
@@ -437,7 +514,7 @@ class FileTools @Inject constructor(
                     // 任何后端的根都不可删除：SAF 授权根、app-private home 根同理。
                     // 方向 A 之前只判 saf:，会让 home 根被整目录删除，这里补齐。
                     if (t.fs.isRoot(t.path)) return@map "refused: ${t.path} (backend root cannot be deleted)"
-                    t.fs.delete(path)
+                    t.fs.delete(path).also { invalidate(path) }
                 }.joinToString("\n"))
             }
         },
@@ -474,6 +551,7 @@ class FileTools @Inject constructor(
                         }
                     }
                 }
+                invalidate(out.path)
                 ToolResult.text("Created ${out.path} ($files files)")
             }
         },
@@ -527,6 +605,7 @@ class FileTools @Inject constructor(
                         extract(java.nio.charset.Charset.forName("GBK"))
                     } else throw e
                 }
+                invalidate(dest.path)
                 ToolResult.text(buildString {
                     append("Extracted $n files to ${dest.path}")
                     if (replaced > 0) append("; replaced $replaced existing")
