@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -502,7 +503,9 @@ fun Composer(
                     }
                     Chevron(Modifier.padding(start = 2.dp), size = 12.dp)
                 }
-                DMenu(modelOpen, { modelOpen = false }) {
+                // N-9: cap the model list to half the screen; a long third-party list scrolls inside
+                // instead of covering the whole conversation. Title/current chip stay outside the menu.
+                DMenu(modelOpen, { modelOpen = false }, maxHeight = (LocalConfiguration.current.screenHeightDp * 0.5f).dp) {
                     val listed = providers.filter { it.enabled && it.models.isNotEmpty() }
                     // A long list (many third-party models) gets a search field: model id, display name or provider.
                     val searchable = ModelSearch.shown(Models.size + listed.sumOf { it.models.size } + engineProviders.sumOf { it.models.size })

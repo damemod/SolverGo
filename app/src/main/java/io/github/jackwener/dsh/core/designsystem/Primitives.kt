@@ -355,11 +355,15 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
 @Composable
 fun DMenu(
     expanded: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier, offset: DpOffset = DpOffset(0.dp, 4.dp),
+    maxHeight: Dp = Dp.Unspecified,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = Dsh.colors
+    // N-9: cap long menus to a fixed height; DropdownMenu's Column already scrolls, so the list
+    // stays inside the cap instead of covering the whole conversation. Unspecified keeps old behavior.
+    val sized = if (maxHeight == Dp.Unspecified) modifier else modifier.heightIn(max = maxHeight)
     DropdownMenu(
-        expanded, onDismiss, modifier.widthIn(min = 200.dp).padding(horizontal = 4.dp), offset = offset,
+        expanded, onDismiss, sized.widthIn(min = 200.dp).padding(horizontal = 4.dp), offset = offset,
         shape = Radius.lg, containerColor = if (c.isDark) Color(0xFF303136) else Color(0xFFF8F9FA),
         tonalElevation = 0.dp, shadowElevation = 8.dp,
         border = androidx.compose.foundation.BorderStroke(Hairline, c.borderL2), content = content,
