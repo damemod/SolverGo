@@ -69,7 +69,7 @@ internal class TailFollow(
     /** True inside the over-scroll rebound window. */
     private fun settling(): Boolean = now() < guardUntil
 
-    /** Snapshot-observable part of the decision; [pin] adds the synchronous finger guard. */
+    /** Snapshot-observable part of the decision; [pin] adds the synchronous finger + live-motion guards. */
     fun shouldPin(scrolling: Boolean, canScrollForward: Boolean): Boolean =
         follow && !hold && !scrolling && !settling() && canScrollForward
 
@@ -142,13 +142,17 @@ internal class TailFollow(
      * @param scroll performs the actual `scrollToItem` (suspend, as LazyListState requires); kept as
      *   a lambda so this class stays free of LazyListState and is unit-testable with a counter.
      */
-    fun pin(scope: CoroutineScope, pinToBottom: Boolean, scroll: suspend () -> Unit) {
-        if (!pinToBottom || interacting || settling() || !follow || hold) return
+    fun pin(scope: CoroutineScope, pinToBottom: Boolean, isScrolling: () -> Boolean = { false }, scroll: suspend () -> Unit) {
+        if (!pinToBottom || interacting || settling() || isScrolling() || !follow || hold) return
         job?.cancel()
         job = scope.launch {
             // Re-check on the dispatcher: a pointer-down can land after the entry check but before
             // this coroutine starts, at which point cancelScroll() still saw a null job.
-            if (interacting || settling() || !follow || hold) return@launch
+            // Over-scroll rebound is a real scroll with an unbounded duration: a fixed clock guard
+            // cannot cover it. Reading the list's LIVE motion here — at the last moment before
+            // scrollToItem — is what stops a tail pin from fighting the rebound spring (the stuck
+            // list / unopenable tool rows users kept hitting while swiping past the bottom).
+            if (interacting || settling() || isScrolling() || !follow || hold) return@launch
             scroll()
         }
     }

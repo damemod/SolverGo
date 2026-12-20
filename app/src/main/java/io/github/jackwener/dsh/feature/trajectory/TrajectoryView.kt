@@ -117,7 +117,7 @@ fun TrajectoryView(vm: ConversationController) {
     // Triggered by content growth exactly as before; the shared guard now stops a streamed
     // scrollToItem from cancelling a tap on a record/collapse row in the same frame (#107 class).
     LaunchedEffect(rows.size, live.running) {
-        follow.pin(scope, follow.shouldPin(list.isScrollInProgress, list.canScrollForward) && focus == null && rows.isNotEmpty()) {
+        follow.pin(scope, follow.shouldPin(list.isScrollInProgress, list.canScrollForward) && focus == null && rows.isNotEmpty(), isScrolling = { list.isScrollInProgress }) {
             list.scrollToItem(rows.size - 1 + offset)
         }
     }

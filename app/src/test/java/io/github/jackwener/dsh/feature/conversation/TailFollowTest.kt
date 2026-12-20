@@ -219,4 +219,47 @@ class TailFollowTest {
         assertTrue(follow.follow)
         assertFalse(follow.shouldPin(false, true))
     }
+
+    @Test fun reboundStartedAfterSampleAbortsPin() {
+        // The exact stuck-at-bottom race: snapshotFlow sampled isScrollInProgress=false, so pin was
+        // admitted; before the launch body ran the over-scroll rebound started. Reading live motion
+        // at execution time must abort the scroll instead of fighting the spring. Reverting to the
+        // clock-only pin makes this fail (scrolls becomes 1).
+        val follow = TailFollow()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        var scrolls = 0
+        var reads = 0
+        // First read (entry check) = idle → admit; second read (launch body) = rebound started.
+        follow.pin(scope, pinToBottom = true, isScrolling = { reads++ == 1 }) { scrolls++ }
+        assertEquals(0, scrolls)
+        assertEquals(2, reads)
+    }
+
+    @Test fun liveMotionBlocksPinAfterClockGuardExpires() {
+        // A hard fling past the bottom can rebound longer than the fixed guard. Once the clock guard
+        // expires, follow=true and shouldPin returns true, but the list is STILL rebounding. The old
+        // code fires scrollToItem here (→ stuck list, tool rows unopenable); the live-motion guard
+        // must refuse until the rebound truly ends.
+        var clock = 1_000L
+        val follow = TailFollow(now = { clock })
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        var scrolls = 0
+        follow.onScrollSettled(atBottom = true)
+        clock += TailFollow.SETTLE_GUARD_MS + 1
+        assertTrue(follow.shouldPin(false, true)) // clock guard no longer suppresses
+        follow.pin(scope, pinToBottom = true, isScrolling = { true }) { scrolls++ }
+        assertEquals(0, scrolls)
+        // Rebound genuinely over: the next content-growth sample may pin again.
+        follow.pin(scope, pinToBottom = true, isScrolling = { false }) { scrolls++ }
+        assertEquals(1, scrolls)
+    }
+
+    @Test fun pinStillRunsWhenListIsIdle() {
+        // Guard against over-correcting: normal tail-follow must still scroll when nothing is moving.
+        val follow = TailFollow()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        var scrolls = 0
+        follow.pin(scope, pinToBottom = true, isScrolling = { false }) { scrolls++ }
+        assertEquals(1, scrolls)
+    }
 }
