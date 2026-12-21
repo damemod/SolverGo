@@ -61,6 +61,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
+/** Conversation re-projects on durable log growth or live stream deltas. */
+private data class LiveProjectionKey(val sessionId: String, val events: Int, val running: Boolean, val draft: io.github.jackwener.dsh.core.session.LiveDraft?)
+
 /** Which representation of the session the top-bar toggle shows. */
 enum class SessionView { Chat, Trajectory }
 
@@ -116,9 +119,9 @@ open class ConversationController(
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val conversation: StateFlow<Conversation> = live
-        .distinctUntilChangedBy { Triple(it.sessionId, it.events.size, it.running) }
+        .distinctUntilChangedBy { LiveProjectionKey(it.sessionId, it.events.size, it.running, it.liveDraft) }
         .conflate()
-        .map { Projector.conversation(it.events, it.running) }
+        .map { Projector.conversation(it.events, it.running, it.liveDraft) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, Conversation())
 

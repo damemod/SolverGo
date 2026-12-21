@@ -157,8 +157,15 @@ private fun StorageGrantCard(p: PendingPermission, onGrant: (io.github.jackwener
     /** 记录用户选中的档：选择器返回后才知道用哪个 scope 兑现。null 档 = 用户先点了档但还没选目录。 */
     var pendingScope by remember(p.requestKey) { mutableStateOf<io.github.jackwener.dsh.core.capability.tools.SafScope?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) { answered = true; onGrant(pendingScope, uri) }
-        else pendingScope = null // 取消选择：留在卡上，允许重选
+        // Users report the card staying until a second selection, and reject always removing it:
+        // the first result was probably a null callback from the picker, while decline passes
+        // uri=null WITH scope=null. So distinguish them: scope != null + uri == null is the
+        // picker's first/incomplete callback → leave the card and let the user pick again;
+        // scope == null (decline) or a real uri → answer the grant and remove the card.
+        if (uri == null && pendingScope != null) return@rememberLauncherForActivityResult
+        val scope = pendingScope
+        answered = true
+        onGrant(scope, uri)
     }
     fun decline() { answered = true; onGrant(null, null) }
     AttentionCard(stringResource(R.string.saf_grant_strip), answered, body = {

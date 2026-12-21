@@ -127,8 +127,10 @@ class SessionStore @Inject constructor(
     private val permissions = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     /** SAF JIT 授权卡：会话被拒路径 → 用户选中的 scope（null=拒绝）。与 permissions 分离，回答类型不同。 */
     private val storageGrants = ConcurrentHashMap<String, CompletableDeferred<io.github.jackwener.dsh.core.capability.tools.SafScope?>>()
-    /** key → (sessionId, 被拒路径)；授权兑现时据此登记根。 */
-    private val storageGrantCtx = ConcurrentHashMap<String, Pair<String, String>>()
+    /** key → (sessionId, 被拒路径, 授权卡要求目录)；授权兑现时据此登记根。 */
+    private val storageGrantCtx = ConcurrentHashMap<String, Triple<String, String, String>>()
+    /** 卡片 requestKey → 去重槽位 key（同目录并发请求共用一个）。 */
+    private val storageGrantSlots = ConcurrentHashMap<String, String>()
     private val takeovers = ConcurrentHashMap<String, CompletableDeferred<TakeoverAnswer>>()
     /**
      * Sessions whose task was already continued automatically once (after an engine loss or an
@@ -1232,6 +1234,25 @@ class SessionStore @Inject constructor(
         val sessionId = params.s("sessionId") ?: return
         if (sessionId in deletedIds) return
         when (method) {
+            "assistant/live-chunk" -> {
+                // Transient preview of the running model attempt (plugin-guard bridges dsh's
+                // agent/assistant-stream). Never logged; cleared when the durable settlement arrives.
+                if (gen <= source.retiredGeneration) return
+                val frame = params.o("frame") ?: return
+                val attemptId = frame.s("attemptId") ?: return
+                val kind = frame.s("type") ?: return
+                when (kind) {
+                    "start" -> mutate(sessionId) { it.copy(liveDraft = LiveDraft(attemptId)) }
+                    "chunk" -> {
+                        val chunk = frame.o("chunk") ?: return
+                        mutate(sessionId) { s ->
+                            val d = s.liveDraft?.takeIf { it.attemptId == attemptId } ?: LiveDraft(attemptId)
+                            s.copy(liveDraft = d.append(chunk, frame.i("index") ?: 0, frame.l("time") ?: System.currentTimeMillis()))
+                        }
+                    }
+                    "end" -> mutate(sessionId) { s -> s.copy(liveDraft = s.liveDraft?.takeIf { it.attemptId == attemptId }?.markEnded()) }
+                }
+            }
             "session.event" -> {
                 val event = params.o("event") ?: return
                 val type = event.s("type") ?: return
@@ -1250,7 +1271,10 @@ class SessionStore @Inject constructor(
                     indexEvent(sessionId, seq, type, data)
                 } else if (source.androidExtensions) noteBackgroundSession(sessionId)
                 val logged = LoggedEvent(seq, type, time, data)
-                mutate(sessionId) { s -> if (s.events.any { it.seq == seq }) s else s.copy(events = s.events + logged).withLogged(logged) }
+                mutate(sessionId) { s ->
+                    val next = if (s.events.any { it.seq == seq }) s else s.copy(events = s.events + logged).withLogged(logged)
+                    if (type in LIVE_DRAFT_CLEARS) next.copy(liveDraft = null) else next
+                }
                 if (type == "session/title") data.s("title")?.let { onEngineTitle(sessionId, it) }
                 if (type == "assistant/message" || type == "assistant/attempt") recordUsage(data)
             }
@@ -1261,7 +1285,7 @@ class SessionStore @Inject constructor(
                 // A repeated idle while the session waits for the network must not end (or re-arm) the wait.
                 if (!running && flowOf(sessionId).value.waitingForNetwork) return
                 dao.setRunning(sessionId, running)
-                mutate(sessionId) { it.copy(running = running, startingEngine = false, runStartedAt = if (running) (it.runStartedAt ?: System.currentTimeMillis()) else null) }
+                mutate(sessionId) { it.copy(running = running, startingEngine = false, runStartedAt = if (running) (it.runStartedAt ?: System.currentTimeMillis()) else null, liveDraft = if (running) it.liveDraft else null) }
                 if (!running) onTurnFinished(sessionId)
             }
         }
@@ -1519,13 +1543,13 @@ class SessionStore @Inject constructor(
      * card always leaves the slot, even when the waiting coroutine is cancelled.
      */
     private suspend fun <T> awaitCard(owner: String, card: Any, key: String, registry: MutableMap<String, CompletableDeferred<T>>,
-                                      deferred: CompletableDeferred<T>, announce: suspend () -> Unit): T {
+                                      deferred: CompletableDeferred<T>, identity: String = key, announce: suspend () -> Unit): T {
         try {
             mutate(owner) { it.withPending(card) }
             announce()
             return deferred.await()
         } finally {
-            registry.remove(key)
+            registry.remove(identity)
             withContext(NonCancellable) {
                 mutate(owner) { it.withoutPending(key) }
                 // The card is gone, so its notification must go too — whichever way it was answered
@@ -1634,16 +1658,28 @@ class SessionStore @Inject constructor(
     suspend fun requestStorageGrant(sessionId: String, toolName: String, path: String): io.github.jackwener.dsh.core.capability.tools.SafScope? {
         if (sessionId.isEmpty()) return null
         val owner = rootOf(sessionId)
+        val store = safRootsStore.get()
+        // 目标可能是尚未存在的新建子目录/文件：卡片请求包含它的已存在父目录，
+        // 而不是要求用户在系统选择器里选中一个尚不存在的路径。
+        val wanted = store.registry.existingRequestPath(path)
         val key = UUID.randomUUID().toString()
+        val cardKey = key + "\u0000" + store.registry.canonical(wanted)
         val deferred = CompletableDeferred<io.github.jackwener.dsh.core.capability.tools.SafScope?>()
-        storageGrants[key] = deferred
-        storageGrantCtx[key] = owner to path
+        val mine = Triple(owner, path, wanted)
+        val prior = storageGrants.putIfAbsent(cardKey, deferred)
+        if (prior != null) {
+            return try { prior.await() } catch (_: kotlinx.coroutines.CancellationException) { null }
+        }
+        storageGrantCtx[key] = mine
+        storageGrantSlots[key] = cardKey
         return try {
-            awaitCard(owner, PendingPermission(key, owner, toolName, null, path, safPath = path), key, storageGrants, deferred) {
-                if (!AppVisibility.isForeground) announceWaiting(owner, context.getString(R.string.perm_card_strip), path)
+            awaitCard(owner, PendingPermission(key, owner, toolName, null, wanted, safPath = wanted), key, storageGrants, deferred, identity = cardKey) {
+                if (!AppVisibility.isForeground) announceWaiting(owner, context.getString(R.string.perm_card_strip), wanted)
             }
         } finally {
             storageGrantCtx.remove(key)
+            storageGrantSlots.remove(key)
+            storageGrants.remove(cardKey, deferred)
         }
     }
 
@@ -1653,20 +1689,37 @@ class SessionStore @Inject constructor(
      * [uri] 为 null（用户取消选择）或登记失败按拒绝处理，不扩大权限。
      */
     fun answerStorageGrant(requestKey: String, scope: io.github.jackwener.dsh.core.capability.tools.SafScope?, uri: android.net.Uri?) {
-        val ctx = storageGrantCtx[requestKey]
+        val ctx = storageGrantCtx[requestKey] ?: return
+        // Android 的 OpenDocumentTree 回调可以出现两次：第一次返回 null/空结果（或尚未落定），
+        // 第二次才是用户真正选中的 tree URI。null/取消不得兑现卡片为拒绝，也不得清掉待选状态，
+        // 否则用户日志里表现为「选两次授权、仍失败」。保留请求直到拿到非空 uri 或显式取消。
+        // 同一请求可能收到重复回调（Activity 重建/重复 Result）：第一次成功后就消费掉，
+        // 不允许第二个结果再次覆盖根或重复完成 deferred。
         val store = safRootsStore.get()
-        val granted = if (scope != null && uri != null && ctx != null) {
-            store.grant(
-                uri,
-                if (scope == io.github.jackwener.dsh.core.capability.tools.SafScope.Global)
+        val granted = if (scope != null && uri != null) {
+            // 授权根必须覆盖目标路径；选择器返回祖先（如选根目录）可以覆盖，返回无关目录则不
+            // 假成功，否则工具重试再次 saf_not_granted 会叠出第二次授权请求。
+            store.grantForTarget(
+                uri, ctx.third,
+                pathOf = { u -> Workspace.pickedDir(context, u)?.dir?.path },
+                source = if (scope == io.github.jackwener.dsh.core.capability.tools.SafScope.Global)
                     io.github.jackwener.dsh.core.capability.tools.SafSource.User
                 else io.github.jackwener.dsh.core.capability.tools.SafSource.Request,
-                "just-in-time storage grant",
+                reason = "just-in-time storage grant",
                 scope = scope,
                 sessionId = ctx.first,
             ) != null
         } else false
-        storageGrants[requestKey]?.complete(if (granted) scope else null)
+        // scope == null 是用户点「拒绝」：明确兑现为拒绝并收掉卡片；只有带 scope 的首个
+        // null uri 才是选择器第一次空回调，保留卡片等待第二次真实结果（不把选择器取消当拒绝）。
+        val slotKey = storageGrantSlots[requestKey] ?: requestKey
+        when (io.github.jackwener.dsh.core.capability.tools.SafGrantCallback.decide(uri, explicitDecline = scope == null, selectedCoversTarget = granted)) {
+            io.github.jackwener.dsh.core.capability.tools.GrantDecision.Declined -> storageGrants.remove(slotKey)?.complete(null)
+            io.github.jackwener.dsh.core.capability.tools.GrantDecision.Granted -> storageGrants.remove(slotKey)?.complete(scope)
+            io.github.jackwener.dsh.core.capability.tools.GrantDecision.Pending -> Unit
+        }
+        // granted=false 且选择器返回了 uri（没覆盖目标）：保留卡片让用户重新选；不完成 deferred，
+        // 避免工具重试又触发第二次授权。
     }
 
     /**
@@ -1906,6 +1959,8 @@ class SessionStore @Inject constructor(
         /** App-local record of a user rename (#89). */
         const val USER_TITLE = "app/title"
         /** Log-only records the phone UI never shows; they carry the whole prompt and tool schema. */
+        /** durable events that replace the transient live preview. */
+        val LIVE_DRAFT_CLEARS = setOf("assistant/message", "assistant/attempt", "turn/end", "app/stopped", "app/error")
         val UNLOGGED = setOf("request/header", "request/context", "system/message", "developer/message", "session/end-seed",
             // The title call's request (#89): it repeats the first message and reply.
             "session/title-llm-request",

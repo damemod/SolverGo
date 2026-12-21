@@ -155,7 +155,9 @@ fun ChatStream(
     var shown by rememberSaveable { mutableStateOf(live.sessionId) }
     LaunchedEffect(atBottom) { if (atBottom) tailFollow.onAtBottom() }
     LaunchedEffect(live.sessionId) { if (shown != live.sessionId) { shown = live.sessionId; tailFollow.onSessionChanged() } }
-    // A drag stops following; where the scroll comes to rest (after any fling) decides.
+    // A drag stops following; where the scroll comes to rest (after any fling) decides. A user
+    // drag also opens the rebound guard immediately, so a queued stream pin cannot launch in the
+    // same frame (or after the touch ends) and fight the finger/fling — the older swipe-jank path.
     LaunchedEffect(listState) {
         var dragged = false
         launch { listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) { dragged = true; tailFollow.stopFollowing() } } }
@@ -285,6 +287,12 @@ private fun TurnView(
         turn.reply?.let { reply ->
             Spacer(Modifier.height(12.dp))
             AssistantText(reply, selectable = true)
+        }
+        // While the run streams, show the provider deltas immediately in the last turn. The durable
+        // assistant/message replaces this block on settlement (SessionStore clears liveDraft).
+        if (isLast && running && live.liveDraft?.visible == true && turn.reply == null) {
+            Spacer(Modifier.height(12.dp))
+            LiveAssistantText(live.liveDraft, selectable = true)
         }
         if (outcomes.isNotEmpty()) TurnResults(outcomes, turnEnd)
         val end = turn.endReason

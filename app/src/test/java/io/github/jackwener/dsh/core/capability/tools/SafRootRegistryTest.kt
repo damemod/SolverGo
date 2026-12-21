@@ -74,6 +74,37 @@ class SafRootRegistryTest {
         assertTrue(r.active(1600L).isEmpty())
     }
 
+    @Test fun `authorization request falls back to the existing parent for a not-yet-created path`() {
+        val r = registry()
+        assertEquals("/storage/emulated/0/Download", r.existingRequestPath("Download/new/sub"))
+        assertEquals("/storage/emulated/0/Download", r.existingRequestPath("/sdcard/Download/a.txt"))
+        assertEquals("/storage/emulated/0/Download", r.existingRequestPath("Download", targetExistsAsDir = true))
+        // Boundary-bounded parent coverage: Download covers its children, never a sibling prefix.
+        assertTrue(r.selectionCovers("/storage/emulated/0/Download/new", "/storage/emulated/0/Download"))
+        assertTrue(r.selectionCovers("/storage/emulated/0/Download", "/storage/emulated/0"))
+        assertTrue(!r.selectionCovers("/storage/emulated/0/Download/a", "/storage/emulated/0/Downloads"))
+    }
+
+    @Test fun `coveringRoot resolves the effective root with session scope`() {
+        val r = registry()
+        val g = r.grantSd("Download")
+        assertEquals(g.uri, r.coveringRoot("/sdcard/Download/a.txt", 2000L)?.uri)
+        assertNull(r.coveringRoot("/sdcard/DCIM/a.jpg", 2000L))
+        r.grant("content://x/s1", "/sdcard/Download/secret", SafSource.Request, "jit", 1000L, scope = SafScope.Session, sessionId = "s1")
+        assertEquals("content://x/s1", r.coveringRoot("/sdcard/Download/secret/a", 2000L, "s1")?.uri)
+        assertEquals(g.uri, r.coveringRoot("/sdcard/Download/secret/a", 2000L, "s2")?.uri)
+    }
+
+    @Test fun `first null picker callback keeps the grant card pending until a real covering uri`() {
+        // Android OpenDocumentTree can callback null first, then the real tree URI. The card must
+        // not be completed as rejected on the first null, but decline must still remove it.
+        assertEquals(GrantDecision.Pending, SafGrantCallback.decide(null, explicitDecline = false, selectedCoversTarget = false))
+        assertEquals(GrantDecision.Granted, SafGrantCallback.decide("content://tree/x", explicitDecline = false, selectedCoversTarget = true))
+        assertEquals(GrantDecision.Declined, SafGrantCallback.decide(null, explicitDecline = true, selectedCoversTarget = false))
+        // A real uri that does not cover the target stays pending (card remains for re-selection).
+        assertEquals(GrantDecision.Pending, SafGrantCallback.decide("content://tree/x", explicitDecline = false, selectedCoversTarget = false))
+    }
+
     @Test fun `a permanent root has no expiry`() {
         val r = registry()
         val granted = r.grantSd("Work")

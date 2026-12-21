@@ -63,6 +63,20 @@ class TailFollowTest {
         assertEquals(1, scrolls)
     }
 
+    @Test fun dragStartCancelsAnInFlightTailScroll() {
+        // A drag begins while a streamed pin is already running (a pending scroll job). Starting a
+        // drag calls stopFollowing (DragInteraction.Start); it must cancel that job too, so the
+        // queued scrollToItem cannot fire mid-drag and stall the list for a frame.
+        val follow = TailFollow()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        var scrolls = 0
+        follow.pin(scope, pinToBottom = true) { scrolls++ }
+        assertEquals(1, scrolls)
+        follow.stopFollowing()
+        follow.pin(scope, pinToBottom = true) { scrolls++ }
+        assertEquals(1, scrolls)
+    }
+
     @Test fun dragStopsFollowingAndSettlingAtBottomResumes() {
         val follow = TailFollow()
         assertTrue(follow.shouldPin(scrolling = false, canScrollForward = true))

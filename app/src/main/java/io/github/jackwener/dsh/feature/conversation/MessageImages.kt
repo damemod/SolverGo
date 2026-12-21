@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -19,6 +20,7 @@ import io.github.jackwener.dsh.core.session.Block
 import io.github.jackwener.dsh.core.session.MarkdownImages
 import io.github.jackwener.dsh.core.session.MdImage
 import io.github.jackwener.dsh.core.session.ReplyPart
+import io.github.jackwener.dsh.core.session.LiveDraft
 
 /**
  * An assistant message (#102): its markdown with the images it links shown as images where they stand,
@@ -35,6 +37,30 @@ fun AssistantText(b: Block.Text, selectable: Boolean) {
             }
         }
         if (b.images.isNotEmpty()) AttachmentImages(b.images)
+    }
+}
+
+/**
+ * In-flight assistant text streamed before the durable `assistant/message` lands. Rendered with
+ * the same markdown path as a settled reply, keyed on the text so a delta only recomposes the
+ * answer section; when the durable block arrives SessionStore clears the draft and this unmounts.
+ * [reasoning] is shown only while no answer text is available (thinking preview).
+ */
+@Composable
+fun LiveAssistantText(draft: LiveDraft, selectable: Boolean = false) {
+    val visible = draft.text.ifBlank { null }
+    if (visible != null) {
+        val parts = remember(visible) { MarkdownImages.split(visible) }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            parts.forEach { p ->
+                when (p) {
+                    is ReplyPart.Markdown -> if (selectable) SelectionContainer { DshMarkdown(p.text) } else DshMarkdown(p.text)
+                    is ReplyPart.Images -> LinkedImages(p.images)
+                }
+            }
+        }
+    } else if (draft.reasoning.isNotBlank()) {
+        Text(draft.reasoning.trim(), style = io.github.jackwener.dsh.core.designsystem.DshType.xs13, color = io.github.jackwener.dsh.core.designsystem.Dsh.colors.labelTertiary)
     }
 }
 
