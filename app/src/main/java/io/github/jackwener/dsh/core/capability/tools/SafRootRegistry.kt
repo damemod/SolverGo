@@ -51,6 +51,19 @@ class SafRootRegistry(private val externalRoot: String) {
         return parent.ifEmpty { "/" }
     }
 
+    /**
+     * Android storage provider 对部分共享存储根拒绝授予 tree URI（尤其「下载」根：
+     * Downloads 整棵根不可授权），因此对它请求 SAF 授权只会得到无效授权卡。
+     * 这里在判定层直接标为不可授权，给出明确模型错误，不触发 JIT 授权卡。
+     * Download 的子目录只要用户手动选择（真实的 primary:Download/sub）仍可正常授权。
+     */
+    fun platformUngrantable(path: String): Boolean {
+        val n = canonical(path).trimEnd('/').lowercase()
+        val root = externalRoot.trimEnd('/').lowercase()
+        return n == "$root/download" || n == "$root/downloads" ||
+            n.startsWith("$root/download/") || n.startsWith("$root/downloads/")
+    }
+
     /** 用户选中的目录（[selected]）是否覆盖本次被拒目标（[target]）；只检查路径前缀边界。 */
     fun selectionCovers(target: String, selected: String): Boolean {
         val t = canonical(target).trimEnd('/')
@@ -187,6 +200,14 @@ class SafRootRegistry(private val externalRoot: String) {
                     "Ask the user to grant the folder again; nothing was read or changed.",
             )
         }
+        if (platformUngrantable(path)) {
+            return SafDecision.Denied(
+                SafDenial.NOT_GRANTABLE,
+                path,
+                "Path '$path' is under the Downloads root, which Android does not allow apps to receive as a granted folder. " +
+                    "Work inside a folder the user granted; nothing was read or changed.",
+            )
+        }
         return SafDecision.Denied(
             SafDenial.NOT_GRANTED,
             path,
@@ -237,6 +258,8 @@ sealed interface SafDecision {
 object SafDenial {
     const val NOT_GRANTED = "saf_not_granted"
     const val EXPIRED = "saf_expired"
+    /** Android 平台不允许授予该存储根（如 Downloads 根）；不可通过 JIT 授权卡解决。 */
+    const val NOT_GRANTABLE = "saf_not_grantable"
 }
 
 /** reconcile 的分类结果：要撤销的、要释放系统授权的、要补回的 URI。 */

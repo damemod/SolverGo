@@ -23,4 +23,3 @@ object SafGrantCallback {
         else -> GrantDecision.Pending
     }
 }
-

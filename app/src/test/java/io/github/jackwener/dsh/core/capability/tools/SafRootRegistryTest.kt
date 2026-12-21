@@ -95,6 +95,18 @@ class SafRootRegistryTest {
         assertEquals(g.uri, r.coveringRoot("/sdcard/Download/secret/a", 2000L, "s2")?.uri)
     }
 
+    @Test fun `Downloads root is denied as platform-ungrantable while a Download subfolder stays grantable`() {
+        val r = registry()
+        val rootDenied = r.decide("Download", 2000L) as SafDecision.Denied
+        assertEquals(SafDenial.NOT_GRANTABLE, rootDenied.code)
+        val childDenied = r.decide("/sdcard/Download/a.txt", 2000L) as SafDecision.Denied
+        assertEquals(SafDenial.NOT_GRANTABLE, childDenied.code)
+        // A subfolder selected by the user (real document id primary:Download/sub) is not the
+        // platform-forbidden root and can still be granted.
+        r.grant("content://x/sub", "/sdcard/Download/sub", SafSource.Request, "jit", 1000L)
+        assertTrue(r.decide("/sdcard/Download/sub/a.txt", 2000L) is SafDecision.Allowed)
+    }
+
     @Test fun `first null picker callback keeps the grant card pending until a real covering uri`() {
         // Android OpenDocumentTree can callback null first, then the real tree URI. The card must
         // not be completed as rejected on the first null, but decline must still remove it.
