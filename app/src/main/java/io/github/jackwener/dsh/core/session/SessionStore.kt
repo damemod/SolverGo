@@ -1404,7 +1404,7 @@ class SessionStore @Inject constructor(
         val risk = capabilities.descriptor(tool)?.risk ?: Risk.write
         // P0′-SEC T0-3: arguments are needed to classify outward egress (e.g. file_write to shared storage).
         val args = callArguments(sessionId, p.s("sessionId"), callId)
-        val outward = isOutward(tool, args)
+        val outward = isOutward(tool, args, sessionId)
         // the scope the user would be granting — tool + resource derived from the call's own arguments.
         val scope = ScopeKey.derive(tool, args, externalRoot)
         android.util.Log.i(TAG, "approval $tool (risk $risk, outward $outward) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
@@ -1523,7 +1523,7 @@ class SessionStore @Inject constructor(
      * presets confirm these before acting; a plain "2 messaging tools" list left share/clipboard/
      * browser-submit/shared-storage writes silently open in the default (Full) preset.
      */
-    private fun isOutward(tool: String, args: String?): Boolean {
+    private fun isOutward(tool: String, args: String?, sessionId: String = ""): Boolean {
         if (tool in OUTWARD_TOOLS) return true
         // Writes into shared storage are readable by other apps: data leaving the app's own sandbox.
         // Conservative string check over the recorded call arguments — a false positive only costs
@@ -1531,8 +1531,14 @@ class SessionStore @Inject constructor(
         // Resolve each tool's real target paths (relative paths included) and classify them;
         // a mixed call with any shared-storage target is outward even if another target is private.
         if (tool in SHARED_STORAGE_WRITE_TOOLS) {
-            return io.github.jackwener.dsh.core.capability.tools.SharedStorageEgress.isOutward(
-                tool, args, Environment.getExternalStorageDirectory().path)
+            val root = Environment.getExternalStorageDirectory().path
+            // Writes fully inside an active user-granted SAF root are already authorized by that
+            // explicit folder grant (the folder picker is the consent); don't show a second
+            // generic approval card for every child file.
+            if (sessionId.isNotEmpty() && runCatching {
+                    safRootsStore.get().coversWrite(tool, args, sessionId, root)
+                }.getOrDefault(false)) return false
+            return io.github.jackwener.dsh.core.capability.tools.SharedStorageEgress.isOutward(tool, args, root)
         }
         return false
     }
