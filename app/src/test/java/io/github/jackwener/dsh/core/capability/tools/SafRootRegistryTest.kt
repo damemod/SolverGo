@@ -80,7 +80,10 @@ class SafRootRegistryTest {
         assertEquals("/storage/emulated/0/Download", r.existingRequestPath("/sdcard/Download/a.txt"))
         assertEquals("/storage/emulated/0/Download", r.existingRequestPath("Download", targetExistsAsDir = true))
         // Boundary-bounded parent coverage: Download covers its children, never a sibling prefix.
-        assertTrue(r.selectionCovers("/storage/emulated/0/Download/new", "/storage/emulated/0/Download"))
+        // A Download root selection is never a valid covering grant for a child path (Android
+        // forbids granting the Downloads root itself); the real subfolder selection now passes.
+        assertTrue(!r.selectionCovers("/storage/emulated/0/Download/new", "/storage/emulated/0/Download"))
+        assertTrue(r.selectionCovers("/storage/emulated/0/Download/sub", "/storage/emulated/0/Download/sub"))
         assertTrue(r.selectionCovers("/storage/emulated/0/Download", "/storage/emulated/0"))
         assertTrue(!r.selectionCovers("/storage/emulated/0/Download/a", "/storage/emulated/0/Downloads"))
     }
@@ -105,6 +108,18 @@ class SafRootRegistryTest {
         // platform-forbidden root and can still be granted.
         r.grant("content://x/sub", "/sdcard/Download/sub", SafSource.Request, "jit", 1000L)
         assertTrue(r.decide("/sdcard/Download/sub/a.txt", 2000L) is SafDecision.Allowed)
+    }
+
+    @Test fun `a Download subfolder remains usable and creating inside it does not ask for the forbidden root`() {
+        val r = registry()
+        val sub = r.grant("content://x/download-sub", "/sdcard/Download/project", SafSource.Request, "jit", 1000L)
+        assertEquals("content://x/download-sub", sub.uri)
+        // A path under an explicitly granted Download subfolder is allowed, including a new child.
+        assertTrue(r.decide("/sdcard/Download/project/new/note.txt", 2000L) is SafDecision.Allowed)
+        // A raw Download root is never accepted as a covering selection.
+        assertTrue(!r.selectionCovers("/sdcard/Download/project/new", "/sdcard/Download"))
+        // But selecting the real subfolder covers the same target.
+        assertTrue(r.selectionCovers("/sdcard/Download/project/new", "/sdcard/Download/project"))
     }
 
     @Test fun `first null picker callback keeps the grant card pending until a real covering uri`() {

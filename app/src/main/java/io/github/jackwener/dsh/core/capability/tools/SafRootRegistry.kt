@@ -60,14 +60,24 @@ class SafRootRegistry(private val externalRoot: String) {
     fun platformUngrantable(path: String): Boolean {
         val n = canonical(path).trimEnd('/').lowercase()
         val root = externalRoot.trimEnd('/').lowercase()
+        // Without an explicit user-picked subfolder grant, every path below the Downloads root
+        // cannot be granted through a SAF card (Android refuses the root tree). An already-granted
+        // Download/sub folder returns Allowed earlier in [decide], before this check.
         return n == "$root/download" || n == "$root/downloads" ||
             n.startsWith("$root/download/") || n.startsWith("$root/downloads/")
     }
 
-    /** 用户选中的目录（[selected]）是否覆盖本次被拒目标（[target]）；只检查路径前缀边界。 */
+    /**
+     * 用户选中的目录（[selected]）是否覆盖本次被拒目标（[target]）；只检查路径前缀边界。
+     * Downloads 根本身不可授权：若 [selected] 是 Downloads 根，一律不算覆盖其子路径。
+     */
     fun selectionCovers(target: String, selected: String): Boolean {
         val t = canonical(target).trimEnd('/')
         val s = canonical(selected).trimEnd('/')
+        // Downloads/Download root itself is platform-forbidden; a child folder picked by the
+        // user (primary:Download/sub) is the only valid grant and still uses prefix matching.
+        val rootDownload = canonical("Download").trimEnd('/').lowercase()
+        if (s.lowercase() == rootDownload || s.lowercase() == "$rootDownload/".lowercase()) return false
         return s == "/" || t == s || t.startsWith("$s/")
     }
 
@@ -204,8 +214,9 @@ class SafRootRegistry(private val externalRoot: String) {
             return SafDecision.Denied(
                 SafDenial.NOT_GRANTABLE,
                 path,
-                "Path '$path' is under the Downloads root, which Android does not allow apps to receive as a granted folder. " +
-                    "Work inside a folder the user granted; nothing was read or changed.",
+                "Path '$path' is under the Downloads root. Android does not allow apps to grant the Downloads root; " +
+                    "no authorization card can succeed for it. Ask the user to grant an existing subfolder inside Download, " +
+                    "then create/read files inside that granted subfolder; nothing was read or changed.",
             )
         }
         return SafDecision.Denied(
