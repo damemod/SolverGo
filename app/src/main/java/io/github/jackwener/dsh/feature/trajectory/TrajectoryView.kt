@@ -166,7 +166,7 @@ fun TrajectoryView(vm: ConversationController) {
             if (t.records.isEmpty()) item { Text(stringResource(R.string.traj_empty), Modifier.padding(24.dp), style = DshType.xs13, color = c.labelTertiary) }
         }
     }
-    inspecting?.let { rec -> Inspector(rec, live.sessionId) { inspecting = null } }
+    inspecting?.let { rec -> Inspector(rec, live.sessionId, remote = live.hostId != null) { inspecting = null } }
 }
 
 fun kindColor(k: RecordKind, c: DshColors): Color = when (k) {

@@ -206,6 +206,16 @@ open class ConversationController(
     fun retry(e: TurnError) = viewModelScope.launch { store.retry(sessionId.value, e) }
     /** 继续 on a turn's end card (work remains). */
     fun continueTask() = viewModelScope.launch { store.continueTask(sessionId.value) }
+
+    /**
+     * What result cards may do in [sessionId]'s conversation (docs/RESULT-CARDS.md §3). [ask] fills the composer,
+     * [openAutomation] shows the automation page (null where there is none).
+     */
+    fun cardHost(sessionId: String, remote: Boolean, ask: (String) -> Unit, openAutomation: (() -> Unit)?) = io.github.jackwener.dsh.feature.conversation.cards.CardHost(
+        sessionId, remote, ask, openAutomation,
+        canUndo = { callId -> store.canUndo(sessionId, callId) },
+        undo = { callId -> store.undoCard(sessionId, callId) },
+    )
     fun approve(a: PendingApproval, outcome: ApprovalOutcome) = store.answerApproval(a.requestKey, outcome)
     fun answer(q: PendingQuestion, answers: Map<String, Pair<List<String>, String?>>) = store.answerQuestion(q.requestKey, answers)
     fun skipQuestion(q: PendingQuestion) = store.answerQuestion(q.requestKey, q.questions.associate { it.id to (emptyList<String>() to null) })

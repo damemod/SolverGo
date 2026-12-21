@@ -1,5 +1,8 @@
 package io.github.jackwener.dsh.core.session
 
+import io.github.jackwener.dsh.core.capability.Card
+import io.github.jackwener.dsh.core.capability.CardDerivers
+import io.github.jackwener.dsh.core.capability.Cards
 import io.github.jackwener.dsh.core.engine.RpcJson
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -135,6 +138,36 @@ object Surface {
  */
 const val APP_PROMPT_PREFIX = "[DSH] "
 
+/** A device tool's result card (docs/RESULT-CARDS.md): `{callId, tool, card}`, local only. */
+const val CARD_EVENT = "app/card"
+
+/** 撤销 on a Change card: `{callId, tool, text (shown), note (for the model)}`. */
+const val UNDO_EVENT = "app/undo"
+
+/**
+ * What the model learns of the user's card actions (§3, §7: never the cards themselves): the undo notes since
+ * the user's last message, as one text block in front of the next message. Hidden from the user's bubble.
+ */
+object CardNotes {
+    const val PREFIX = "[DSH note] "
+
+    fun pending(events: List<LoggedEvent>): String? {
+        val since = events.indexOfLast { it.type == "user/message" && it.data.o("source")?.s("kind") == "user" && !it.isReplacement() }
+        val notes = events.subList(since + 1, events.size).filter { it.type == UNDO_EVENT }.mapNotNull { it.data.s("note") }
+        if (notes.isEmpty()) return null
+        return PREFIX + "Since your last turn the user tapped Undo on result cards, so these changes were reverted on the phone: " +
+            notes.joinToString("; ") + ". Do not redo them unless asked."
+    }
+
+    fun isNote(text: String?) = text?.startsWith(PREFIX) == true
+}
+
+/** The user's own words of a `user/message`: its text blocks without the app's [CardNotes]. */
+fun userTextOf(content: JsonElement?): String = (content as? JsonArray)?.mapNotNull {
+    val o = it as? JsonObject ?: return@mapNotNull null
+    if (o.s("type") == "text" && !CardNotes.isNote(o.s("text"))) o.s("text") else null
+}?.joinToString("\n")?.trim() ?: textOf(content)
+
 /** `kind` of the `app/notice` that turns a turn's offline failure into a wait for the network (SessionStore.waitForNetwork). */
 const val NETWORK_WAIT = "network_wait"
 
@@ -234,6 +267,10 @@ sealed interface Block {
         val endTime: Long?,
         /** Images the result carries (#102): read_image, a plugin's sticker. */
         val images: List<AttachmentImage> = emptyList(),
+        /** The user's card (docs/RESULT-CARDS.md): the device tool's `app/card`, or derived for an engine tool. */
+        val card: Card? = null,
+        /** Its change was put back from the card (`app/undo`). */
+        val undone: Boolean = false,
     ) : Block
     data class Compaction(override val key: String, val live: Boolean, val count: Int, val tokens: Long, val summary: String, val failed: Boolean) : Block
     /** [kind]: a [CONTINUATION_NOTICES] kind or null; [resumed]: its continuation has started (shown in the past tense). */
@@ -405,6 +442,9 @@ object Projector {
             if (open() != null) pendingCommands += t else turns += t
         }
         val removed = Surface.removed(events)
+        // Cards by call; a call's app/card may be logged before its tool/call (separate channels), so they attach at the end.
+        val cards = HashMap<String, Card?>()
+        val undone = HashSet<String>()
 
         for ((i, e) in events.withIndex()) {
             val d = e.data
@@ -441,7 +481,7 @@ object Projector {
                     val content = d["content"]
                     val prev = awaiting
                     awaiting = null
-                    if (textOf(content).startsWith(APP_PROMPT_PREFIX)) {
+                    if (userTextOf(content).startsWith(APP_PROMPT_PREFIX)) {
                         // The continuation's turn becomes the rest of the interrupted one: one task, one status.
                         val t = open()
                         if (prev != null && t != null && t !== prev && t.user == null && t.blocks.isEmpty() && turns.lastOrNull() === t) {
@@ -450,7 +490,7 @@ object Projector {
                         } else if (prev != null && turns.lastOrNull() === prev) resumeInto = prev
                         continue
                     }
-                    val msg = UserMsg(e.seq, e.time, textOf(content), countOf(content, "image"), countOf(content, "file"), d.s("id"),
+                    val msg = UserMsg(e.seq, e.time, userTextOf(content), countOf(content, "image"), countOf(content, "file"), d.s("id"),
                         (content as? JsonArray)?.mapNotNull { (it as? JsonObject)?.takeIf { b -> b.s("type") != "text" } }.orEmpty())
                     val t = open()
                     // A turn's own prompt: nothing of the model's yet (a compaction or a notice may precede it).
@@ -560,6 +600,8 @@ object Projector {
                     source = d.s("source"),
                     ruleId = d.s("ruleId"),
                 )
+                CARD_EVENT -> d.s("callId")?.let { cards[it] = Cards.decode(d["card"]) }
+                UNDO_EVENT -> d.s("callId")?.let { undone += it }
                 "app/notice" -> {
                     // The failure it follows is not final: the turn stays open until the continuation (or a stop).
                     val kind = d.s("kind")
@@ -574,7 +616,18 @@ object Projector {
         }
         if (!running) open()?.let { t -> close(t, events.lastOrNull()?.time ?: t.start, TurnStatus.Stopped) }
         turns += pendingCommands
+        turns.forEach { t -> t.blocks.replaceAll { b -> if (b is Block.Tool) withCard(b, cards, undone) else b } }
         return Conversation(turns.map { it.build() }, todos, context, total, cwd, audit.toList())
+    }
+
+    /**
+     * [b] with its card: the stored one (a type this version cannot read leaves the plain row), else one derived
+     * for an engine tool once it succeeded.
+     */
+    private fun withCard(b: Block.Tool, cards: Map<String, Card?>, undone: Set<String>): Block.Tool {
+        val card = if (b.callId in cards) cards[b.callId]
+            else if (b.state == ToolState.Done) CardDerivers.derive(b.name, b.args, b.result, b.meta) else null
+        return if (card == null && b.callId !in undone) b else b.copy(card = card, undone = b.callId in undone)
     }
 
     // ---- trajectory projection (port of dsh ui-trajectory, phone subset) -----------------------
@@ -673,14 +726,23 @@ object Projector {
                 t.records += r
             }
         }
+        // The inspector shows a call's card next to what the model got (docs/RESULT-CARDS.md §4).
+        val cards = HashMap<String, Card?>()
+        (listOf(events) + children).forEach { log -> log.forEach { e -> if (e.type == CARD_EVENT) e.data.s("callId")?.let { cards[it] = Cards.decode(e.data["card"]) } } }
         val built = allTurns.filter { it.records.isNotEmpty() }.map { t ->
-            val recs = t.records.sortedWith(compareBy({ it.start }, { it.seq }))
+            val recs = t.records.map { r -> if (r.kind != RecordKind.Tool && r.kind != RecordKind.Subtool) r else r.copy(card = cardOf(r, cards)) }
+                .sortedWith(compareBy({ it.start }, { it.seq }))
             TrajTurn(if (t.number == null) "between" else "turn${t.number}_${t.start}", t.number, recs, t.start,
                 t.end ?: recs.maxOfOrNull { it.end ?: it.start }, recs.mapNotNull { it.usage }.fold(Usage()) { a, b -> a + b })
         }.sortedBy { it.start }
         val start = events.firstOrNull()?.time ?: 0L
         val end = if (running) System.currentTimeMillis() else (events.lastOrNull()?.time ?: start)
         return Trajectory(built, start, end, cumulative)
+    }
+
+    private fun cardOf(r: TrajRecord, cards: Map<String, Card?>): Card? = r.callId?.let { id ->
+        if (id in cards) cards[id]
+        else if (r.status == RecordStatus.Ok) CardDerivers.derive(r.toolName ?: "", parseArgs(r.input), r.output, r.resultRaw?.get("meta")) else null
     }
 
     private class TrajTurnB(val number: Int?, val start: Long) {
@@ -713,6 +775,8 @@ data class TrajRecord(
     val source: String? = null,
     val firstToken: Long? = null,
     val cumulative: Usage? = null,
+    /** A tool call's result card (docs/RESULT-CARDS.md), shown by the inspector beside the model's text. */
+    val card: Card? = null,
 ) {
     val duration: Long? get() = end?.let { it - start }
 }

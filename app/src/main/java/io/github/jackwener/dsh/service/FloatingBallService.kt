@@ -309,7 +309,8 @@ class FloatingBallService : Service() {
                 else -> step ?: getString(R.string.status_thinking)
             }
         }
-        is CapsuleStatus.Ended -> getString(when (s.end) {
+        // A finished task says what it produced (已设 07:30 闹钟) rather than just 已完成.
+        is CapsuleStatus.Ended -> s.result?.let { io.github.jackwener.dsh.feature.conversation.cards.CardText.summary(this, it) } ?: getString(when (s.end) {
             CapsuleStatus.End.Done -> R.string.turn_done; CapsuleStatus.End.Stopped -> R.string.turn_stopped; CapsuleStatus.End.Failed -> R.string.status_failed
         })
     }

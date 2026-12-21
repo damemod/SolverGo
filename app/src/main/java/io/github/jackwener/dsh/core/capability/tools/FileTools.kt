@@ -5,6 +5,9 @@ import android.util.Base64
 import android.webkit.MimeTypeMap
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.capability.CallContext
+import io.github.jackwener.dsh.core.capability.Card
+import io.github.jackwener.dsh.core.capability.CardAction
+import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.capability.InvalidArgsException
 import io.github.jackwener.dsh.core.capability.Tool
 import io.github.jackwener.dsh.core.capability.ToolResult
@@ -56,6 +59,7 @@ class FileTools @Inject constructor(
         const val MAX_CHARS = 100_000
         const val MAX_COPY = 64L shl 20
         const val MAX_SEARCH_BYTES = 32L shl 20
+        const val DIR_MIME = "inode/directory"
     }
 
     /** A resolved target: canonical path + the backend it lives in (SAF root or local home). */
@@ -170,6 +174,20 @@ class FileTools @Inject constructor(
         return if (dir) "d  ${"-".padStart(9)}  $date  $path/" else "-  ${human(size).padStart(9)}  $date  $path"
     }
 
+    // ---- result cards (docs/RESULT-CARDS.md §5) ----
+    private fun item(dir: Boolean, size: Long, mtime: Long, path: String) = Card.Item(path.trimEnd('/').substringAfterLast('/') + if (dir) "/" else "",
+        listOfNotNull(if (dir) null else human(size), SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(mtime))).joinToString(" · "), CardAction.Open(path))
+    private fun listCard(title: String, items: List<Card.Item>, total: Int) = items.takeIf { it.isNotEmpty() }?.let { Card.Items(title, it, maxOf(total, it.size)) }
+    private fun mimeOf(path: String) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(path.substringAfterLast('.').lowercase())
+    /** A card for a SAF/home target: the same path the model sees, without exposing any extra backend detail. */
+    private fun fileCard(t: Target, created: Boolean, detail: String? = null, size: Long? = t.fs.stat(t.path)?.size): Card.File {
+        val dir = t.path.endsWith("/") || t.fs.stat(t.path)?.dir == true
+        val name = t.path.trimEnd('/').substringAfterLast('/')
+        return Card.File(name, t.path, size, if (dir) DIR_MIME else mimeOf(t.path), created, detail,
+            if (dir) listOf(CardAction.Open(t.path)) else listOf(CardAction.Open(t.path), CardAction.Share(path = t.path)))
+    }
+    private fun searchTitle(args: JsonObject) = context.getString(R.string.card_file_search,
+        listOfNotNull(args.str("name"), args.str("content")).joinToString(" · ").ifEmpty { args.str("dir") ?: "" })
     private fun human(n: Long): String = when {
         n >= 1L shl 30 -> "%.1fG".format(n / (1L shl 30).toDouble())
         n >= 1L shl 20 -> "%.1fM".format(n / (1L shl 20).toDouble())
@@ -296,7 +314,8 @@ class FileTools @Inject constructor(
                 val shown = top.sorted()
                 ToolResult.text(if (shown.isEmpty()) "No files found." else
                     "$matchCount match(es)${if (matchCount > limit) ", showing $limit" else ""}:\n" +
-                        shown.joinToString("\n") { (p, e) -> entryLine(p, e) })
+                        shown.joinToString("\n") { (p, e) -> entryLine(p, e) },
+                    listCard(searchTitle(args), shown.map { (p, e) -> item(e.dir, e.size, e.mtime, p) }, matchCount))
             }
         },
         object : Tool("file_list", ToolGroup.Files, Risk.read, false,
@@ -320,7 +339,8 @@ class FileTools @Inject constructor(
                 }
                 val page = shown.take(limit)
                 val tail = if (more) "\n…(more entries not shown; use file_search or a narrower folder)" else ""
-                ToolResult.text(if (page.isEmpty()) "(empty)" else page.joinToString("\n") { (p, e) -> entryLine(p, e) } + tail)
+                ToolResult.text(if (page.isEmpty()) "(empty)" else page.joinToString("\n") { (p, e) -> entryLine(p, e) } + tail,
+                    listCard(t.path, page.map { (p, e) -> item(e.dir, e.size, e.mtime, p) }, page.size + if (more) 1 else 0))
             }
         },
         object : Tool("file_read", ToolGroup.Files, Risk.read, false,
@@ -408,12 +428,13 @@ class FileTools @Inject constructor(
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
                 val t = resolve(args.reqStr("path"), call.sessionId)
+                val existed = t.fs.stat(t.path) != null
                 val bytes = (args.str("content") ?: "").toByteArray(Charsets.UTF_8)
                 t.fs.mkdirs(t.path.substringBeforeLast('/', ""))
                 t.fs.openWrite(t.path, append = args.bool("append") == true).use { it.write(bytes) }
                 invalidate(t.path)
                 val size = t.fs.stat(t.path)?.size ?: bytes.size.toLong()
-                ToolResult.text("Wrote ${t.path} (${human(size)})")
+                ToolResult.text("Wrote ${t.path} (${human(size)})", fileCard(t, !existed, size = size))
             }
         },
         object : Tool("file_mkdir", ToolGroup.Files, Risk.write, false, "Create folders (with parents) inside a granted storage folder.", {
@@ -444,7 +465,8 @@ class FileTools @Inject constructor(
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
                 val copy = args.bool("copy") == true
                 val items = (args["items"] as? kotlinx.serialization.json.JsonArray) ?: throw InvalidArgsException("missing items")
-                ToolResult.text(items.map { el ->
+                val landed = mutableListOf<String>()
+                val text = items.map { el ->
                     runCatching {
                         val o = el as? JsonObject ?: throw InvalidArgsException("item is not {from,to}")
                         val rawTo = o.reqStr("to")
@@ -457,9 +479,12 @@ class FileTools @Inject constructor(
                         if (!allowed(finalPath, call.sessionId)) return@runCatching "refused: $finalPath (outside the granted folders)"
                         val result = from.fs.move(from.path, if (intoFolder) "${to.path}/" else to.path, copy)
                         invalidate(from.path); invalidate(finalPath)
+                        landed += finalPath
                         result
                     }.getOrElse { e -> "failed ${(el as? JsonObject)?.str("from")}: ${e.message}" }
-                }.joinToString("\n"))
+                }.joinToString("\n")
+                val cardItems = landed.mapNotNull { path -> resolve(path, call.sessionId).let { t -> t.fs.stat(t.path)?.let { item(it.dir, it.size, it.mtime, t.path) } } }
+                ToolResult.text(text, listCard(context.getString(if (copy) R.string.card_files_copied else R.string.card_files_moved, cardItems.size), cardItems, cardItems.size))
             }
         },
         // SAF two-stage deletion (port of D's NEEDS_CONFIRM + one-shot token + consume-once).
@@ -552,7 +577,7 @@ class FileTools @Inject constructor(
                     }
                 }
                 invalidate(out.path)
-                ToolResult.text("Created ${out.path} ($files files)")
+                ToolResult.text("Created ${out.path} ($files files)", fileCard(out, true, context.getString(R.string.card_files_n, files), size = out.fs.stat(out.path)?.size))
             }
         },
         object : Tool("archive_extract", ToolGroup.Files, Risk.write, false, "Extract a .zip archive inside granted storage folders.", {
@@ -606,7 +631,7 @@ class FileTools @Inject constructor(
                     } else throw e
                 }
                 invalidate(dest.path)
-                ToolResult.text(buildString {
+                ToolResult.text(card = fileCard(dest, false, context.getString(R.string.card_extracted_n, n), size = null), text = buildString {
                     append("Extracted $n files to ${dest.path}")
                     if (replaced > 0) append("; replaced $replaced existing")
                     if (skippedExisting > 0) append("; skipped $skippedExisting that already exist (overwrite=true to replace)")

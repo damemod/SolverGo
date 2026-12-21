@@ -56,7 +56,7 @@ private enum class Tab(val label: Int) { Input(R.string.tab_input), Output(R.str
 /** Record inspector (dsh trajectory cell detail) as a bottom sheet: 输入 / 输出 / 耗时 / 图片. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Inspector(r: TrajRecord, sessionId: String, onDismiss: () -> Unit) {
+fun Inspector(r: TrajRecord, sessionId: String, remote: Boolean = false, onDismiss: () -> Unit) {
     val c = Dsh.colors
     val context = LocalContext.current
     val shots = remember(r.id) { r.callId?.let { ShotStore.files(context, sessionId, it) } ?: emptyList() }
@@ -81,7 +81,9 @@ fun Inspector(r: TrajRecord, sessionId: String, onDismiss: () -> Unit) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (tabs[tab.coerceAtMost(tabs.lastIndex)]) {
                     Tab.Input -> InputTab(r)
-                    Tab.Output -> OutputTab(r)
+                    Tab.Output -> androidx.compose.runtime.CompositionLocalProvider(io.github.jackwener.dsh.feature.conversation.cards.LocalCardHost provides
+                        remember(sessionId, remote) { io.github.jackwener.dsh.feature.conversation.cards.CardHost(sessionId, remote, null, null, { false },
+                            { io.github.jackwener.dsh.core.capability.UndoLedger.Outcome.Gone }) }) { OutputTab(r) }
                     Tab.Timing -> TimingTab(r)
                     Tab.Images -> shots.forEach { Screenshot(it, maxHeight = 480.dp) }
                 }
@@ -109,6 +111,12 @@ private fun InputTab(r: TrajRecord) {
 private fun OutputTab(r: TrajRecord) {
     val c = Dsh.colors
     val text = r.output
+    // The two readers of one result side by side (docs/RESULT-CARDS.md §4): the user's card, then the model's text.
+    r.card?.let { card ->
+        Text(stringResource(R.string.card_inspect_card), style = DshType.xxs12m, color = c.labelTertiary)
+        io.github.jackwener.dsh.feature.conversation.cards.ResultCard(card, r.callId ?: r.id, undone = false, turnEnd = null, undo = false)
+        Text(stringResource(R.string.card_inspect_model), style = DshType.xxs12m, color = c.labelTertiary)
+    }
     if (text.isNullOrBlank()) Text(stringResource(if (r.status == RecordStatus.Pending) R.string.code_running else R.string.traj_no_output), style = DshType.xs13, color = c.labelTertiary)
     else CodeCard(text, label = stringResource(R.string.col_output), maxHeight = 600.dp)
     if (r.tools.isNotEmpty()) KeyValue(stringResource(R.string.col_tools), r.tools.joinToString(", "), mono = true)

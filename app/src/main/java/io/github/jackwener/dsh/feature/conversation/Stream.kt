@@ -57,6 +57,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.jackwener.dsh.R
@@ -83,6 +84,10 @@ import io.github.jackwener.dsh.core.designsystem.copyText
 import io.github.jackwener.dsh.core.designsystem.elevated
 import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.session.Block
+import io.github.jackwener.dsh.core.session.CardRules
+import io.github.jackwener.dsh.feature.conversation.cards.CardHost
+import io.github.jackwener.dsh.feature.conversation.cards.LocalCardHost
+import io.github.jackwener.dsh.feature.conversation.cards.ResultCard
 import io.github.jackwener.dsh.core.session.CommandState
 import io.github.jackwener.dsh.core.session.Conversation
 import io.github.jackwener.dsh.core.session.EndReason
@@ -137,6 +142,8 @@ fun ChatStream(
     jumpSeq: Long? = null,
     /** Called once the jump has scrolled (or given up), so the VM clears the pending target. */
     onJumpConsumed: () -> Unit = {},
+    /** What result cards may do here (docs/RESULT-CARDS.md §3); null: they only open, copy and share. */
+    cards: CardHost? = null,
 ) {
     val scope = rememberCoroutineScope()
     // Persist the follow decision across config changes / process restore (#76): returning to the
@@ -197,7 +204,10 @@ fun ChatStream(
     val imageScope = remember(live.hostId, conv.cwd) {
         ImageScope(live.hostId != null, java.io.File(context.filesDir, "dsh-home"), io.github.jackwener.dsh.core.platform.Workspace.home(context), conv.cwd)
     }
-    CompositionLocalProvider(LocalImageScope provides imageScope) { Box(modifier) {
+    val cardHost = cards ?: remember(live.sessionId, live.hostId) {
+        CardHost(live.sessionId, live.hostId != null, ask = null, openAutomation = null, canUndo = { false }, undo = { io.github.jackwener.dsh.core.capability.UndoLedger.Outcome.Gone })
+    }
+    CompositionLocalProvider(LocalImageScope provides imageScope, LocalCardHost provides cardHost) { Box(modifier) {
         LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, holdOnTap = true),
             state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
@@ -258,6 +268,10 @@ private fun TurnView(
         }
         return
     }
+    // Result cards (docs/RESULT-CARDS.md §4): under their calls while the turn runs; then the outcomes gather under the answer.
+    val inlineCards = remember(turn) { CardRules.inline(turn) }
+    val outcomes = remember(turn) { CardRules.outcomes(turn) }
+    val turnEnd = turn.endTime.takeIf { !running }
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         turn.user?.let { if (DshNotice.isNotice(it.text)) DshNoticeRow(it.text) else UserMessage(it, compact, actions?.takeIf { _ -> it.messageId != null }) }
         if (process.isNotEmpty()) {
@@ -265,13 +279,14 @@ private fun TurnView(
             if (!running) TurnHeader(turn, open) { open = !open }
             if (running || open) {
                 Spacer(Modifier.height(if (running) 0.dp else 12.dp))
-                ProcessBlocks(turn.key, process, running, live.sessionId, onInspect)
+                ProcessBlocks(turn.key, process, running, live.sessionId, onInspect, inlineCards, turnEnd)
             }
         }
         turn.reply?.let { reply ->
             Spacer(Modifier.height(12.dp))
             AssistantText(reply, selectable = true)
         }
+        if (outcomes.isNotEmpty()) TurnResults(outcomes, turnEnd)
         val end = turn.endReason
         if (turn.status == TurnStatus.Stopped && turn.error == null && !running && end != EndReason.Budget) {
             Spacer(Modifier.height(8.dp)); Tag(stringResource(R.string.stopped), Tone.Neutral)
@@ -284,7 +299,8 @@ private fun TurnView(
 
 /** Process rows: thinking/tool runs become step groups; interim assistant text renders as markdown. */
 @Composable
-private fun ProcessBlocks(turnKey: String, blocks: List<Block>, live: Boolean, sessionId: String, onInspect: (String) -> Unit) {
+private fun ProcessBlocks(turnKey: String, blocks: List<Block>, live: Boolean, sessionId: String, onInspect: (String) -> Unit,
+                          cards: Set<String>, turnEnd: Long?) {
     val segments = remember(blocks) {
         val out = mutableListOf<List<Block>>()
         var run = mutableListOf<Block>()
@@ -302,9 +318,22 @@ private fun ProcessBlocks(turnKey: String, blocks: List<Block>, live: Boolean, s
                 is Block.Text -> Box(Modifier.padding(vertical = 8.dp)) { AssistantText(b, selectable = false) }
                 is Block.Compaction -> CompactionRow(b)
                 is Block.Notice -> NoticeRow(b)
-                else -> StepGroup("$turnKey/$i", seg, segLive, sessionId, onInspect)
+                else -> StepGroup("$turnKey/$i", seg, segLive, sessionId, onInspect, cards, turnEnd)
             }
         }
+    }
+}
+
+/**
+ * What the turn produced (§4): its outcome cards (files, pictures, alarms, messages, changes, places) under the
+ * answer, where the user looks for them, even with the steps folded away.
+ */
+@Composable
+private fun TurnResults(tools: List<Block.Tool>, turnEnd: Long?) {
+    val c = Dsh.colors
+    Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.card_results), Modifier.semantics { heading() }, style = DshType.xxs12m, color = c.labelTertiary)
+        tools.forEach { ResultCard(it, turnEnd) }
     }
 }
 

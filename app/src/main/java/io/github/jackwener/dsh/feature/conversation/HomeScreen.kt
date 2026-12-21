@@ -186,7 +186,10 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                             actions = actions.takeIf { paneLive.hostId == null }, lineage = paneLineage, onOpenSession = vm::open,
                             // A1: a search hit jumps to the turn carrying this event seq (once).
                             jumpSeq = jump?.takeIf { it.first == sid }?.second,
-                            onJumpConsumed = { vm.consumeJump(sid) })
+                            onJumpConsumed = { vm.consumeJump(sid) },
+                            cards = remember(paneLive.sessionId, paneLive.hostId, composer) {
+                                vm.cardHost(paneLive.sessionId, paneLive.hostId != null, { composer.text = listOf(composer.text, it).filter(String::isNotBlank).joinToString("\n") }, onAutomation)
+                            })
                     }
                 }
             }
