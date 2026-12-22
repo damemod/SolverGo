@@ -127,8 +127,8 @@ class SessionStore @Inject constructor(
     private val permissions = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     /** SAF JIT 授权卡：会话被拒路径 → 用户选中的 scope（null=拒绝）。与 permissions 分离，回答类型不同。 */
     private val storageGrants = ConcurrentHashMap<String, CompletableDeferred<io.github.jackwener.dsh.core.capability.tools.SafScope?>>()
-    /** key → (sessionId, 授权卡要求目录)；授权兑现时据此登记根。 */
-    private val storageGrantCtx = ConcurrentHashMap<String, Pair<String, String?>>()
+    /** key → (sessionId, 被拒路径, 授权卡要求目录)；授权兑现时据此登记根。 */
+    private val storageGrantCtx = ConcurrentHashMap<String, Triple<String, String, String>>()
     private val takeovers = ConcurrentHashMap<String, CompletableDeferred<TakeoverAnswer>>()
     /**
      * Sessions whose task was already continued automatically once (after an engine loss or an
@@ -340,13 +340,6 @@ class SessionStore @Inject constructor(
     /** The composer took the [SessionLive.restoredDraft]. */
     fun consumeRestoredDraft(sessionId: String) = scope.launch { mutate(sessionId) { it.copy(restoredDraft = null) } }
 
-    /** Q-27: an external/tool result entered this session's model context; used for the approval warning. */
-    suspend fun noteUntrustedContent(sessionId: String) {
-        if (sessionId.isEmpty()) return
-        val owner = rootOf(sessionId)
-        mutate(owner) { if (it.untrustedSinceUser) it else it.copy(untrustedSinceUser = true) }
-    }
-
     // ---- sending ---------------------------------------------------------------------------------
 
     /**
@@ -512,7 +505,7 @@ class SessionStore @Inject constructor(
     private suspend fun steer(sessionId: String, text: String, images: List<Pair<String, String>> = emptyList()) {
         val id = UUID.randomUUID().toString()
         // pending bubble 用原文：用户该看到自己输入的内容；送引擎的副本才脱敏。
-        mutate(sessionId) { it.withSteer(SteerMessage(id, text, images.size)).copy(untrustedSinceUser = false) }
+        mutate(sessionId) { it.withSteer(SteerMessage(id, text, images.size)) }
         // The user spoke: the capability guards start again, as for a prompt (steering stays the same task).
         capabilities.onUserPrompt(sessionId, text)
         // 发送前脱敏，与 prompt() 同一套规则：插话同样会把凭据送进模型。
@@ -578,8 +571,7 @@ class SessionStore @Inject constructor(
         else dao.setRunning(sessionId, true)
         // Steering a running session keeps it an engine run (no startingEngine): see hasEngineRuns.
         mutate(sessionId) { it.copy(running = true, exists = true, runStartedAt = it.runStartedAt.takeIf { _ -> live.running } ?: now,
-            startingEngine = it.startingEngine || !live.running, waitingForNetwork = false, model = it.model ?: ownModel,
-            untrustedSinceUser = if (appPrompt) it.untrustedSinceUser else false) }
+            startingEngine = it.startingEngine || !live.running, waitingForNetwork = false, model = it.model ?: ownModel) }
         val target = engineOf(live.hostId)
         target.cancelIdleShutdown()
         if (live.hostId == null && ruleIdOfSession(sessionId) != null && engine.restarts.open && engine.state.value != EngineState.Ready) {
@@ -958,9 +950,20 @@ class SessionStore @Inject constructor(
      * must stop the turn rather than continue with an engine that thinks it has full access.
      * Returns false on failure so callers can abort the prompt.
      */
-    private suspend fun sendPreset(sdk: JsonRpcPeer, sessionId: String, preset: PermissionPreset): Boolean =
-        runCatching { sdk.request("android/session/permission", buildJsonObject { put("sessionId", sessionId); put("preset", preset.id) }) }
-            .fold(onSuccess = { true }, onFailure = { android.util.Log.e(TAG, "android/session/permission failed", it); false })
+    private suspend fun sendPreset(sdk: JsonRpcPeer, sessionId: String, preset: PermissionPreset): Boolean {
+        repeat(PermissionPresetSync.ATTEMPTS) { attempt ->
+            val result = runCatching {
+                sdk.request("android/session/permission", buildJsonObject { put("sessionId", sessionId); put("preset", preset.id) })
+            }
+            if (result.isSuccess) return true
+            val error = result.exceptionOrNull()!!
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            android.util.Log.w(TAG, "android/session/permission failed (attempt ${attempt + 1}/${PermissionPresetSync.ATTEMPTS})", error)
+            if (!PermissionPresetSync.shouldRetry(error)) return false
+            if (attempt + 1 < PermissionPresetSync.ATTEMPTS) delay(PermissionPresetSync.RETRY_BASE_MS * (attempt + 1))
+        }
+        return false
+    }
 
     /**
      * Picks the session mode of a conversation that has not started yet (see [SessionLive.modeChangeable]);
@@ -1410,7 +1413,7 @@ class SessionStore @Inject constructor(
         val risk = capabilities.descriptor(tool)?.risk ?: Risk.write
         // P0′-SEC T0-3: arguments are needed to classify outward egress (e.g. file_write to shared storage).
         val args = callArguments(sessionId, p.s("sessionId"), callId)
-        val outward = isOutward(tool, args)
+        val outward = isOutward(tool, args, sessionId)
         // the scope the user would be granting — tool + resource derived from the call's own arguments.
         val scope = ScopeKey.derive(tool, args, externalRoot)
         android.util.Log.i(TAG, "approval $tool (risk $risk, outward $outward) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
@@ -1491,8 +1494,7 @@ class SessionStore @Inject constructor(
                 try {
                     val canAlways = risk != Risk.dangerous && args != null
                     val shownScope = if (canAlways) scope else null
-                    val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, canAlways, shownScope,
-                        untrusted = live.untrustedSinceUser, outward = outward), key, approvals, deferred) {
+                    val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, canAlways, shownScope), key, approvals, deferred) {
                         if (!AppVisibility.isForeground) announceWaiting(
                             sessionId, context.getString(R.string.notif_approval_title),
                             context.getString(R.string.notif_approval_text, tool), requestKey = quickAnswer)
@@ -1530,15 +1532,22 @@ class SessionStore @Inject constructor(
      * presets confirm these before acting; a plain "2 messaging tools" list left share/clipboard/
      * browser-submit/shared-storage writes silently open in the default (Full) preset.
      */
-    private fun isOutward(tool: String, args: String?): Boolean {
+    private fun isOutward(tool: String, args: String?, sessionId: String = ""): Boolean {
         if (tool in OUTWARD_TOOLS) return true
         // Writes into shared storage are readable by other apps: data leaving the app's own sandbox.
+        // Conservative string check over the recorded call arguments — a false positive only costs
+        // one extra confirmation, while a miss would let data leave without asking at all.
         // Resolve each tool's real target paths (relative paths included) and classify them;
         // a mixed call with any shared-storage target is outward even if another target is private.
-        // Repeated approvals are suppressed by sessionGrants, not by mislabelling outward egress.
         if (tool in SHARED_STORAGE_WRITE_TOOLS) {
-            return io.github.jackwener.dsh.core.capability.tools.SharedStorageEgress.isOutward(
-                tool, args, Environment.getExternalStorageDirectory().path)
+            val root = Environment.getExternalStorageDirectory().path
+            // Writes fully inside an active user-granted SAF root are already authorized by that
+            // explicit folder grant (the folder picker is the consent); don't show a second
+            // generic approval card for every child file.
+            if (sessionId.isNotEmpty() && runCatching {
+                    safRootsStore.get().coversWrite(tool, args, sessionId, root)
+                }.getOrDefault(false)) return false
+            return io.github.jackwener.dsh.core.capability.tools.SharedStorageEgress.isOutward(tool, args, root)
         }
         return false
     }
@@ -1657,75 +1666,72 @@ class SessionStore @Inject constructor(
 
     fun answerPermission(requestKey: String, granted: Boolean) { permissions[requestKey]?.complete(granted) }
 
-    /** 请求目标本身是否为平台不可授予的受保护根（区分于「找不到可授权父目录」）。 */
-    fun protectedStorageRoot(path: String): Boolean = safRootsStore.get().registry.platformUngrantable(path)
-
-    /** 目标路径最近存在且平台允许授予的目录；null = 无法经 SAF 授权，不弹无效卡片。 */
-    fun grantableStoragePath(path: String): String? =
-        safRootsStore.get().registry.grantableParent(path) { runCatching { java.io.File(it).isDirectory }.getOrDefault(false) }
-
-    /** 当前会话可见的已授权存储根路径（Global + 本会话），用于告知模型可访问范围。 */
-    fun visibleStorageRoots(sessionId: String): List<String> =
-        safRootsStore.get().registry.visible(System.currentTimeMillis(), sessionId).map { it.path }
-
     /**
-     * 工具命中 `saf_not_granted` 时的 JIT 授权卡：[wanted] 已由 [grantableStoragePath]
-     * 解析为真实存在且可授予的目录；[wanted] 为 null 时允许用户在系统选择器中自选任意合法目录
-     * （不依赖模型猜测路径）。挂起当前调用直到用户选 本轮/本会话/全局或拒绝（null）。
+     * 工具命中 `saf_not_granted` 时的 JIT 授权卡：在 composer slot 挂一张三档授权卡，
+     * 挂起当前调用直到用户选 本轮/本会话/全局（返回对应 [SafScope]）或拒绝（null）。
      */
-    suspend fun requestStorageGrant(sessionId: String, toolName: String, wanted: String?): io.github.jackwener.dsh.core.capability.tools.SafScope? {
+    suspend fun requestStorageGrant(sessionId: String, toolName: String, path: String): io.github.jackwener.dsh.core.capability.tools.SafScope? {
         if (sessionId.isEmpty()) return null
         val owner = rootOf(sessionId)
-        val key = UUID.randomUUID().toString()
+        val store = safRootsStore.get()
+        // 目标可能是尚未存在的新建子目录/文件：卡片请求包含它的已存在父目录，
+        // 而不是要求用户在系统选择器里选中一个尚不存在的路径。
+        val wanted = store.registry.existingRequestPath(path)
+        // Deterministic dedupe key: concurrent denials for the same folder share one card and
+        // one decision instead of stacking multiple system pickers.
+        val key = "saf:" + owner + ":" + store.registry.canonical(wanted)
         val deferred = CompletableDeferred<io.github.jackwener.dsh.core.capability.tools.SafScope?>()
-        storageGrants[key] = deferred
-        storageGrantCtx[key] = owner to wanted
+        val prior = storageGrants.putIfAbsent(key, deferred)
+        if (prior != null) return prior.await()
+        storageGrantCtx[key] = Triple(owner, path, wanted)
         return try {
-            val what = wanted ?: context.getString(R.string.saf_grant_any)
-            awaitCard(owner, PendingPermission(key, owner, toolName, null, what, safPath = wanted ?: ""), key, storageGrants, deferred) {
-                if (!AppVisibility.isForeground) announceWaiting(owner, context.getString(R.string.perm_card_strip), what)
+            awaitCard(owner, PendingPermission(key, owner, toolName, null, wanted, safPath = wanted), key, storageGrants, deferred) {
+                if (!AppVisibility.isForeground) announceWaiting(owner, context.getString(R.string.perm_card_strip), wanted)
             }
         } finally {
+            // A cancelled leader must release followers too, never leave them waiting forever.
+            deferred.complete(null)
             storageGrantCtx.remove(key)
+            storageGrants.remove(key, deferred)
         }
     }
 
     /**
      * 用户点了某一档：系统目录选择器返回 [uri] 后，先按 [scope] 登记根，再兑现 deferred。
      * 顺序关键——工具调用重试前根必须已经生效，否则会二次命中 saf_not_granted。
-     * 取消（scope == null 或 uri == null）按拒绝处理；选中的目录不覆盖 [wanted] 时保留卡片重选。
-     * 返回 false 仅表示“选中目录不覆盖目标”，用于卡片提示，不代表授权失败。
+     * [uri] 为 null（用户取消选择）或登记失败按拒绝处理，不扩大权限。
      */
-    fun answerStorageGrant(requestKey: String, scope: io.github.jackwener.dsh.core.capability.tools.SafScope?, uri: android.net.Uri?): Boolean {
-        val ctx = storageGrantCtx[requestKey] ?: return true
-        if (scope == null || uri == null) {
-            storageGrants.remove(requestKey)?.complete(null)
-            return true
-        }
-        val source = if (scope == io.github.jackwener.dsh.core.capability.tools.SafScope.Global)
-            io.github.jackwener.dsh.core.capability.tools.SafSource.User
-        else io.github.jackwener.dsh.core.capability.tools.SafSource.Request
-        val target = ctx.second?.takeIf { it.isNotBlank() }
-        val root = if (target == null) {
-            safRootsStore.get().grantAny(uri, source, "just-in-time storage grant", scope, ctx.first)
-        } else {
-            safRootsStore.get().grantForTarget(
-                uri, target,
+    fun answerStorageGrant(requestKey: String, scope: io.github.jackwener.dsh.core.capability.tools.SafScope?, uri: android.net.Uri?) {
+        val ctx = storageGrantCtx[requestKey] ?: return
+        // Android 的 OpenDocumentTree 回调可以出现两次：第一次返回 null/空结果（或尚未落定），
+        // 第二次才是用户真正选中的 tree URI。null/取消不得兑现卡片为拒绝，也不得清掉待选状态，
+        // 否则用户日志里表现为「选两次授权、仍失败」。保留请求直到拿到非空 uri 或显式取消。
+        // 同一请求可能收到重复回调（Activity 重建/重复 Result）：第一次成功后就消费掉，
+        // 不允许第二个结果再次覆盖根或重复完成 deferred。
+        val store = safRootsStore.get()
+        val granted = if (scope != null && uri != null) {
+            // 授权根必须覆盖目标路径；选择器返回祖先（如选根目录）可以覆盖，返回无关目录则不
+            // 假成功，否则工具重试再次 saf_not_granted 会叠出第二次授权请求。
+            store.grantForTarget(
+                uri, ctx.third,
                 pathOf = { u -> Workspace.pickedDir(context, u)?.dir?.path },
-                source = source,
+                source = if (scope == io.github.jackwener.dsh.core.capability.tools.SafScope.Global)
+                    io.github.jackwener.dsh.core.capability.tools.SafSource.User
+                else io.github.jackwener.dsh.core.capability.tools.SafSource.Request,
                 reason = "just-in-time storage grant",
                 scope = scope,
                 sessionId = ctx.first,
-            )
-        } ?: return false
-        // 用户已通过目录选择器明确同意该文件夹；同一文件夹内的写入视为同一意图，
-        // 登记会话范围授权，避免引擎侧再弹一次通用审批卡（outward 仍如实记账）。
-        if (scope != io.github.jackwener.dsh.core.capability.tools.SafScope.Turn) {
-            ScopeKey.writeScopes(root.path, externalRoot).forEach { sessionGrants.grant(ctx.first, it) }
-            _grantsRevision.update { it + 1 }
+            ) != null
+        } else false
+        // scope == null 是用户点「拒绝」：明确兑现为拒绝并收掉卡片；只有带 scope 的首个
+        // null uri 才是选择器第一次空回调，保留卡片等待第二次真实结果（不把选择器取消当拒绝）。
+        when (io.github.jackwener.dsh.core.capability.tools.SafGrantCallback.decide(uri, explicitDecline = scope == null, selectedCoversTarget = granted)) {
+            io.github.jackwener.dsh.core.capability.tools.GrantDecision.Declined -> storageGrants.remove(requestKey)?.complete(null)
+            io.github.jackwener.dsh.core.capability.tools.GrantDecision.Granted -> storageGrants.remove(requestKey)?.complete(scope)
+            io.github.jackwener.dsh.core.capability.tools.GrantDecision.Pending -> Unit
         }
-        storageGrants.remove(requestKey)?.complete(scope)
-        return true
+        // granted=false 且选择器返回了 uri（没覆盖目标）：保留卡片让用户重新选；不完成 deferred，
+        // 避免工具重试又触发第二次授权。
     }
 
     /**
@@ -1934,7 +1940,7 @@ class SessionStore @Inject constructor(
             "adb_shell", "termux_run",                  // curl --data-binary @file etc. (SystemTools.kt:389,403)
         )
         /** Tools whose writes can land in shared storage (other apps can read): classify by arguments. */
-        val SHARED_STORAGE_WRITE_TOOLS = ScopeKey.WRITE_TOOLS
+        val SHARED_STORAGE_WRITE_TOOLS = setOf("file_write", "file_move", "file_mkdir", "archive_extract")
 
         /** Model-facing continuation after an engine crash (the interrupted tool calls were closed by session/resume). */
         const val CONTINUE_AFTER_CRASH = APP_PROMPT_PREFIX + "The agent engine stopped unexpectedly and was restarted, so your previous turn was " +
@@ -1964,7 +1970,7 @@ class SessionStore @Inject constructor(
 
         /** App-local record of a user rename (#89). */
         const val USER_TITLE = "app/title"
-        /** Durable events that replace the transient live preview. */
+        /** durable events that replace the transient live preview. */
         val LIVE_DRAFT_CLEARS = setOf("assistant/message", "assistant/attempt", "turn/end", "app/stopped", "app/error")
         /** Log-only records the phone UI never shows; they carry the whole prompt and tool schema. */
         val UNLOGGED = setOf("request/header", "request/context", "system/message", "developer/message", "session/end-seed",

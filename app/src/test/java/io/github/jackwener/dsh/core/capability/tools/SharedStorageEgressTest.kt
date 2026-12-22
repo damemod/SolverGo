@@ -75,6 +75,21 @@ class SharedStorageEgressTest {
             """{"archive":"/sdcard/Android/./data/...zip"}""", root))
     }
 
+    @Test fun `a write under an already granted SAF parent is not outward again`() {
+        // A user-granted parent root from the SAF picker is consent for its subtree; child file
+        // writes inside it must not produce a second generic approval card.
+        val r = SafRootRegistry(root)
+        r.grant("content://x/root", "/sdcard/Project", SafSource.Request, "jit", grantedAt = 1000L, scope = SafScope.Session, sessionId = "s1")
+        val now = 2000L
+        val args = """{"path":"/sdcard/Project/sub/new.txt","content":"x"}"""
+        val targets = SharedStorageEgress.targets("file_write", args, root)!!
+        assertTrue(targets.isNotEmpty())
+        assertTrue(targets.all { r.isAllowed(it, now, "s1") })
+        // A sibling outside the granted parent remains outward (not silently authorized).
+        val outside = SharedStorageEgress.targets("file_write", """{"path":"/sdcard/Other/a.txt","content":"x"}""", root)!!
+        assertFalse(outside.all { r.isAllowed(it, now, "s1") })
+    }
+
     @Test fun `non-write tool is not outward`() {
         assertFalse(SharedStorageEgress.isOutward("file_read", """{"path":"/sdcard/a"}""", root))
     }

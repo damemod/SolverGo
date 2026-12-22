@@ -61,9 +61,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
-/** Durable log projection key; live stream deltas attach in O(1) without re-projecting the log. */
-private data class LiveProjectionKey(val sessionId: String, val events: Int, val running: Boolean)
-
 /** Which representation of the session the top-bar toggle shows. */
 enum class SessionView { Chat, Trajectory }
 
@@ -89,14 +86,6 @@ open class ConversationController(
 
     val live: StateFlow<SessionLive> = sessionId.flatMapLatest { id -> flow { emitAll(store.state(id)) } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SessionLive(sessionId.value))
-
-    /** Live sidebar status per session, shared by the home drawer and the quick panel. */
-    val rowStatus: StateFlow<Map<String, RowStatus>> = store.status
-
-    /** This conversation's subagents, keyed by their path below it and ordered by id. */
-    val subagentStatus: StateFlow<Map<String, RowStatus>> =
-        combine(currentId, store.status) { id, all -> subagentStatusFor(id, all) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     /**
      * The conversation's model (#53): its own, or the settings default (a new conversation, rows from
@@ -127,10 +116,9 @@ open class ConversationController(
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val conversation: StateFlow<Conversation> = live
-        .distinctUntilChangedBy { LiveProjectionKey(it.sessionId, it.events.size, it.running) }
+        .distinctUntilChangedBy { Triple(it.sessionId, it.events.size, it.running) }
         .conflate()
         .map { Projector.conversation(it.events, it.running) }
-        .combine(live.map { it.liveDraft }.distinctUntilChanged()) { base, draft -> Projector.withLive(base, draft) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, Conversation())
 
@@ -251,9 +239,6 @@ open class ConversationController(
     val pluginCommands: StateFlow<List<io.github.jackwener.dsh.core.extensions.PluginCommand>> get() = store.pluginCommands
     fun refreshPluginCommands() = store.refreshPluginCommands()
 
-    /** #15: automatic translation of expanded thinking, toggled from the conversation's "+" menu. */
-    fun setAutoTranslateThinking(on: Boolean) = viewModelScope.launch { settingsRepo.setAutoTranslateThinking(on) }
-
     /** This conversation's DeepSeek 推理等级. */
     fun setEffort(e: Effort) = viewModelScope.launch {
         val cur = model.value.selection
@@ -341,6 +326,7 @@ class HomeViewModel @Inject constructor(
     /** The workspace's conversations (#51): this phone's, or one computer's. */
     val sessions: StateFlow<List<SessionEntity>> = combine(store.conversations, remoteHosts.workspace) { rows, ws -> rows.filter { it.hostId == ws } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val rowStatus: StateFlow<Map<String, RowStatus>> = store.status
 
     /** A1 drawer search: a blank query means no body search; otherwise the matching session ids. */
     val searchQuery = MutableStateFlow("")

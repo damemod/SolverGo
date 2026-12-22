@@ -24,10 +24,6 @@ data class PendingApproval(
     val scope: ScopeKey? = null,
     /** TTL in minutes of the offered grant (display only; the store applies the same default). */
     val scopeTtlMinutes: Int = (ScopeGrants.DEFAULT_TTL_MS / 60_000L).toInt(),
-    /** Q-27: external/tool content was read earlier in this turn; the arguments may be influenced by it. */
-    val untrusted: Boolean = false,
-    /** Outward egress (sent/shared outside the app): explained in plain language on the card. */
-    val outward: Boolean = false,
 )
 
 data class PendingQuestion(
@@ -100,6 +96,7 @@ data class LiveDraft(
     val toolArgs: String = "",
     val chunks: Int = 0,
     val lastIndex: Int = -1,
+    val lastText: String = "",
     val updatedAt: Long = 0L,
     val ended: Boolean = false,
 ) {
@@ -111,15 +108,20 @@ data class LiveDraft(
      * frame's index is not dropped as a duplicate.
      */
     fun append(chunk: JsonObject, index: Int, time: Long): LiveDraft {
-        // Every raw attempt frame has a strictly increasing index; within a coalesced group the
-        // bridge keeps the first frame's index and appends the text, so only a repeated frame
-        // with the SAME index is a duplicate — a gap is fine and must not drop the delta.
-        if (index < 0 || (lastIndex >= 0 && index <= lastIndex)) return this
-        return when (chunk.s("type")) {
-            "text-delta" -> copy(text = text + (chunk.s("text") ?: ""), chunks = chunks + 1, lastIndex = index, updatedAt = time)
-            "reasoning-delta" -> copy(reasoning = reasoning + (chunk.s("text") ?: ""), chunks = chunks + 1, lastIndex = index, updatedAt = time)
-            "tool-call-delta" -> copy(toolName = toolName ?: chunk.s("name"), toolArgs = toolArgs + (chunk.s("argumentsDelta") ?: ""), chunks = chunks + 1, lastIndex = index, updatedAt = time)
-            else -> copy(chunks = chunks + 1, lastIndex = index, updatedAt = time)
+        val type = chunk.s("type")
+        val deltaText = when (type) {
+            "text-delta", "reasoning-delta" -> chunk.s("text") ?: ""
+            "tool-call-delta" -> chunk.s("argumentsDelta") ?: ""
+            else -> ""
+        }
+        // Only an exact repeated frame (same index and same content) is a duplicate. Never drop a
+        // delta just because the upstream index numbering changed or a frame arrived out of order.
+        if (index == lastIndex && deltaText == lastText && deltaText.isNotEmpty()) return this
+        return when (type) {
+            "text-delta" -> copy(text = text + deltaText, chunks = chunks + 1, lastIndex = index, lastText = deltaText, updatedAt = time)
+            "reasoning-delta" -> copy(reasoning = reasoning + deltaText, chunks = chunks + 1, lastIndex = index, lastText = deltaText, updatedAt = time)
+            "tool-call-delta" -> copy(toolName = toolName ?: chunk.s("name"), toolArgs = toolArgs + deltaText, chunks = chunks + 1, lastIndex = index, lastText = deltaText, updatedAt = time)
+            else -> copy(chunks = chunks + 1, lastIndex = index, lastText = "", updatedAt = time)
         }
     }
 
@@ -168,8 +170,6 @@ data class SessionLive(
     val hostId: String? = null,
     /** Temporary live assistant deltas for the active model request (never persisted; cleared on settlement). */
     val liveDraft: LiveDraft? = null,
-    /** Q-27: untrusted external/tool content was read since the last user message in this conversation. */
-    val untrustedSinceUser: Boolean = false,
 ) {
     /** The mode can be picked only before the conversation's first message (see [modeChangeable]). */
     val modeChangeable: Boolean get() = io.github.jackwener.dsh.core.model.modeChangeable(exists, running, events.any { it.seq >= 0 })

@@ -8,7 +8,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.platform.SafRoots
-import io.github.jackwener.dsh.core.platform.Workspace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -151,6 +150,19 @@ class SafRootsStore @Inject constructor(
         registry.decide(path, System.currentTimeMillis(), sessionId) is SafDecision.Allowed
 
     /**
+     * 一次共享存储写入的目标是否全部已被用户授予的 SAF 根覆盖（按会话作用域判定）。
+     * 用户通过系统目录选择器授权父目录是明确同意；覆盖内的子路径不再被当成未授权外向写入
+     * 重复弹审批卡，只保留危险操作/预设层的原有约束（ReadOnly 仍拒绝、dangerous 仍需确认）。
+     * 目标无法解析/为空/任何一个不在有效根内时返回 false（fail closed）。
+     */
+    fun coversWrite(tool: String, args: String?, sessionId: String, externalRoot: String): Boolean {
+        val targets = SharedStorageEgress.targets(tool, args, externalRoot) ?: return false
+        if (targets.isEmpty() || targets.any { it.isBlank() }) return false
+        val now = System.currentTimeMillis()
+        return targets.all { registry.isAllowed(it, now, sessionId) }
+    }
+
+    /**
      * 授权前兑现校验：用户在系统目录选择器里选中的目录是否真的覆盖 [target]，
      * 并返回登记后的根（不覆盖返回 null，绝不建立无效授权导致反复弹卡）。
      * [pathOf] 把选择器返回的 tree URI 映射为规范路径（虚拟/网盘无真实路径返回 null）。
@@ -163,18 +175,6 @@ class SafRootsStore @Inject constructor(
         if (!registry.selectionCovers(target, selected)) return null
         return grant(uri, source, reason, scope = scope, sessionId = sessionId)
             ?.takeIf { registry.selectionCovers(target, it.path) }
-    }
-
-    /**
-     * 用户从系统选择器自选目录（无预设目标路径）的授权：仍需真实路径且不能是平台不可授予的
-     * 公有根/Download 根；选择器即用户同意，不建立任何额外权限。
-     */
-    fun grantAny(
-        uri: android.net.Uri, source: SafSource, reason: String, scope: SafScope, sessionId: String?,
-    ): SafRoot? {
-        val path = Workspace.pickedDir(context, uri)?.dir?.path ?: return null
-        if (registry.platformUngrantable(path)) return null
-        return grant(uri, source, reason, scope = scope, sessionId = sessionId)
     }
 
     private fun persist() {

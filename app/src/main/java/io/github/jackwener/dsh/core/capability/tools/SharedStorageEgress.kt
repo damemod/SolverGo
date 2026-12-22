@@ -1,7 +1,6 @@
 package io.github.jackwener.dsh.core.capability.tools
 
 import io.github.jackwener.dsh.core.engine.RpcJson
-import io.github.jackwener.dsh.core.session.ScopeKey
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -21,7 +20,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * confirmation is cheaper than letting data leave unasked.
  */
 object SharedStorageEgress {
-    val WRITE_TOOLS: Set<String> = ScopeKey.WRITE_TOOLS
+    val WRITE_TOOLS = setOf("file_write", "file_move", "file_mkdir", "archive_extract")
 
     /**
      * [argsJson] is the recorded call arguments; [externalRoot] is Environment.getExternalStorageDirectory().path.
@@ -33,6 +32,12 @@ object SharedStorageEgress {
         val targets = parseTargets(tool, argsJson, externalRoot) ?: return true // unparseable -> ask
         if (targets.isEmpty() || targets.any { it.isBlank() }) return true
         return targets.any { raw -> !PrivateStorage.isPrivate(canonicalize(raw, externalRoot)) }
+    }
+
+    /** Real target paths for a write tool, or null when arguments are unparseable/unknown. */
+    fun targets(tool: String, args: String?, externalRoot: String): List<String>? {
+        if (args.isNullOrBlank()) return null
+        return parseTargets(tool, args, externalRoot)
     }
 
     /** Real parameter names of each write tool, mirroring FileTools. Unknown tool -> null. */

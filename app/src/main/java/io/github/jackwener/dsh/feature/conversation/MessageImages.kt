@@ -43,16 +43,24 @@ fun AssistantText(b: Block.Text, selectable: Boolean) {
 }
 
 /**
- * In-flight assistant text streamed before the durable `assistant/message` lands. Plain text
- * on purpose: markdown splitting and image resolution over the whole growing prefix on every
- * delta are quadratic and stall the stream; the settled reply renders through [AssistantText].
+ * In-flight assistant text streamed before the durable `assistant/message` lands. Rendered with
+ * the same markdown path as a settled reply, keyed on the text so a delta only recomposes the
+ * answer section; when the durable block arrives SessionStore clears the draft and this unmounts.
  * [reasoning] is shown only while no answer text is available (thinking preview).
  */
 @Composable
-fun LiveAssistantText(draft: LiveDraft) {
+fun LiveAssistantText(draft: LiveDraft, selectable: Boolean = false) {
     val visible = draft.text.ifBlank { null }
     if (visible != null) {
-        Text(visible, style = DshType.s14m.copy(lineHeight = DshType.base16.lineHeight), color = Dsh.colors.labelPrimary)
+        val parts = remember(visible) { MarkdownImages.split(visible) }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            parts.forEach { p ->
+                when (p) {
+                    is ReplyPart.Markdown -> if (selectable) SelectionContainer { DshMarkdown(p.text) } else DshMarkdown(p.text)
+                    is ReplyPart.Images -> LinkedImages(p.images)
+                }
+            }
+        }
     } else if (draft.reasoning.isNotBlank()) {
         Text(draft.reasoning.trim(), style = DshType.xs13, color = Dsh.colors.labelTertiary)
     }
