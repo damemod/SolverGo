@@ -258,12 +258,6 @@ class CapabilityHub @Inject constructor(
         }
     }
 
-    private companion object {
-        const val QUARANTINE_METHOD = "android/quarantine/sanitize"
-        const val QUARANTINE_MAX_CHARS = 12_000
-        const val QUARANTINE_TIMEOUT_MS = 25_000L
-    }
-
     private suspend fun dispatch(params: JsonObject, viaEngine: Boolean): ToolResult {
         val name = params["tool"]?.jsonPrimitive?.contentOrNull ?: return ToolResult.error("invalid_args", "missing tool")
         val sessionId = params["sessionId"]?.jsonPrimitive?.contentOrNull ?: ""
@@ -453,6 +447,9 @@ class CapabilityHub @Inject constructor(
 
     companion object {
         private const val TAG = "CapabilityHub"
+        private const val QUARANTINE_METHOD = "android/quarantine/sanitize"
+        private const val QUARANTINE_MAX_CHARS = 12_000
+        private const val QUARANTINE_TIMEOUT_MS = 25_000L
         /** Tools whose image result is shown as a Media card. */
         private val MEDIA_TOOLS = setOf("screen_capture", "browser_screenshot")
 
