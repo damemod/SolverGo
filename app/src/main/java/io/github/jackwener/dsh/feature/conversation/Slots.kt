@@ -97,6 +97,21 @@ private fun AttentionCard(strip: String, answered: Boolean, body: @Composable Co
     }
 }
 
+/** Approval argument preview: bounded preview, explicit expand/collapse, single source of the shown text. */
+@Composable
+private fun ApprovalArguments(fullArgs: String?, expanded: Boolean, onToggle: () -> Unit) {
+    if (fullArgs.isNullOrBlank()) return
+    val c = Dsh.colors
+    if (fullArgs.length > 1500) {
+        Text(stringResource(if (expanded) R.string.approval_args_collapse else R.string.approval_args_expand),
+            style = DshType.xs13m, color = c.labelSecondary, modifier = Modifier.pressable(onToggle))
+    }
+    val text = if (expanded) fullArgs else fullArgs.take(1500)
+    if (expanded) Box(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+        Text(text, style = DshType.mono13, color = c.labelTertiary)
+    } else Text(text, style = DshType.mono13, color = c.labelTertiary)
+}
+
 /** dsh ApprovalCard — replaces the composer: 拒绝 / 允许一次 / 始终允许. */
 @Composable
 fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
@@ -122,17 +137,7 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
             else if (a.risk == Risk.sensitive) Tag(stringResource(R.string.risk_sensitive), Tone.Warn)
         }
         if (!summary.isNullOrBlank()) Text(summary, style = DshType.xs13, color = c.labelSecondary)
-        if (!fullArgs.isNullOrBlank()) {
-            if (fullArgs.length > 1500) {
-                Text(stringResource(if (expanded) R.string.approval_args_collapse else R.string.approval_args_expand),
-                    style = DshType.xs13m, color = c.labelSecondary,
-                    modifier = Modifier.pressable { expanded = !expanded })
-            }
-            val argText = if (expanded) fullArgs else fullArgs.take(1500)
-            if (expanded) Box(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
-                Text(argText, style = DshType.mono13, color = c.labelTertiary)
-            } else Text(argText, style = DshType.mono13, color = c.labelTertiary)
-        }
+        ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
         // say what "始终允许" would cover here, so the grant is never a blind whole-tool switch.
         a.scope?.let { scope ->
             val label = if (scope.resource == io.github.jackwener.dsh.core.session.ScopeKey.ANY)

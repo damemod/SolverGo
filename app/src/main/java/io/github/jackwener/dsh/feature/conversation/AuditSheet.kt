@@ -54,6 +54,16 @@ internal fun filterAudit(audit: List<AuditEntry>, filter: AuditFilter): List<Aud
     AuditFilter.Execution -> audit.filter { it.stage == ApprovalAudit.STAGE_EXECUTE }
 }
 
+@Composable
+private fun AuditFilterRow(filter: AuditFilter, onSelect: (AuditFilter) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterPill(stringResource(R.string.audit_filter_all), filter == AuditFilter.All) { onSelect(AuditFilter.All) }
+        FilterPill(stringResource(R.string.audit_filter_allowed), filter == AuditFilter.Allowed) { onSelect(AuditFilter.Allowed) }
+        FilterPill(stringResource(R.string.audit_filter_rejected), filter == AuditFilter.Rejected) { onSelect(AuditFilter.Rejected) }
+        FilterPill(stringResource(R.string.audit_filter_execution), filter == AuditFilter.Execution) { onSelect(AuditFilter.Execution) }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AuditSheet(audit: List<AuditEntry>, onDismiss: () -> Unit) {
@@ -67,12 +77,7 @@ fun AuditSheet(audit: List<AuditEntry>, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.audit_sheet_title), style = DshType.s14m, color = c.labelPrimary)
             var filter by remember { mutableStateOf(AuditFilter.All) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterPill(stringResource(R.string.audit_filter_all), filter == AuditFilter.All) { filter = AuditFilter.All }
-                FilterPill(stringResource(R.string.audit_filter_allowed), filter == AuditFilter.Allowed) { filter = AuditFilter.Allowed }
-                FilterPill(stringResource(R.string.audit_filter_rejected), filter == AuditFilter.Rejected) { filter = AuditFilter.Rejected }
-                FilterPill(stringResource(R.string.audit_filter_execution), filter == AuditFilter.Execution) { filter = AuditFilter.Execution }
-            }
+            AuditFilterRow(filter) { filter = it }
             val shown = remember(audit, filter) { filterAudit(audit, filter) }
             if (shown.isEmpty()) {
                 Text(stringResource(if (audit.isEmpty()) R.string.audit_empty else R.string.audit_filter_empty),
