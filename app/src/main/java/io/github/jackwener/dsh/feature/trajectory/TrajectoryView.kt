@@ -1,6 +1,7 @@
 package io.github.jackwener.dsh.feature.trajectory
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -138,19 +140,21 @@ fun TrajectoryView(vm: ConversationController) {
             }
         }
         HDivider(Modifier.padding(top = 6.dp))
-        LazyColumn(Modifier.weight(1f).tailFollowGuard(follow), state = list, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp)) {
-            if (hasMore) item(key = "more") {
-                Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                    DButton(stringResource(R.string.traj_load_earlier), { shownTurns += PAGE_TURNS }, variant = BtnVariant.Outline, size = BtnSize.Sm)
+        CompositionLocalProvider(LocalOverscrollFactory provides null) {
+            LazyColumn(Modifier.weight(1f).tailFollowGuard(follow), state = list, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp)) {
+                if (hasMore) item(key = "more") {
+                    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                        DButton(stringResource(R.string.traj_load_earlier), { shownTurns += PAGE_TURNS }, variant = BtnVariant.Outline, size = BtnSize.Sm)
+                    }
                 }
-            }
-            items(rows, key = { it.key }) { r ->
-                when (r) {
-                    is TurnRow -> TurnHeaderRow(r.turn, collapsed[r.turn.key] == true) { collapsed[r.turn.key] = !(collapsed[r.turn.key] ?: false) }
-                    is RecRow -> RecordRow(r.rec, r.turn) { inspecting = r.rec }
+                items(rows, key = { it.key }) { r ->
+                    when (r) {
+                        is TurnRow -> TurnHeaderRow(r.turn, collapsed[r.turn.key] == true) { collapsed[r.turn.key] = !(collapsed[r.turn.key] ?: false) }
+                        is RecRow -> RecordRow(r.rec, r.turn) { inspecting = r.rec }
+                    }
                 }
+                if (t.records.isEmpty()) item { Text(stringResource(R.string.traj_empty), Modifier.padding(24.dp), style = DshType.xs13, color = c.labelTertiary) }
             }
-            if (t.records.isEmpty()) item { Text(stringResource(R.string.traj_empty), Modifier.padding(24.dp), style = DshType.xs13, color = c.labelTertiary) }
         }
     }
     inspecting?.let { rec -> Inspector(rec, live.sessionId, remote = live.hostId != null) { inspecting = null } }

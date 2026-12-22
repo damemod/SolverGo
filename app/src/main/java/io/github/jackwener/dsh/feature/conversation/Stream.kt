@@ -3,6 +3,7 @@ package io.github.jackwener.dsh.feature.conversation
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -200,7 +201,14 @@ fun ChatStream(
     val cardHost = cards ?: remember(live.sessionId, live.hostId) {
         CardHost(live.sessionId, live.hostId != null, ask = null, openAutomation = null, canUndo = { false }, undo = { io.github.jackwener.dsh.core.capability.UndoLedger.Outcome.Gone })
     }
-    CompositionLocalProvider(LocalImageScope provides imageScope, LocalCardHost provides cardHost) { Box(modifier) {
+    // Android EdgeEffect's rebound animation absorbs follow-up gestures for a fixed duration
+    // after a bottom over-scroll; disabling overscroll removes that lock without any timers or
+    // scroll-state feedback in TailFollow.
+    CompositionLocalProvider(
+        LocalImageScope provides imageScope,
+        LocalCardHost provides cardHost,
+        LocalOverscrollFactory provides null,
+    ) { Box(modifier) {
         LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow),
             state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
