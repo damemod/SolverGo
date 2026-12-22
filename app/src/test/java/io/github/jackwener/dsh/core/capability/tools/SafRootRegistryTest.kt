@@ -91,14 +91,14 @@ class SafRootRegistryTest {
         assertTrue(!r.selectionCovers("Download/new", "/storage/emulated/0"))
         assertTrue(!r.selectionCovers("Download/new", "/storage/emulated"))
         assertTrue(!r.selectionCovers("Download/new", "/storage/emulated/0/Download"))
-        assertTrue(r.selectionCovers("Download/new", "/storage/emulated/0/Download/sub"))
+        assertTrue(r.selectionCovers("Download/sub/new", "/storage/emulated/0/Download/sub"))
         assertTrue(r.selectionCovers("Documents/a.txt", "/storage/emulated/0/Documents"))
         // Every user's own external root is used verbatim, with no hardcoded user id.
         for (user in listOf(0, 10, 11, 99)) {
             val multi = SafRootRegistry("/storage/emulated/$user")
             assertTrue(!multi.selectionCovers("Download/new", "/storage/emulated/$user"))
             assertTrue(!multi.selectionCovers("Download/new", "/storage/emulated/$user/Download"))
-            assertTrue(multi.selectionCovers("Download/new", "/storage/emulated/$user/Download/sub"))
+            assertTrue(multi.selectionCovers("Download/sub/new", "/storage/emulated/$user/Download/sub"))
         }
     }
 

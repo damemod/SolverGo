@@ -46,7 +46,7 @@ class SafRootRegistry(private val externalRoot: String) {
     fun platformUngrantable(path: String): Boolean {
         val n = canonical(path).trimEnd('/').lowercase()
         val root = externalRoot.trimEnd('/').lowercase()
-        return n == root || n == "$root/download"
+        return n == "/" || n == root || root.startsWith("$n/") || n == "$root/download"
     }
 
     /**
