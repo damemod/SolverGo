@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
@@ -153,33 +151,14 @@ fun ChatStream(
     val atBottom by remember { derivedStateOf { !listState.canScrollForward } }
     // One stream shown for another conversation (the quick panel): its latest.
     var shown by rememberSaveable { mutableStateOf(live.sessionId) }
-    LaunchedEffect(atBottom) { if (atBottom) tailFollow.onAtBottom() }
     LaunchedEffect(live.sessionId) { if (shown != live.sessionId) { shown = live.sessionId; tailFollow.onSessionChanged() } }
-    // A drag stops following; where the scroll comes to rest (after any fling) decides.
-    LaunchedEffect(listState) {
-        var dragged = false
-        launch { listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) { dragged = true; tailFollow.stopFollowing() } } }
-        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling && dragged) {
-                dragged = false
-                tailFollow.onScrollSettled(!listState.canScrollForward)
-            }
-        }
+    // One pin per content revision, never driven by scroll state. requestScrollToItem
+    // is applied during layout with the index clamped to the newest item, so it holds
+    // no coroutine and cancels nothing mid-gesture; a pointer down stops following
+    // synchronously in tailFollowGuard before the next content revision arrives.
+    LaunchedEffect(tailFollow.following, live.events.size, live.liveDraft?.chunks ?: -1, live.steers.size, listState) {
+        if (tailFollow.following) listState.requestScrollToItem(Int.MAX_VALUE / 2, Int.MAX_VALUE / 2)
     }
-    // A new turn / steer clears the hold; streaming and the turn's end deliberately do not (see TailFollow).
-    LaunchedEffect(conv.turns.size, conv.turns.lastOrNull()?.key, live.steers.size) { tailFollow.onNewTurn() }
-    // Keep the tail in view while following, whatever made the content grow. The synchronous finger
-    // guard lives in TailFollow.pin — a State write here would only be visible on the next frame.
-    LaunchedEffect(listState) {
-        snapshotFlow { tailFollow.shouldPin(listState.isScrollInProgress, listState.canScrollForward) }.collect { pin ->
-            tailFollow.pin(scope, pin, isScrolling = { listState.isScrollInProgress }) {
-                listState.layoutInfo.totalItemsCount.takeIf { it > 0 }?.let { listState.scrollToItem(it - 1, Int.MAX_VALUE / 2) }
-            }
-        }
-    }
-    // Cancel any in-flight tail scroll when this composable leaves, so a detached Job cannot scroll a
-    // stale list state.
-    DisposableEffect(Unit) { onDispose { tailFollow.cancelScroll() } }
 
     // A1: an opened search hit scrolls its turn into view. Stop tail following first — otherwise the
     // pin effect above pulls the viewport straight back down. This effect is declared after
@@ -208,7 +187,7 @@ fun ChatStream(
         CardHost(live.sessionId, live.hostId != null, ask = null, openAutomation = null, canUndo = { false }, undo = { io.github.jackwener.dsh.core.capability.UndoLedger.Outcome.Gone })
     }
     CompositionLocalProvider(LocalImageScope provides imageScope, LocalCardHost provides cardHost) { Box(modifier) {
-        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, holdOnTap = true),
+        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow),
             state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
             // Forking needs the conversation at rest (no turn running, no fork being made).
@@ -227,14 +206,14 @@ fun ChatStream(
             }
         }
         // A hold stops following as much as a drag does: the way back is offered either way.
-        AnimatedVisibility(tailFollow.detached && !atBottom, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp), enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(!tailFollow.following && !atBottom, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp), enter = fadeIn(), exit = fadeOut()) {
             val c = Dsh.colors
             Box(Modifier.size(34.dp).elevated(CircleShape, c.borderL2).clip(CircleShape).background(c.floating)
                 .pressable({
-                    tailFollow.onBackToBottom()
                     scope.launch {
                         val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
                         listState.animateScrollToItem(target, Int.MAX_VALUE / 2)
+                        tailFollow.onBackToBottom()
                     }
                 }, CircleShape),
                 contentAlignment = Alignment.Center) {
@@ -285,6 +264,12 @@ private fun TurnView(
         turn.reply?.let { reply ->
             Spacer(Modifier.height(12.dp))
             AssistantText(reply, selectable = true)
+        }
+        // While the run streams, show the provider deltas immediately in the last turn. The durable
+        // assistant/message replaces this block on settlement (SessionStore clears liveDraft).
+        if (isLast && running && live.liveDraft?.visible == true && turn.reply == null) {
+            Spacer(Modifier.height(12.dp))
+            LiveAssistantText(live.liveDraft)
         }
         if (outcomes.isNotEmpty()) TurnResults(outcomes, turnEnd)
         val end = turn.endReason

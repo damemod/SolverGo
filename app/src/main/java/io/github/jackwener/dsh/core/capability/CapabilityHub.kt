@@ -339,8 +339,21 @@ class CapabilityHub @Inject constructor(
                             "The folder is still not granted after two attempts. Ask the user to grant it in DSH → Settings → Storage access.")
                         continue
                     }
-                    val scope = call.waitFor("grant folder '${e.path}'") {
-                        sessions.get().requestStorageGrant(sessionId, name, e.path)
+                    val wanted = sessions.get().grantableStoragePath(e.path)
+                    if (wanted == null) {
+                        val protectedRoot = sessions.get().protectedStorageRoot(e.path)
+                        val code = if (protectedRoot)
+                            io.github.jackwener.dsh.core.capability.tools.SafDenial.NOT_GRANTABLE
+                        else io.github.jackwener.dsh.core.capability.tools.SafDenial.NO_GRANTABLE_PARENT
+                        result = ToolResult.error(code,
+                            if (protectedRoot) "Path '${e.path}' is a protected storage root; " +
+                                "ask the user to grant an existing subfolder outside it, or work inside a granted root."
+                            else "Path '${e.path}' has no existing grantable parent; " +
+                                "ask the user to create and grant an existing subfolder, then retry inside it.")
+                        continue
+                    }
+                    val scope = call.waitFor("grant folder '$wanted'") {
+                        sessions.get().requestStorageGrant(sessionId, name, wanted)
                     }
                     if (scope == null) {
                         result = ToolResult.error(e.code, "The user declined the storage grant; continue without this path or explain what is needed.")

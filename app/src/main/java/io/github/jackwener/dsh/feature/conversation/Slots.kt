@@ -157,8 +157,9 @@ private fun StorageGrantCard(p: PendingPermission, onGrant: (io.github.jackwener
     /** 记录用户选中的档：选择器返回后才知道用哪个 scope 兑现。null 档 = 用户先点了档但还没选目录。 */
     var pendingScope by remember(p.requestKey) { mutableStateOf<io.github.jackwener.dsh.core.capability.tools.SafScope?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) { answered = true; onGrant(pendingScope, uri) }
-        else pendingScope = null // 取消选择：留在卡上，允许重选
+        answered = true
+        // OpenDocumentTree returns one result per launch; null means the user cancelled.
+        onGrant(pendingScope, uri)
     }
     fun decline() { answered = true; onGrant(null, null) }
     AttentionCard(stringResource(R.string.saf_grant_strip), answered, body = {

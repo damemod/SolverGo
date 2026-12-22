@@ -61,6 +61,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
+/** Durable log projection key; live stream deltas attach in O(1) without re-projecting the log. */
+private data class LiveProjectionKey(val sessionId: String, val events: Int, val running: Boolean)
+
 /** Which representation of the session the top-bar toggle shows. */
 enum class SessionView { Chat, Trajectory }
 
@@ -116,9 +119,10 @@ open class ConversationController(
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val conversation: StateFlow<Conversation> = live
-        .distinctUntilChangedBy { Triple(it.sessionId, it.events.size, it.running) }
+        .distinctUntilChangedBy { LiveProjectionKey(it.sessionId, it.events.size, it.running) }
         .conflate()
         .map { Projector.conversation(it.events, it.running) }
+        .combine(live.map { it.liveDraft }.distinctUntilChanged()) { base, draft -> Projector.withLive(base, draft) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, Conversation())
 

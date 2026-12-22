@@ -74,6 +74,62 @@ class SafRootRegistryTest {
         assertTrue(r.active(1600L).isEmpty())
     }
 
+    @Test fun `grantableParent resolves the nearest existing grantable directory`() {
+        val r = registry()
+        val existing = setOf("/storage/emulated/0", "/storage/emulated/0/Documents", "/storage/emulated/0/Download/sub")
+        val exists: (String) -> Boolean = { it in existing }
+        assertEquals("/storage/emulated/0/Download/sub", r.grantableParent("Download/sub/new.txt", exists))
+        assertEquals("/storage/emulated/0/Documents", r.grantableParent("Documents/a.txt", exists))
+        // The public root and Download root are never returned as a requestable directory.
+        assertNull(r.grantableParent("Download/a.txt", exists))
+        assertNull(r.grantableParent("new.txt", exists))
+    }
+
+    @Test fun `public root and its ancestors are never valid covering selections`() {
+        val r = registry()
+        assertTrue(!r.selectionCovers("Download/new", "/"))
+        assertTrue(!r.selectionCovers("Download/new", "/storage/emulated/0"))
+        assertTrue(!r.selectionCovers("Download/new", "/storage/emulated"))
+        assertTrue(!r.selectionCovers("Download/new", "/storage/emulated/0/Download"))
+        assertTrue(r.selectionCovers("Download/sub/new", "/storage/emulated/0/Download/sub"))
+        assertTrue(r.selectionCovers("Documents/a.txt", "/storage/emulated/0/Documents"))
+        // Every user's own external root is used verbatim, with no hardcoded user id.
+        for (user in listOf(0, 10, 11, 99)) {
+            val multi = SafRootRegistry("/storage/emulated/$user")
+            assertTrue(!multi.selectionCovers("Download/new", "/storage/emulated/$user"))
+            assertTrue(!multi.selectionCovers("Download/new", "/storage/emulated/$user/Download"))
+            assertTrue(multi.selectionCovers("Download/sub/new", "/storage/emulated/$user/Download/sub"))
+        }
+    }
+
+    @Test fun `only the public root and Download root are platform-ungrantable`() {
+        val r = registry()
+        assertEquals(SafDenial.NOT_GRANTABLE, (r.decide("Download", 2000L) as SafDecision.Denied).code)
+        assertEquals(SafDenial.NOT_GRANTABLE, (r.decide("/", 2000L) as SafDecision.Denied).code)
+        for (user in listOf(10, 11, 99)) {
+            val multi = SafRootRegistry("/storage/emulated/$user")
+            assertEquals(SafDenial.NOT_GRANTABLE, (multi.decide("Download", 2000L) as SafDecision.Denied).code)
+            assertEquals(SafDenial.NOT_GRANTED, (multi.decide("Documents/a.txt", 2000L) as SafDecision.Denied).code)
+        }
+        // Ordinary directories and Download children ask for a grant, not a platform error.
+        assertEquals(SafDenial.NOT_GRANTED, (r.decide("Documents/a.txt", 2000L) as SafDecision.Denied).code)
+        assertEquals(SafDenial.NOT_GRANTED, (r.decide("/sdcard/Download/a.txt", 2000L) as SafDecision.Denied).code)
+        r.grant("content://x/sub", "/sdcard/Download/sub", SafSource.Request, "jit", 1000L)
+        assertTrue(r.decide("/sdcard/Download/sub/a.txt", 2000L) is SafDecision.Allowed)
+    }
+
+    @Test fun `a Download subfolder remains usable and creating inside it does not ask for the forbidden root`() {
+        val r = registry()
+        val sub = r.grant("content://x/download-sub", "/sdcard/Download/project", SafSource.Request, "jit", 1000L)
+        assertEquals("content://x/download-sub", sub.uri)
+        // A path under an explicitly granted Download subfolder is allowed, including a new child.
+        assertTrue(r.decide("/sdcard/Download/project/new/note.txt", 2000L) is SafDecision.Allowed)
+        // A raw Download root is never accepted as a covering selection.
+        assertTrue(!r.selectionCovers("/sdcard/Download/project/new", "/sdcard/Download"))
+        // But selecting the real subfolder covers the same target.
+        assertTrue(r.selectionCovers("/sdcard/Download/project/new", "/sdcard/Download/project"))
+    }
+
     @Test fun `a permanent root has no expiry`() {
         val r = registry()
         val granted = r.grantSd("Work")

@@ -537,6 +537,70 @@ export function apply(ctx, config = {}) {
     const usage = usageOf(event)
     if (usage !== undefined) meter(rootOfSession(ctx, session), usage, session.requestHeader?.()?.config?.model)
   })
+  // ── live assistant deltas (SDK extension, patch 10) ────────────────────────
+  // dsh publishes each model delta on the process-local agent/assistant-stream
+  // event (dsh-agent-loop) but its SDK server only forwards durable session.event
+  // frames. Without this bridge the app only receives the final assistant/message,
+  // so third-party models appear frozen for the whole request and then dump the
+  // full reply at turn end. Keep the full stream on the wire, but coalesce text /
+  // reasoning fragments every 80 ms so a fast provider cannot flood the UI; every
+  // start/chunk/end frame still has the exact shape the Web client consumes.
+  const liveFrames = new Map()
+  const LIVE_WINDOW_MS = 80
+  const LIVE_MAX_CHUNKS = 64
+  const notifyLive = (sessionId, frame) => {
+    try { ctx.emit('sdk-extensions/notify', 'assistant/live-chunk', { sessionId, frame }) } catch {}
+  }
+  const flushLive = (sessionId) => {
+    const entry = liveFrames.get(sessionId)
+    if (entry === undefined) return
+    const chunks = entry.chunks.splice(0)
+    if (chunks.length === 0) return
+    // Merge adjacent text/reasoning deltas regardless of their raw frame indices (dsh
+    // assigns a strictly increasing index to every raw frame, so equality never holds).
+    // Keep the FIRST frame's index: the app dedups only index <= lastIndex, so gaps are
+    // fine and no delta is lost or duplicated. Tool-call deltas stay separate.
+    const merged = []
+    for (const chunk of chunks) {
+      const prev = merged[merged.length - 1]
+      if (prev !== undefined && prev.chunk.type === chunk.chunk.type &&
+          (chunk.chunk.type === 'text-delta' || chunk.chunk.type === 'reasoning-delta')) {
+        prev.chunk = { ...prev.chunk, text: (prev.chunk.text ?? '') + (chunk.chunk.text ?? '') }
+      } else merged.push({ ...chunk, chunk: { ...chunk.chunk } })
+    }
+    for (const frame of merged) notifyLive(sessionId, frame)
+  }
+  ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+    if (agent === undefined || frame === undefined || typeof frame.attemptId !== 'string') return
+    const sessionId = String(agent.session.id)
+    const entry = liveFrames.get(sessionId) ?? { timer: undefined, chunks: [] }
+    liveFrames.set(sessionId, entry)
+    const now = Date.now()
+    if (frame.type === 'start') {
+      if (entry.timer !== undefined) { clearTimeout(entry.timer); entry.timer = undefined }
+      entry.chunks.length = 0
+      notifyLive(sessionId, frame)
+      return
+    }
+    if (frame.type === 'end') {
+      if (entry.timer !== undefined) { clearTimeout(entry.timer); entry.timer = undefined }
+      flushLive(sessionId)
+      notifyLive(sessionId, frame)
+      liveFrames.delete(sessionId)
+      return
+    }
+    if (frame.type !== 'chunk' || frame.chunk === undefined) return
+    entry.chunks.push({ type: 'chunk', attemptId: frame.attemptId, turn: frame.turn, step: frame.step, index: frame.index, time: frame.time ?? now, chunk: frame.chunk })
+    if (entry.timer === undefined) {
+      entry.timer = setTimeout(() => { entry.timer = undefined; flushLive(sessionId) }, LIVE_WINDOW_MS)
+      entry.timer.unref?.()
+    }
+    if (entry.chunks.length >= LIVE_MAX_CHUNKS) {
+      clearTimeout(entry.timer)
+      entry.timer = undefined
+      flushLive(sessionId)
+    }
+  })
   // ── 3b. App 经验库: routes and post-turn reflection (experience.js) ──────────
   setupExperience(ctx, { bridge, rootOf: agent => rootSessionId(ctx, agent), meter, withinBudget: root => overBudget(root) === undefined, log })
   // ── 5b. Read-before-edit survives engine restarts (observations.js, #76) ──

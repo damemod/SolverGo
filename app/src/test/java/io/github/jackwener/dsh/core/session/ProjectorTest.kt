@@ -207,4 +207,26 @@ class ProjectorTest {
             emptyList(), running = false).turns.single { it.number == 1 }
         assertEquals(3000L, noToken.firstOutputMs)
     }
+
+    @Test fun `live draft appends streamed deltas and is shown only on an open turn`() {
+        val draft = LiveDraft("a:1")
+            .append(RpcJson.parseToJsonElement("""{"type":"text-delta","index":0,"text":"hel"}""") as JsonObject, 0, 1200)
+            .append(RpcJson.parseToJsonElement("""{"type":"text-delta","index":1,"text":"lo"}""") as JsonObject, 1, 1300)
+        assertEquals("hello", draft.text)
+        assertTrue(draft.visible)
+        val open = listOf(ev(0, "turn/start", """{"turn":1}"""), ev(1, "user/message", """{"content":[{"type":"text","text":"hi"}],"source":{"kind":"user"}}"""))
+        assertEquals("hello", Projector.conversation(open, running = true, live = draft).live?.text)
+        // A closed/stale log must not show the transient preview.
+        assertNull(Projector.conversation(emptyList(), running = true, live = draft).live)
+    }
+
+    @Test fun `an expired live draft is not shown after the turn settles`() {
+        val draft = LiveDraft("a:1").append(RpcJson.parseToJsonElement("""{"type":"text-delta","index":0,"text":"x"}""") as JsonObject, 0, 1200)
+        val closed = listOf(
+            ev(0, "turn/start", """{"turn":1}"""),
+            ev(1, "user/message", """{"content":[{"type":"text","text":"hi"}],"source":{"kind":"user"}}"""),
+            ev(2, "turn/end", """{"turn":1,"reason":{"kind":"completed"}}"""),
+        )
+        assertNull(Projector.conversation(closed, running = false, live = draft).live)
+    }
 }

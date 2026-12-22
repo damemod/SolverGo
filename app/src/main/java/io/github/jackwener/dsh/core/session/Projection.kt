@@ -358,6 +358,8 @@ data class Conversation(
     val cwd: String? = null,
     /** Local approval-ledger records for this session (M4/A-2), oldest first; never sent to the model. */
     val audit: List<AuditEntry> = emptyList(),
+    /** In-flight assistant preview (never persisted; null after settlement). */
+    val live: LiveDraft? = null,
 ) {
     val isEmpty get() = turns.isEmpty()
     fun tool(callId: String): Block.Tool? = turns.asSequence().flatMap { it.blocks }.filterIsInstance<Block.Tool>().firstOrNull { it.callId == callId }
@@ -409,7 +411,7 @@ object Projector {
         fun build() = Turn(key, number, user, blocks.toList(), start, end, status, error, usage, outcome, todos)
     }
 
-    fun conversation(events: List<LoggedEvent>, running: Boolean): Conversation {
+    fun conversation(events: List<LoggedEvent>, running: Boolean, live: LiveDraft? = null): Conversation {
         val turns = mutableListOf<TurnB>()
         var todos: List<TodoItem>? = null
         var context = 0L
@@ -617,7 +619,14 @@ object Projector {
         if (!running) open()?.let { t -> close(t, events.lastOrNull()?.time ?: t.start, TurnStatus.Stopped) }
         turns += pendingCommands
         turns.forEach { t -> t.blocks.replaceAll { b -> if (b is Block.Tool) withCard(b, cards, undone) else b } }
-        return Conversation(turns.map { it.build() }, todos, context, total, cwd, audit.toList())
+        return withLive(Conversation(turns.map { it.build() }, todos, context, total, cwd, audit.toList()), live)
+    }
+
+    /** O(1) attachment of the transient live preview to an already projected conversation. */
+    fun withLive(base: Conversation, live: LiveDraft?): Conversation {
+        val last = base.turns.lastOrNull()
+        val draft = live?.takeIf { it.visible && last != null && last.endTime == null }
+        return if (base.live == draft) base else base.copy(live = draft)
     }
 
     /**

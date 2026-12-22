@@ -127,7 +127,7 @@ class SessionStore @Inject constructor(
     private val permissions = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     /** SAF JIT 授权卡：会话被拒路径 → 用户选中的 scope（null=拒绝）。与 permissions 分离，回答类型不同。 */
     private val storageGrants = ConcurrentHashMap<String, CompletableDeferred<io.github.jackwener.dsh.core.capability.tools.SafScope?>>()
-    /** key → (sessionId, 被拒路径)；授权兑现时据此登记根。 */
+    /** key → (sessionId, 授权卡要求目录)；授权兑现时据此登记根。 */
     private val storageGrantCtx = ConcurrentHashMap<String, Pair<String, String>>()
     private val takeovers = ConcurrentHashMap<String, CompletableDeferred<TakeoverAnswer>>()
     /**
@@ -1232,6 +1232,25 @@ class SessionStore @Inject constructor(
         val sessionId = params.s("sessionId") ?: return
         if (sessionId in deletedIds) return
         when (method) {
+            "assistant/live-chunk" -> {
+                // Transient preview of the running model attempt (plugin-guard bridges dsh's
+                // agent/assistant-stream). Never logged; cleared when the durable settlement arrives.
+                if (gen <= source.retiredGeneration) return
+                val frame = params.o("frame") ?: return
+                val attemptId = frame.s("attemptId") ?: return
+                val kind = frame.s("type") ?: return
+                when (kind) {
+                    "start" -> mutate(sessionId) { it.copy(liveDraft = LiveDraft(attemptId)) }
+                    "chunk" -> {
+                        val chunk = frame.o("chunk") ?: return
+                        mutate(sessionId) { s ->
+                            val d = s.liveDraft?.takeIf { it.attemptId == attemptId } ?: LiveDraft(attemptId)
+                            s.copy(liveDraft = d.append(chunk, frame.i("index") ?: 0, frame.l("time") ?: System.currentTimeMillis()))
+                        }
+                    }
+                    "end" -> mutate(sessionId) { s -> s.copy(liveDraft = s.liveDraft?.takeIf { it.attemptId == attemptId }?.markEnded()) }
+                }
+            }
             "session.event" -> {
                 val event = params.o("event") ?: return
                 val type = event.s("type") ?: return
@@ -1250,7 +1269,10 @@ class SessionStore @Inject constructor(
                     indexEvent(sessionId, seq, type, data)
                 } else if (source.androidExtensions) noteBackgroundSession(sessionId)
                 val logged = LoggedEvent(seq, type, time, data)
-                mutate(sessionId) { s -> if (s.events.any { it.seq == seq }) s else s.copy(events = s.events + logged).withLogged(logged) }
+                mutate(sessionId) { s ->
+                    val next = if (s.events.any { it.seq == seq }) s else s.copy(events = s.events + logged).withLogged(logged)
+                    if (type in LIVE_DRAFT_CLEARS) next.copy(liveDraft = null) else next
+                }
                 if (type == "session/title") data.s("title")?.let { onEngineTitle(sessionId, it) }
                 if (type == "assistant/message" || type == "assistant/attempt") recordUsage(data)
             }
@@ -1261,7 +1283,7 @@ class SessionStore @Inject constructor(
                 // A repeated idle while the session waits for the network must not end (or re-arm) the wait.
                 if (!running && flowOf(sessionId).value.waitingForNetwork) return
                 dao.setRunning(sessionId, running)
-                mutate(sessionId) { it.copy(running = running, startingEngine = false, runStartedAt = if (running) (it.runStartedAt ?: System.currentTimeMillis()) else null) }
+                mutate(sessionId) { it.copy(running = running, startingEngine = false, runStartedAt = if (running) (it.runStartedAt ?: System.currentTimeMillis()) else null, liveDraft = if (running) it.liveDraft else null) }
                 if (!running) onTurnFinished(sessionId)
             }
         }
@@ -1502,10 +1524,9 @@ class SessionStore @Inject constructor(
     private fun isOutward(tool: String, args: String?): Boolean {
         if (tool in OUTWARD_TOOLS) return true
         // Writes into shared storage are readable by other apps: data leaving the app's own sandbox.
-        // Conservative string check over the recorded call arguments — a false positive only costs
-        // one extra confirmation, while a miss would let data leave without asking at all.
         // Resolve each tool's real target paths (relative paths included) and classify them;
         // a mixed call with any shared-storage target is outward even if another target is private.
+        // Repeated approvals are suppressed by sessionGrants, not by mislabelling outward egress.
         if (tool in SHARED_STORAGE_WRITE_TOOLS) {
             return io.github.jackwener.dsh.core.capability.tools.SharedStorageEgress.isOutward(
                 tool, args, Environment.getExternalStorageDirectory().path)
@@ -1627,20 +1648,27 @@ class SessionStore @Inject constructor(
 
     fun answerPermission(requestKey: String, granted: Boolean) { permissions[requestKey]?.complete(granted) }
 
+    /** 请求目标本身是否为平台不可授予的受保护根（区分于「找不到可授权父目录」）。 */
+    fun protectedStorageRoot(path: String): Boolean = safRootsStore.get().registry.platformUngrantable(path)
+
+    /** 目标路径最近存在且平台允许授予的目录；null = 无法经 SAF 授权，不弹无效卡片。 */
+    fun grantableStoragePath(path: String): String? =
+        safRootsStore.get().registry.grantableParent(path) { runCatching { java.io.File(it).isDirectory }.getOrDefault(false) }
+
     /**
-     * 工具命中 `saf_not_granted` 时的 JIT 授权卡：在 composer slot 挂一张三档授权卡，
-     * 挂起当前调用直到用户选 本轮/本会话/全局（返回对应 [SafScope]）或拒绝（null）。
+     * 工具命中 `saf_not_granted` 时的 JIT 授权卡：[wanted] 已由 [grantableStoragePath]
+     * 解析为真实存在且可授予的目录；挂起当前调用直到用户选 本轮/本会话/全局或拒绝（null）。
      */
-    suspend fun requestStorageGrant(sessionId: String, toolName: String, path: String): io.github.jackwener.dsh.core.capability.tools.SafScope? {
+    suspend fun requestStorageGrant(sessionId: String, toolName: String, wanted: String): io.github.jackwener.dsh.core.capability.tools.SafScope? {
         if (sessionId.isEmpty()) return null
         val owner = rootOf(sessionId)
         val key = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<io.github.jackwener.dsh.core.capability.tools.SafScope?>()
         storageGrants[key] = deferred
-        storageGrantCtx[key] = owner to path
+        storageGrantCtx[key] = owner to wanted
         return try {
-            awaitCard(owner, PendingPermission(key, owner, toolName, null, path, safPath = path), key, storageGrants, deferred) {
-                if (!AppVisibility.isForeground) announceWaiting(owner, context.getString(R.string.perm_card_strip), path)
+            awaitCard(owner, PendingPermission(key, owner, toolName, null, wanted, safPath = wanted), key, storageGrants, deferred) {
+                if (!AppVisibility.isForeground) announceWaiting(owner, context.getString(R.string.perm_card_strip), wanted)
             }
         } finally {
             storageGrantCtx.remove(key)
@@ -1650,23 +1678,25 @@ class SessionStore @Inject constructor(
     /**
      * 用户点了某一档：系统目录选择器返回 [uri] 后，先按 [scope] 登记根，再兑现 deferred。
      * 顺序关键——工具调用重试前根必须已经生效，否则会二次命中 saf_not_granted。
-     * [uri] 为 null（用户取消选择）或登记失败按拒绝处理，不扩大权限。
+     * 取消（scope == null 或 uri == null）按拒绝处理；选中的目录不覆盖 [wanted] 时保留卡片重选。
      */
     fun answerStorageGrant(requestKey: String, scope: io.github.jackwener.dsh.core.capability.tools.SafScope?, uri: android.net.Uri?) {
-        val ctx = storageGrantCtx[requestKey]
-        val store = safRootsStore.get()
-        val granted = if (scope != null && uri != null && ctx != null) {
-            store.grant(
-                uri,
-                if (scope == io.github.jackwener.dsh.core.capability.tools.SafScope.Global)
-                    io.github.jackwener.dsh.core.capability.tools.SafSource.User
-                else io.github.jackwener.dsh.core.capability.tools.SafSource.Request,
-                "just-in-time storage grant",
-                scope = scope,
-                sessionId = ctx.first,
-            ) != null
-        } else false
-        storageGrants[requestKey]?.complete(if (granted) scope else null)
+        val ctx = storageGrantCtx[requestKey] ?: return
+        if (scope == null || uri == null) {
+            storageGrants.remove(requestKey)?.complete(null)
+            return
+        }
+        val granted = safRootsStore.get().grantForTarget(
+            uri, ctx.second,
+            pathOf = { u -> Workspace.pickedDir(context, u)?.dir?.path },
+            source = if (scope == io.github.jackwener.dsh.core.capability.tools.SafScope.Global)
+                io.github.jackwener.dsh.core.capability.tools.SafSource.User
+            else io.github.jackwener.dsh.core.capability.tools.SafSource.Request,
+            reason = "just-in-time storage grant",
+            scope = scope,
+            sessionId = ctx.first,
+        ) != null
+        if (granted) storageGrants.remove(requestKey)?.complete(scope)
     }
 
     /**
@@ -1905,6 +1935,8 @@ class SessionStore @Inject constructor(
 
         /** App-local record of a user rename (#89). */
         const val USER_TITLE = "app/title"
+        /** Durable events that replace the transient live preview. */
+        val LIVE_DRAFT_CLEARS = setOf("assistant/message", "assistant/attempt", "turn/end", "app/stopped", "app/error")
         /** Log-only records the phone UI never shows; they carry the whole prompt and tool schema. */
         val UNLOGGED = setOf("request/header", "request/context", "system/message", "developer/message", "session/end-seed",
             // The title call's request (#89): it repeats the first message and reply.

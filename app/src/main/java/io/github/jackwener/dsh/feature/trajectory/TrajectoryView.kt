@@ -2,7 +2,6 @@ package io.github.jackwener.dsh.feature.trajectory
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +21,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -30,7 +28,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,22 +103,12 @@ fun TrajectoryView(vm: ConversationController) {
     val hasMore = t.turns.size > shownTurns
     val offset = if (hasMore) 1 else 0
     val follow = remember { TailFollow() }
-    // Same follow drive as ChatStream: a drag stops following; where the fling settles decides.
-    LaunchedEffect(list) {
-        var dragged = false
-        launch { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) { dragged = true; follow.stopFollowing() } } }
-        snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling && dragged) { dragged = false; follow.onScrollSettled(!list.canScrollForward) }
+    // Same content-driven pin as ChatStream; no scroll-state feedback loop.
+    LaunchedEffect(follow.following, rows.size, offset, focus, list) {
+        if (follow.following && focus == null && rows.isNotEmpty()) {
+            list.requestScrollToItem(Int.MAX_VALUE / 2, 0)
         }
     }
-    // Triggered by content growth exactly as before; the shared guard now stops a streamed
-    // scrollToItem from cancelling a tap on a record/collapse row in the same frame (#107 class).
-    LaunchedEffect(rows.size, live.running) {
-        follow.pin(scope, follow.shouldPin(list.isScrollInProgress, list.canScrollForward) && focus == null && rows.isNotEmpty(), isScrolling = { list.isScrollInProgress }) {
-            list.scrollToItem(rows.size - 1 + offset)
-        }
-    }
-    DisposableEffect(Unit) { onDispose { follow.cancelScroll() } }
     LaunchedEffect(focus, t) {
         val id = focus ?: return@LaunchedEffect
         val turnIdx = t.turns.indexOfFirst { tt -> tt.records.any { it.id == id } }

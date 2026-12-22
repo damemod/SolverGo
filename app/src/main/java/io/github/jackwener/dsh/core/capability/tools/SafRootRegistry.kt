@@ -39,6 +39,46 @@ class SafRootRegistry(private val externalRoot: String) {
     /** 规范路径（别名归一、折叠 `.` 和 `..`）。所有判定与映射都先走这里。 */
     fun canonical(path: String): String = ProtectedPaths.normalize(path, externalRoot)
 
+    /**
+     * 不可作为 tree 根授予的边界：当前用户的共享存储公有根（`externalRoot`，覆盖全部
+     * `/storage/emulated/<user>`）与 `Download` 目录本身；其余真实存在的目录可经选择器授予。
+     */
+    fun platformUngrantable(path: String): Boolean {
+        val n = canonical(path).trimEnd('/').lowercase()
+        val root = externalRoot.trimEnd('/').lowercase()
+        return n == "/" || n == root || root.startsWith("$n/") || n == "$root/download"
+    }
+
+    /**
+     * 用户选中的目录（[selected]）是否覆盖本次被拒目标（[target]）；只检查路径前缀边界。
+     * 公有根（及其祖先，含 `/`）与 `Download` 根均不可作为 tree 根授予，不能算有效覆盖。
+     */
+    fun selectionCovers(target: String, selected: String): Boolean {
+        val t = canonical(target).trimEnd('/').lowercase()
+        val s = canonical(selected).trimEnd('/').lowercase()
+        val root = externalRoot.trimEnd('/').lowercase()
+        if (s == "/" || s == root || root.startsWith("$s/") || s == "$root/download") return false
+        return t == s || t.startsWith("$s/")
+    }
+
+    /**
+     * 从目标向上找到最近一个真实存在、且平台允许授予的目录，供系统目录选择器使用。
+     * 新建目标通常尚不存在；`Download` 根与公有根本身不可授权，必须继续向上/终止，
+     * 绝不弹出一张任何选择都无法满足的授权卡。
+     */
+    fun grantableParent(path: String, exists: (String) -> Boolean): String? {
+        // A path inside a protected tree has no grantable ancestor: every ancestor would also
+        // cover the protected subtree, so stop instead of walking up to its parent.
+        if (platformUngrantable(path)) return null
+        var cur = canonical(path).trimEnd('/').ifEmpty { "/" }
+        while (cur.length > 1) {
+            if (!platformUngrantable(cur) && exists(cur)) return cur
+            val parent = cur.substringBeforeLast('/', "")
+            cur = parent.ifEmpty { "/" }
+        }
+        return null
+    }
+
     /** 每次撤销递增；调用方在开始时取一次，动作前再比对，即可发现授权已被撤销。 */
     val epoch: Long get() = epochCounter.get()
 
@@ -168,6 +208,15 @@ class SafRootRegistry(private val externalRoot: String) {
                     "Ask the user to grant the folder again; nothing was read or changed.",
             )
         }
+        if (platformUngrantable(path)) {
+            return SafDecision.Denied(
+                SafDenial.NOT_GRANTABLE,
+                path,
+                "Path '$path' is a protected storage root that Android does not allow apps to grant as a tree. " +
+                    "Ask the user to grant an existing subfolder OUTSIDE protected roots, or work inside an already " +
+                    "granted folder; nothing was read or changed.",
+            )
+        }
         return SafDecision.Denied(
             SafDenial.NOT_GRANTED,
             path,
@@ -218,6 +267,10 @@ sealed interface SafDecision {
 object SafDenial {
     const val NOT_GRANTED = "saf_not_granted"
     const val EXPIRED = "saf_expired"
+    /** 请求目标本身就是平台不可授予的受保护根；必须换到根之外的子目录。 */
+    const val NOT_GRANTABLE = "saf_not_grantable"
+    /** 目标本身可授予，但找不到可授权的现有父目录；应建/选子目录后重试，不要放弃整条路径。 */
+    const val NO_GRANTABLE_PARENT = "saf_no_grantable_parent"
 }
 
 /** reconcile 的分类结果：要撤销的、要释放系统授权的、要补回的 URI。 */

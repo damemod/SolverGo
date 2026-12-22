@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -12,13 +13,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.jackwener.dsh.core.designsystem.ChatImage
+import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshMarkdown
+import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.LocalImageScope
 import io.github.jackwener.dsh.core.session.AttachmentImage
 import io.github.jackwener.dsh.core.session.Block
 import io.github.jackwener.dsh.core.session.MarkdownImages
 import io.github.jackwener.dsh.core.session.MdImage
 import io.github.jackwener.dsh.core.session.ReplyPart
+import io.github.jackwener.dsh.core.session.LiveDraft
 
 /**
  * An assistant message (#102): its markdown with the images it links shown as images where they stand,
@@ -35,6 +39,22 @@ fun AssistantText(b: Block.Text, selectable: Boolean) {
             }
         }
         if (b.images.isNotEmpty()) AttachmentImages(b.images)
+    }
+}
+
+/**
+ * In-flight assistant text streamed before the durable `assistant/message` lands. Plain text
+ * on purpose: markdown splitting and image resolution over the whole growing prefix on every
+ * delta are quadratic and stall the stream; the settled reply renders through [AssistantText].
+ * [reasoning] is shown only while no answer text is available (thinking preview).
+ */
+@Composable
+fun LiveAssistantText(draft: LiveDraft) {
+    val visible = draft.text.ifBlank { null }
+    if (visible != null) {
+        Text(visible, style = DshType.s14m.copy(lineHeight = DshType.base16.lineHeight), color = Dsh.colors.labelPrimary)
+    } else if (draft.reasoning.isNotBlank()) {
+        Text(draft.reasoning.trim(), style = DshType.xs13, color = Dsh.colors.labelTertiary)
     }
 }
 
