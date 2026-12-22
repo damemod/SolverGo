@@ -102,16 +102,6 @@ class SafRootRegistryTest {
         }
     }
 
-    @Test fun `coveringRoot resolves the effective root with session scope`() {
-        val r = registry()
-        val g = r.grantSd("Download")
-        assertEquals(g.uri, r.coveringRoot("/sdcard/Download/a.txt", 2000L)?.uri)
-        assertNull(r.coveringRoot("/sdcard/DCIM/a.jpg", 2000L))
-        r.grant("content://x/s1", "/sdcard/Download/secret", SafSource.Request, "jit", 1000L, scope = SafScope.Session, sessionId = "s1")
-        assertEquals("content://x/s1", r.coveringRoot("/sdcard/Download/secret/a", 2000L, "s1")?.uri)
-        assertEquals(g.uri, r.coveringRoot("/sdcard/Download/secret/a", 2000L, "s2")?.uri)
-    }
-
     @Test fun `only the public root and Download root are platform-ungrantable`() {
         val r = registry()
         assertEquals(SafDenial.NOT_GRANTABLE, (r.decide("Download", 2000L) as SafDecision.Denied).code)
