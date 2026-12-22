@@ -149,6 +149,18 @@ class ApprovalAuditTest {
         assertEquals("engine", ApprovalAudit.SOURCE_ENGINE)
     }
 
+    @Test fun `every real capability call writes an execution record with a rule-steps source`() {
+        // C2: TriggerHub calls CapabilityHub directly (no engine approval chain). The execution
+        // record is written at the shared invoke() boundary, so rule steps are still attributable.
+        // No Hilt/Room fake here: lock the wiring at source level; returning to the old code
+        // (audit only inside approve()) makes this test fail.
+        val src = java.io.File("src/main/java/io/github/jackwener/dsh/core/capability/CapabilityHub.kt").readText()
+        assertTrue("invoke must write an execution record for every real call",
+            src.contains("sessions.get().auditExecution(sessionId, name, callId"))
+        assertTrue("rule steps must be attributed from the rule id",
+            src.contains("else -> io.github.jackwener.dsh.core.session.ApprovalAudit.SOURCE_RULE_STEPS"))
+    }
+
     @Test fun `approval audit source has balanced block comments`() {
         // Kotlin 块注释可嵌套：KDoc 里的字面量 app + 星号 会开启一个永不闭合的嵌套注释，
         // 使文件在 EOF 报 "Unclosed comment" —— 正是 CI 在 ApprovalAudit.kt:76 遇到的。
