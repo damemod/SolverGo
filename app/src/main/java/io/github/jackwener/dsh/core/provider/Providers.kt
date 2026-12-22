@@ -381,7 +381,7 @@ fun resolveChoice(provider: String, model: String, providers: List<ProviderConfi
             // Disabled app provider or deleted model (#64): never fall through to stale cached engineCatalog.
         } else if (provider !in io.github.jackwener.dsh.core.engine.EngineManager.DEEPSEEK_ROUTES) {
             // A route a plugin registered in the engine: no app-side provider entry, only the directory's entry.
-            val e = engine.provider(provider)?.takeIf { it.model(model) != null }
+            val e = engine.provider(provider)?.takeIf { it.model(model) != null || it.models.isEmpty() }
             if (e != null) return ModelChoice(null, model, e)
         }
     }

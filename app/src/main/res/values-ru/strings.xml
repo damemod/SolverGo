@@ -580,6 +580,11 @@
     <string name="screen_privacy_pattern_invalid">Недопустимое правило: не пустое, до 200 символов и не совпадает с пустой строкой</string>
     <string name="screen_privacy_pattern_remove">Удалить</string>
     <string name="approval_untrusted_note">В этом ходе уже читались внешние или инструментальные данные; аргументы могут зависеть от них. Проверьте перед разрешением.</string>
+    <string name="plain_approvals">Простые пояснения к разрешениям</string>
+    <string name="plain_approvals_desc">Добавлять к карточке простыми словами, что будет сделано; исходные параметры и предупреждения остаются</string>
+    <string name="approval_plain_action">Будет выполнено: %1$s %2$s</string>
+    <string name="approval_plain_outward">Операция отправит или передаст данные другому приложению, контакту, общему хранилищу или внешнему сервису.</string>
+    <string name="approval_plain_sensitive">Операция прочитает конфиденциальные данные.</string>
     <string name="keep_alive">Работа в фоне</string>
     <string name="keep_alive_device">Этот телефон: %1$s</string>
     <string name="keep_alive_desc">Многие системы завершают DSH в фоне, и автоматизация с долгими задачами прерывается. Открой по порядку настройки ниже:</string>

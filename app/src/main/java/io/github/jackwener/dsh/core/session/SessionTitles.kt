@@ -27,15 +27,17 @@ object SessionTitles {
     fun pinned(st: Settings): SessionModel? {
         val provider = st.titleProvider ?: return null
         val model = st.titleModel?.takeIf { it.isNotEmpty() } ?: return null
-        return SessionModel(provider, model).takeIf { SessionModels.available(it, st) }
+        // A pinned title model must be listed in the last known directory (never an unverified route).
+        return SessionModel(provider, model).takeIf { SessionModels.available(it, st, st.engineCatalog.takeIf { c -> !c.isEmpty }) }
     }
 
     /** The levels 推理等级 offers besides [LOWEST]: the pinned model's, or [CONVERSATION] while following. */
     fun levels(st: Settings): List<ReasoningLevel> {
         val pinned = pinned(st) ?: return listOf(ReasoningLevel(CONVERSATION, CONVERSATION))
         if (pinned.isDeepSeek) return Effort.entries.map { ReasoningLevel(it.id, it.label) }
-        val p = st.providers.firstOrNull { it.id == pinned.provider } ?: return emptyList()
-        return ReasoningLevels.of(p, pinned.model, st.reasoningCatalog)?.levels.orEmpty()
+        val p = st.providers.firstOrNull { it.id == pinned.provider }
+        return (if (p != null) ReasoningLevels.of(p, pinned.model, st.reasoningCatalog)
+            else ReasoningLevels.of(pinned.provider, pinned.model, st.reasoningCatalog))?.levels.orEmpty()
     }
 
     /** The stored 推理等级 while [levels] still offers it, else [LOWEST]. */

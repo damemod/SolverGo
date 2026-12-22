@@ -169,8 +169,11 @@ fun DefaultModelCard(vm: SettingsViewModel) {
     val choice = s.choice
     SettingsGroupTitle(stringResource(R.string.set_default_model))
     val enabled = s.providers.filter { it.enabled }
+    val engineProviders = s.engineCatalog.providers.filter { p ->
+        s.providers.none { it.id == p.id } && p.id !in io.github.jackwener.dsh.core.engine.EngineManager.DEEPSEEK_ROUTES && p.models.isNotEmpty()
+    }
     // A long list gets a search field (model id, display name, provider); the selected model stays listed.
-    val searchable = ModelSearch.shown(DEEPSEEK_MODELS.size + enabled.sumOf { it.models.size })
+    val searchable = ModelSearch.shown(DEEPSEEK_MODELS.size + enabled.sumOf { it.models.size } + engineProviders.sumOf { it.models.size })
     var query by remember { mutableStateOf("") }
     val q = if (searchable) query else ""
     if (searchable) DInput(query, { query = it }, Modifier.padding(bottom = 8.dp), placeholder = stringResource(R.string.search_models), minHeight = 36.dp)
@@ -194,18 +197,24 @@ fun DefaultModelCard(vm: SettingsViewModel) {
                 mine?.message?.let { CheckMessage(it, mine.ok) }
             }
         }
+        engineProviders.forEach { p ->
+            p.models.filter { m -> ModelSearch.matches(q, m.id, m.label, p.label) || (choice.engine?.id == p.id && choice.model == m.id) }.forEach { m ->
+                SettingsRow(m.label, p.label, onClick = { vm.setModel(p.id, m.id) },
+                    trailing = { if (choice.engine?.id == p.id && choice.model == m.id) DIcon(R.drawable.dsw_check_outline, size = 16.dp, tint = c.labelPrimary) })
+            }
+        }
         if (choice.isDeepSeek) SettingsRow(stringResource(R.string.effort), stringResource(R.string.effort_desc), stacked = true) {
             Segmented(Effort.entries.map { it.label }, s.effort.ordinal, { vm.setEffort(Effort.entries[it]) })
         } else {
             // The levels the engine reported for the model (#46); 默认 = none sent.
             val levels = s.reasoning?.levels.orEmpty()
-            val p = choice.provider
-            if (levels.isEmpty() || p == null) SettingsRow(stringResource(R.string.effort), stringResource(R.string.prov_model_desc))
+            val route = choice.routeProvider
+            if (levels.isEmpty() || route.isEmpty()) SettingsRow(stringResource(R.string.effort), stringResource(R.string.prov_model_desc))
             else SettingsRow(stringResource(R.string.effort), stringResource(R.string.effort_desc), stacked = true) {
                 val chosen = s.reasoningEffort
                 Segmented(listOf(stringResource(R.string.effort_default)) + levels.map { it.name },
                     if (chosen == null) 0 else levels.indexOfFirst { it.id == chosen } + 1,
-                    { i -> vm.setReasoningChoice(p.id, choice.model, if (i == 0) null else levels[i - 1].id) })
+                    { i -> vm.setReasoningChoice(route, choice.model, if (i == 0) null else levels[i - 1].id) })
             }
         }
     }
@@ -228,7 +237,7 @@ fun TitleCard(vm: SettingsViewModel) {
             val label = when {
                 pinned == null -> stringResource(R.string.title_model_follow)
                 pinned.isDeepSeek -> DEEPSEEK_MODELS.firstOrNull { it.first == pinned.model }?.second ?: pinned.model
-                else -> "${pinned.model} · ${s.providers.firstOrNull { it.id == pinned.provider }?.name ?: pinned.provider}"
+                else -> "${pinned.model} · ${s.providers.firstOrNull { it.id == pinned.provider }?.name ?: s.engineCatalog.provider(pinned.provider)?.label ?: pinned.provider}"
             }
             var open by remember { mutableStateOf(false) }
             Box {
@@ -242,6 +251,14 @@ fun TitleCard(vm: SettingsViewModel) {
                     s.providers.filter { it.enabled }.forEach { p ->
                         p.models.forEach { m ->
                             MenuItem(m, { open = false; vm.setTitleModel(p.id, m) }, description = p.name, selected = pinned?.provider == p.id && pinned.model == m)
+                        }
+                    }
+                    s.engineCatalog.providers.filter { p ->
+                        s.providers.none { it.id == p.id } && p.id !in io.github.jackwener.dsh.core.engine.EngineManager.DEEPSEEK_ROUTES && p.models.isNotEmpty()
+                    }.forEach { p ->
+                        p.models.forEach { m ->
+                            MenuItem(m.label, { open = false; vm.setTitleModel(p.id, m.id) }, description = p.label,
+                                selected = pinned?.provider == p.id && pinned.model == m.id)
                         }
                     }
                 }

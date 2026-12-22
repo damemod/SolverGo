@@ -303,13 +303,18 @@ class EngineManager @Inject constructor(
      * plugin-guard; #46) and store them: the composer lists them, and [wantedRoute] sends a saved
      * level only while the model offers it. Unanswered (timeout, error) keeps the stored catalog.
      */
-    private suspend fun refreshReasoning(peer: JsonRpcPeer, st: io.github.jackwener.dsh.core.data.Settings) {
-        val routes = st.providers.filter { it.enabled && it.models.isNotEmpty() && it.baseUrl.isNotBlank() }.flatMap { p -> p.models.map { p to it } }
+    private suspend fun refreshReasoning(peer: JsonRpcPeer, st: io.github.jackwener.dsh.core.data.Settings,
+                                         engine: io.github.jackwener.dsh.core.provider.EngineCatalog = io.github.jackwener.dsh.core.provider.EngineCatalog.Empty) {
+        val appRoutes = st.providers.filter { it.enabled && it.models.isNotEmpty() && it.baseUrl.isNotBlank() }
+            .flatMap { p -> p.models.map { p.id to it } }
+        // Plugin-provided routes/models: the engine's own directory is the only place their ids exist.
+        val engineRoutes = engine.providers.filter { it.models.isNotEmpty() }.flatMap { p -> p.models.map { p.id to it.id } }
+        val routes = (appRoutes + engineRoutes).distinct()
         if (routes.isEmpty()) return
         val result = runCatching {
             withTimeout(30_000) {
                 peer.request("android/models/reasoning", buildJsonObject {
-                    putJsonArray("models") { routes.forEach { (p, m) -> addJsonObject { put("provider", p.id); put("model", m) } } }
+                    putJsonArray("models") { routes.forEach { (p, m) -> addJsonObject { put("provider", p); put("model", m) } } }
                 })
             }
         }.onFailure { Log.w(TAG, "android/models/reasoning unavailable", it) }.getOrNull() ?: return
@@ -330,8 +335,18 @@ class EngineManager @Inject constructor(
         val catalog = EngineCatalog.parse(result) ?: return
         // A retired generation's answer describes providers that process no longer has.
         if (sdk !== peer) return
-        _catalog.value = catalog
-        runCatching { settings.setEngineCatalog(catalog) }.onFailure { Log.w(TAG, "could not store the engine's models", it) }
+        // A provider that cannot list yet (models empty = unknown) keeps the models last known for it,
+        // so a restart does not momentarily make a saved plugin model look gone.
+        val stored = runCatching { settings.current().engineCatalog }.getOrDefault(EngineCatalog.Empty)
+        val merged = EngineCatalog(catalog.providers.map { p ->
+            if (p.models.isEmpty()) {
+                val old = stored.provider(p.id)
+                if (old != null && old.models.isNotEmpty()) p.copy(models = old.models) else p
+            } else p
+        })
+        _catalog.value = merged
+        runCatching { settings.setEngineCatalog(merged) }.onFailure { Log.w(TAG, "could not store the engine's models", it) }
+        refreshReasoning(peer, settings.current(), merged)
     }
 
     private suspend fun startLocked(initialSettings: io.github.jackwener.dsh.core.data.Settings, hasKey: Boolean): JsonRpcPeer {
@@ -382,7 +397,7 @@ class EngineManager @Inject constructor(
                 .onFailure { Log.w(TAG, "account/state unavailable", it) }
             // Before `initialize`: the route's reasoning level must be one this engine accepts.
             engineReasoning = null
-            refreshReasoning(peer, st)
+            refreshReasoning(peer, st, st.engineCatalog)
             val tBooted = System.currentTimeMillis()
             val want = wantedRoute(st, hasKey)
             failedRoute = null

@@ -294,6 +294,8 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
         SettingsRow(stringResource(R.string.set_busy_send), stringResource(R.string.set_busy_send_desc), stacked = true) {
             Segmented(listOf(stringResource(R.string.busy_queue), stringResource(R.string.busy_steer)), s.busySend.ordinal, { vm.setBusySend(BusySend.entries[it]) })
         }
+        SettingsRow(stringResource(R.string.plain_approvals), stringResource(R.string.plain_approvals_desc),
+            trailing = { DSwitch(s.plainApprovals, vm::setPlainApprovals) })
     }
     SettingsGroupTitle(stringResource(R.string.set_entry_points))
     SettingsCard {

@@ -583,6 +583,11 @@
     <string name="screen_privacy_pattern_invalid">规则无效：需要非空、不超过 200 字符且不能匹配空串</string>
     <string name="screen_privacy_pattern_remove">移除</string>
     <string name="approval_untrusted_note">本轮已读取外部或工具内容，参数可能受其影响，请核对后再批准。</string>
+    <string name="plain_approvals">简明审批说明</string>
+    <string name="plain_approvals_desc">在审批卡中增加日常语言说明，原始参数与风险提示仍保留</string>
+    <string name="approval_plain_action">将执行：%1$s %2$s</string>
+    <string name="approval_plain_outward">此操作会将内容发送或分享到其他应用、联系人、共享存储或外部服务。</string>
+    <string name="approval_plain_sensitive">此操作会读取敏感数据。</string>
     <string name="keep_alive">后台保活</string>
     <string name="keep_alive_device">本机：%1$s</string>
     <string name="keep_alive_desc">不少手机系统会在后台结束 DSH，导致自动化和长任务中断。逐项打开下面的设置：</string>

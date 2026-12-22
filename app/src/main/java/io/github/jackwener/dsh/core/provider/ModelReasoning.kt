@@ -118,6 +118,10 @@ object ReasoningLevels {
         }
     }
 
+    /** The selector of an engine-listed (plugin) model; it has no app-side provider entry or declaration. */
+    fun of(route: String, model: String, catalog: Map<String, ModelReasoning>): ModelReasoning? =
+        catalog[key(route, model)]?.takeIf { it.decl == null }
+
     /** The level to send: the saved choice while the model still offers it, else none (the model's default). */
     fun effective(reasoning: ModelReasoning?, saved: String?): String? = saved?.takeIf { reasoning?.level(it) != null }
 
