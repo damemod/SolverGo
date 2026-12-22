@@ -168,16 +168,15 @@ jobs:
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
           echo "apk=$APK"
-          # 首次可从这里复制指纹填入 Secret RELEASE_SIGNER_SHA256；发布时人工按 docs/RELEASE.md 校验。
-          echo "===== 本产物证书 SHA256（供首次配置 Secret）====="
+          # RELEASE_SIGNER_SHA256 是签名证书指纹（同一 keystore 恒定），不是 APK 文件哈希（每次构建都会变）。
+          echo "===== 本产物签名证书 SHA256（与 RELEASE_SIGNER_SHA256 比对，非 APK 哈希）====="
           keytool -printcert -jarfile "$APK" | grep -i 'SHA256:'
+          echo "===== 本产物 APK 文件 SHA256（随构建变化，不填进 RELEASE_SIGNER_SHA256）====="
+          sha256sum "$APK"
+          test -n "$EXPECTED_SIGNER" || { echo "::error::缺少 Secret RELEASE_SIGNER_SHA256，拒绝发布（无法确认签名未被更换）"; exit 1; }
           ACTUAL="$(keytool -printcert -jarfile "$APK" | grep -i 'SHA256:' | head -1 | tr -d ' \t' | cut -d: -f2- | tr -d ':' | tr 'A-Z' 'a-z')"
-          if [ -z "$EXPECTED_SIGNER" ]; then
-            echo "::warning::未配置 Secret RELEASE_SIGNER_SHA256，构建阶段跳过比对（发布时人工按 docs/RELEASE.md 校验）。指纹见上方。"
-            exit 0
-          fi
           EXPECT="$(echo "$EXPECTED_SIGNER" | tr -d ' \t:' | tr 'A-Z' 'a-z')"
-          [ "$ACTUAL" = "$EXPECT" ] || { echo "::error::APK 签名证书与期望不符（疑似 debug 回退）；actual=$ACTUAL"; exit 1; }
+          [ "$ACTUAL" = "$EXPECT" ] || { echo "::error::APK 签名证书与 RELEASE_SIGNER_SHA256 不符（疑似 debug 回退或 keystore 不一致）；actual=$ACTUAL"; exit 1; }
           echo "签名证书校验通过"
 
       - name: 清理签名材料

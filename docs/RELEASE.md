@@ -2,6 +2,16 @@
 
 DSH-Android 只通过 GitHub Releases 分发。App 内更新（`core/update/`）读取每个版本附带的 `update.json`，所以每次发布除了 APK，还要生成并上传这个文件，再把同一份内容提交到仓库的 `update/latest.json`。
 
+## GitHub Actions 发布（运行即公开）
+
+手动触发 **发布 Release（构建 + 打 tag + 上传资产）**（`.github/workflows/publish-release.yml`）：自动解析版本号并构建、验签、生成 `update.json` / `SHA256SUMS`，随后**直接公开 Release**（不创建草稿）；同名 tag / Release 会先删除再重建，相同版本号可覆盖为最新构建。
+
+`RELEASE_SIGNER_SHA256`（Repository Secret）填的是**签名证书 SHA-256 指纹**，不是 APK 文件哈希：
+
+- 同一把 keystore 的证书指纹恒定；本项目正式证书为 `2b37a375ead19476e5d0d9e38920032ea9822e880dcc7540a14e5ab6ac1f4f69`（见下文第 4 步）。
+- 填错成 APK 文件的 `SHA256SUMS` 会每次构建都变，导致验签失败；CI 日志会同时打印证书指纹与 APK 哈希以便区分。
+- 需与 `SIGNING_KEYSTORE_BASE64` / `SIGNING_STORE_PASSWORD` / `SIGNING_KEY_ALIAS` / `SIGNING_KEY_PASSWORD` 四个 Secret 配套；任一缺失或回退到 debug key，构建即 fail-closed。
+
 ## 步骤
 
 1. **改版本号**：`app/build.gradle.kts` 里 `versionCode` 加 1（不能复用），`versionName` 改成新版本。
