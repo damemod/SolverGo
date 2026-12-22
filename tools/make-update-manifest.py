@@ -135,7 +135,8 @@ def main():
     if pkg != PACKAGE:
         die(f"package is {pkg}, not {PACKAGE}")
     signer = signer_sha256(find_tool("apksigner", a.apksigner, "APKSIGNER"), a.apk)
-    if a.expect_signer and signer != a.expect_signer.replace(":", "").lower():
+    expect = a.expect_signer.replace(":", "").replace(" ", "").strip().lower() if a.expect_signer else None
+    if expect and signer != expect:
         die(f"signer {signer} is not the expected {a.expect_signer}")
     asset = a.name or a.apk.name
     tag = a.tag or f"v{name}"
