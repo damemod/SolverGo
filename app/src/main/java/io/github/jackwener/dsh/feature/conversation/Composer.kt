@@ -514,10 +514,13 @@ fun Composer(
                 // whole popup fits inside DMenu's cap.
                 val density = LocalDensity.current
                 val windowHeightPx = LocalWindowInfo.current.containerSize.height
-                val windowHeightDp = if (windowHeightPx > 0) with(density) { windowHeightPx.toDp().value }
+                // adjustResize 下 containerSize 已随 IME/导航栏收缩；再减一次 inset 会双重扣减，
+                // 且 IME 动画期间每帧变化导致菜单高度抖动。只有容器尺寸尚未上报时才用 inset 兜底。
+                val fallback = windowHeightPx <= 0
+                val windowHeightDp = if (!fallback) with(density) { windowHeightPx.toDp().value }
                     else LocalConfiguration.current.screenHeightDp.toFloat()
-                val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp().value }
-                val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value }
+                val imeBottomDp = if (fallback) with(density) { WindowInsets.ime.getBottom(density).toDp().value } else 0f
+                val navBottomDp = if (fallback) with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value } else 0f
                 val menuMaxHeight = ModelPickerMetrics.menuMaxHeightDp(windowHeightDp, imeBottomDp, navBottomDp).dp
                 DMenu(modelOpen, { modelOpen = false }, maxHeight = menuMaxHeight) {
                     val listed = providers.filter { it.enabled && it.models.isNotEmpty() }
