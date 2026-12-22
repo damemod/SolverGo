@@ -54,11 +54,13 @@ private fun modelName(ref: ModelRef?, settings: Settings): String = when {
 /**
  * 用量 (#91): the conversation's tokens (input with its cache reads, output with its reasoning,
  * subagents included) and the estimated cost per model at the prices set in 设置 → 模型服务. Live:
- * [cost] follows the log as turns finish. [onPrices] opens those settings (null: not offered).
+ * [cost] follows the log as turns finish. [subagentStatus] is already scoped to this conversation
+ * by the controller and keyed by the child path below it. [onPrices] opens those settings (null:
+ * not offered).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun UsageSheet(cost: SessionCost, settings: Settings, remote: Boolean, subagents: Map<String, RowStatus> = emptyMap(), onPrices: (() -> Unit)?, onDismiss: () -> Unit) {
+fun UsageSheet(cost: SessionCost, settings: Settings, remote: Boolean, subagentStatus: Map<String, RowStatus> = emptyMap(), onPrices: (() -> Unit)?, onDismiss: () -> Unit) {
     val c = Dsh.colors
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val u = cost.usage.total
@@ -88,18 +90,17 @@ fun UsageSheet(cost: SessionCost, settings: Settings, remote: Boolean, subagents
 
             // U1: read-only subagent status list. Data is already local (SessionStore.status);
             // token totals stay aggregated in usage above, no new collection or permission.
-            val children = subagents.filterKeys { it.contains('/') }
-            if (children.isNotEmpty()) {
+            if (subagentStatus.isNotEmpty()) {
                 Text(stringResource(R.string.usage_subagents_title), style = DshType.xs13m, color = c.labelSecondary)
                 SettingsCard {
-                    children.entries.forEachIndexed { i, (id, st) ->
+                    subagentStatus.entries.forEachIndexed { i, (name, st) ->
                         val label = when (st) {
                             RowStatus.Approval -> stringResource(R.string.row_approval)
                             RowStatus.Question -> stringResource(R.string.row_answer)
                             RowStatus.Running -> stringResource(R.string.usage_subagent_running)
                             else -> stringResource(R.string.usage_subagent_idle)
                         }
-                        SettingsRow(id.substringAfter('/'), label, divider = i > 0)
+                        SettingsRow(name, label, divider = i > 0)
                     }
                 }
             }
