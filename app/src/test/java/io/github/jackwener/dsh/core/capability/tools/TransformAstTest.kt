@@ -64,8 +64,8 @@ class TransformAstTest {
         assertEquals("object", eval("""{"type":[{"path":["o"]}]}""", input))
         assertEquals("12", eval("""{"to_string":[12]}""", input))
         assertEquals("2.5", eval("""{"to_number":["2.5"]}""", input))
-        assertEquals("a", eval("""{"min":["b","a"]}""", input))
-        assertEquals("b", eval("""{"max":["b","a"]}""", input))
+        assertEquals("a", eval("""{"min":[{"array":["b","a"]}]}""", input))
+        assertEquals("b", eval("""{"max":[{"array":["b","a"]}]}""", input))
         assertEquals("true", eval("""{"lt":["a","b"]}""", input))
     }
 
