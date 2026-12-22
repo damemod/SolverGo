@@ -21,7 +21,8 @@ class UnifiedModelReasoningTest {
     )
 
     @Test fun `settings reasoning and choice resolve for configured and plugin models`() {
-        val app = Settings(provider = "kimi", model = "kimi-k3", reasoningChoices = mapOf(ReasoningLevels.key("kimi", "kimi-k3") to "high"), reasoningCatalog = catalog)
+        val app = Settings(providers = listOf(kimi), provider = "kimi", model = "kimi-k3",
+            reasoningChoices = mapOf(ReasoningLevels.key("kimi", "kimi-k3") to "high"), reasoningCatalog = catalog)
         assertEquals(listOf("low", "high"), app.reasoning?.levels?.map { it.id })
         assertEquals("high", app.reasoningChoice)
         assertEquals("high", app.reasoningEffort)
