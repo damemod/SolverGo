@@ -21,11 +21,14 @@ data class ScopeKey(val tool: String, val resource: String = ANY) {
     companion object {
         const val ANY = "*"
 
+        /** Tools whose writes can land in shared storage; one SAF folder grant covers all of them. */
+        val WRITE_TOOLS: Set<String> = setOf("file_write", "file_move", "file_mkdir", "archive_extract")
+
         /** 授权一个 SAF 文件夹后，同一文件夹内的写入工具视为同一意图，免重复审批。 */
         fun writeScopes(folder: String, externalRoot: String): Set<ScopeKey> {
             val norm = ProtectedPaths.normalize(folder, externalRoot).trimEnd('/')
             val resource = "$norm/**"
-            return setOf("file_write", "file_move", "file_mkdir", "archive_extract")
+            return WRITE_TOOLS
                 .map { ScopeKey(it, resource) }.toSet()
         }
 
@@ -106,20 +109,22 @@ class ScopeGrants(
     fun allows(sessionId: String, scope: ScopeKey): Grant? {
         val m = grants[sessionId] ?: return null
         val at = now()
-        val exact = m[scope]
-        // A granted folder also covers writes in its deeper subfolders, and ANY still covers
-        // every resource of that tool. Both are one user decision, not new approvals.
-        val g = exact
-            ?: m[ScopeKey(scope.tool, ScopeKey.ANY)].takeIf { scope.resource != ScopeKey.ANY }
-            ?: m.values.firstOrNull { candidate ->
-                candidate.scope.tool == scope.tool &&
+        val candidates = buildList {
+            m[scope]?.let { add(it) }
+            // ANY still covers every resource of that tool.
+            if (scope.resource != ScopeKey.ANY) m[ScopeKey(scope.tool, ScopeKey.ANY)]?.let { add(it) }
+            // A granted folder also covers writes in its deeper subfolders.
+            if (scope.resource.endsWith("/**")) {
+                m.values.filter { candidate ->
+                    candidate.scope.tool == scope.tool &&
                     candidate.scope.resource.endsWith("/**") &&
-                    scope.resource.endsWith("/**") &&
                     isUnder(scope.resource, candidate.scope.resource.removeSuffix("/**"))
+                }.forEach { add(it) }
             }
-        if (g == null) return null
-        if (g.expired(at)) { m.remove(g.scope, g); return null }
-        return g
+        }
+        candidates.firstOrNull { !it.expired(at) }?.let { return it }
+        candidates.forEach { if (it.expired(at)) m.remove(it.scope, it) }
+        return null
     }
 
     /** 撤销单个 scope。 */

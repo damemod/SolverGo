@@ -1687,21 +1687,20 @@ class SessionStore @Inject constructor(
             storageGrants.remove(requestKey)?.complete(null)
             return true
         }
-        val granted = safRootsStore.get().grantForTarget(
+        val root = safRootsStore.get().grantForTarget(
             uri, ctx.second,
             pathOf = { u -> Workspace.pickedDir(context, u)?.dir?.path },
             source = if (scope == io.github.jackwener.dsh.core.capability.tools.SafScope.Global)
                 io.github.jackwener.dsh.core.capability.tools.SafSource.User
-            else io.github.jackwener.dsh.core.capability.tools.SafSource.Request,
+                else io.github.jackwener.dsh.core.capability.tools.SafSource.Request,
             reason = "just-in-time storage grant",
             scope = scope,
             sessionId = ctx.first,
-        ) != null
-        if (!granted) return false
+        ) ?: return false
         // 用户已通过目录选择器明确同意该文件夹；同一文件夹内的写入视为同一意图，
         // 登记会话范围授权，避免引擎侧再弹一次通用审批卡（outward 仍如实记账）。
         if (scope != io.github.jackwener.dsh.core.capability.tools.SafScope.Turn) {
-            ScopeKey.writeScopes(ctx.second, externalRoot).forEach { sessionGrants.grant(ctx.first, it) }
+            ScopeKey.writeScopes(root.path, externalRoot).forEach { sessionGrants.grant(ctx.first, it) }
             _grantsRevision.update { it + 1 }
         }
         storageGrants.remove(requestKey)?.complete(scope)
@@ -1914,7 +1913,7 @@ class SessionStore @Inject constructor(
             "adb_shell", "termux_run",                  // curl --data-binary @file etc. (SystemTools.kt:389,403)
         )
         /** Tools whose writes can land in shared storage (other apps can read): classify by arguments. */
-        val SHARED_STORAGE_WRITE_TOOLS = setOf("file_write", "file_move", "file_mkdir", "archive_extract")
+        val SHARED_STORAGE_WRITE_TOOLS = ScopeKey.WRITE_TOOLS
 
         /** Model-facing continuation after an engine crash (the interrupted tool calls were closed by session/resume). */
         const val CONTINUE_AFTER_CRASH = APP_PROMPT_PREFIX + "The agent engine stopped unexpectedly and was restarted, so your previous turn was " +

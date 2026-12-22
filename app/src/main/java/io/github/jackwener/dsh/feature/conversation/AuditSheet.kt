@@ -82,7 +82,8 @@ fun AuditSheet(audit: List<AuditEntry>, onDismiss: () -> Unit) {
             AuditFilterRow(filter) { filter = it }
             val shown = remember(audit, filter) { filterAudit(audit, filter) }
             val listState = rememberLazyListState()
-            var priorSize by remember { mutableStateOf(shown.size) }
+            var priorSize by remember(filter) { mutableStateOf(shown.size) }
+            LaunchedEffect(filter) { if (shown.isNotEmpty()) listState.scrollToItem(0) }
             LaunchedEffect(shown.size) {
                 // 新记录追加到账本末尾，反转视图把它插到顶部；按可见项索引补偿，
                 // 避免审计记录持续写入时整块内容向上抖动。
