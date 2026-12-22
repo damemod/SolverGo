@@ -39,6 +39,7 @@ import { listEngineModels } from './engine-models.js'
 import { setupSessionFork } from './session-fork.js'
 import { setupObservations } from './observations.js'
 import { argsDigest } from './args-digest.js'
+import { METHOD as QUARANTINE_METHOD, sanitizeUntrusted } from './quarantine.js'
 
 export { checkCommand, isReadOnlyCommand, refusalText } from './hardline.js'
 
@@ -393,6 +394,8 @@ export function apply(ctx, config = {}) {
     ['android/models/reasoning', params => reasoningLevels(ctx.get('llm'), params?.models)],
     // ── 7b. the engine's model directory (the app's picker; plugins register their own) ──
     ['android/models/list', () => listEngineModels(ctx, message => log(ctx, 'warn', message))],
+    // Q-27② optional Dual-LLM isolation: called by the app only when the user enabled it.
+    [QUARANTINE_METHOD, params => sanitizeUntrusted(ctx, params)],
   ])
   ctx.on('sdk-extensions/resolve', method => methods.get(method))
   // ── 8. per-conversation model (#53) ─────────────────────────────────────────

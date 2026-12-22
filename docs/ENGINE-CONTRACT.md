@@ -440,6 +440,13 @@ Built-in plugin configuration reuses `android/ext/config/get {entryId}` and `and
 entries with a `Config` schema or a plain patch config, excluding rows already reported by `android/ext/list`. The
 app renders them with the same `ConfigForm` as installed plugins; no separate config channel or native dependency.
 
+**Q-27② optional Dual-LLM isolation** (`@dsh-android/plugin-guard`, `quarantine.js`): `android/quarantine/sanitize
+{text, provider?, model?, reasoningEffort?}` → `{summary, route}`. When the user enables 双模型隔离处理 in 设置 → 隐私与访问,
+`CapabilityHub` sends untrusted tool-result text here instead of to the main model; a tool-less LLM call over the
+existing `llm` service rewrites it into a bounded neutral JSON summary (12,000 input chars, 512 output tokens, 20 s
+deadline, lowest reasoning effort unless the user selects a model/level), and any invalid response fails closed
+(`quarantine_failed`) so nothing enters the main model. No new network surface, credentials or process.
+
 ### 2.7 Turn ends and continuation — `@dsh-android/plugin-guard` (`continuation.js`, #37)
 
 dsh's loop has no step limit. A turn ends (`turn/end.reason.kind`) when the model answers without a tool call

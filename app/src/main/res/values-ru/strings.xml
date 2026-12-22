@@ -1208,4 +1208,11 @@
     <string name="ext_builtin">Встроенные плагины</string>
     <string name="ext_builtin_desc">Настройки встроенных плагинов движка через те же формы, что и для установленных плагинов; автоперевод также здесь</string>
     <string name="ext_builtin_none">В этой версии движка нет редактируемых настроек встроенных плагинов</string>
+    <string name="dual_llm_isolation">Изоляция двумя моделями (экспериментально)</string>
+    <string name="dual_llm_isolation_desc">При включении внешние данные и результаты инструментов сначала переписываются в нейтральное резюме изолированной моделью без инструментов; по умолчанию выключено, добавляет один вызов модели</string>
+    <string name="quarantine_model">Изолированная модель</string>
+    <string name="quarantine_model_default">Как модель по умолчанию (минимальные размышления)</string>
+    <string name="quarantine_effort">Уровень размышлений изоляции</string>
+    <string name="quarantine_effort_desc">Только для вызова резюмирования; по умолчанию минимальный</string>
+    <string name="quarantine_effort_lowest">Минимальный (по умолчанию)</string>
 </resources>
