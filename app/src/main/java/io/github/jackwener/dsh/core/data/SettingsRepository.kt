@@ -152,7 +152,15 @@ data class Settings(
     val choice: ModelChoice get() = resolveChoice(provider, model, providers, engineCatalog)
 
     /** The selected third-party model's reasoning selector (null for DeepSeek, or while unknown). */
-    val reasoning: ModelReasoning? get() = if (choice.isDeepSeek) null else ReasoningLevels.of(choice.routeProvider, choice.model, reasoningCatalog)
+    val reasoning: ModelReasoning? get() {
+        val c = choice
+        val p = c.provider
+        return when {
+            c.isDeepSeek -> null
+            p != null -> ReasoningLevels.of(p, c.model, reasoningCatalog)
+            else -> ReasoningLevels.of(c.routeProvider, c.model, reasoningCatalog)
+        }
+    }
     /** The saved 推理强度 of the selected third-party model, null = its default. */
     val reasoningChoice: String? get() = if (choice.isDeepSeek) null else reasoningChoices[ReasoningLevels.key(choice.routeProvider, choice.model)]
     /** The level the selected third-party route sends: the saved one while the model offers it, else none. */

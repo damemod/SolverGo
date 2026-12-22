@@ -41,10 +41,14 @@ data class ResolvedModel(
     /** The third-party level the conversation saved (null = the model's default). */
     val reasoningChoice: String? get() = selection.effort.takeUnless { selection.isDeepSeek }
     /** The third-party model's reasoning selector from [catalog] (null for DeepSeek, or while unknown). */
-    fun reasoning(catalog: Map<String, ModelReasoning>): ModelReasoning? = when {
-        choice.isDeepSeek -> null
-        choice.provider != null -> ReasoningLevels.of(choice.provider, choice.model, catalog)
-        else -> ReasoningLevels.of(choice.routeProvider, choice.model, catalog)
+    fun reasoning(catalog: Map<String, ModelReasoning>): ModelReasoning? {
+        val c = choice
+        val p = c.provider
+        return when {
+            c.isDeepSeek -> null
+            p != null -> ReasoningLevels.of(p, c.model, catalog)
+            else -> ReasoningLevels.of(c.routeProvider, c.model, catalog)
+        }
     }
 }
 
