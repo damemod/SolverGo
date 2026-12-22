@@ -74,18 +74,32 @@ class SafRootRegistryTest {
         assertTrue(r.active(1600L).isEmpty())
     }
 
-    @Test fun `authorization request falls back to the existing parent for a not-yet-created path`() {
+    @Test fun `grantableParent resolves the nearest existing grantable directory`() {
         val r = registry()
-        assertEquals("/storage/emulated/0/Download", r.existingRequestPath("Download/new/sub"))
-        assertEquals("/storage/emulated/0/Download", r.existingRequestPath("/sdcard/Download/a.txt"))
-        assertEquals("/storage/emulated/0/Download", r.existingRequestPath("Download", targetExistsAsDir = true))
-        // Boundary-bounded parent coverage: Download covers its children, never a sibling prefix.
-        // A Download root selection is never a valid covering grant for a child path (Android
-        // forbids granting the Downloads root itself); the real subfolder selection now passes.
-        assertTrue(!r.selectionCovers("/storage/emulated/0/Download/new", "/storage/emulated/0/Download"))
-        assertTrue(r.selectionCovers("/storage/emulated/0/Download/sub", "/storage/emulated/0/Download/sub"))
-        assertTrue(r.selectionCovers("/storage/emulated/0/Download", "/storage/emulated/0"))
-        assertTrue(!r.selectionCovers("/storage/emulated/0/Download/a", "/storage/emulated/0/Downloads"))
+        val existing = setOf("/storage/emulated/0", "/storage/emulated/0/Documents", "/storage/emulated/0/Download/sub")
+        val exists: (String) -> Boolean = { it in existing }
+        assertEquals("/storage/emulated/0/Download/sub", r.grantableParent("Download/sub/new.txt", exists))
+        assertEquals("/storage/emulated/0/Documents", r.grantableParent("Documents/a.txt", exists))
+        // The public root and Download root are never returned as a requestable directory.
+        assertNull(r.grantableParent("Download/a.txt", exists))
+        assertNull(r.grantableParent("new.txt", exists))
+    }
+
+    @Test fun `public root and its ancestors are never valid covering selections`() {
+        val r = registry()
+        assertTrue(!r.selectionCovers("Download/new", "/"))
+        assertTrue(!r.selectionCovers("Download/new", "/storage/emulated/0"))
+        assertTrue(!r.selectionCovers("Download/new", "/storage/emulated"))
+        assertTrue(!r.selectionCovers("Download/new", "/storage/emulated/0/Download"))
+        assertTrue(r.selectionCovers("Download/new", "/storage/emulated/0/Download/sub"))
+        assertTrue(r.selectionCovers("Documents/a.txt", "/storage/emulated/0/Documents"))
+        // Every user's own external root is used verbatim, with no hardcoded user id.
+        for (user in listOf(0, 10, 11, 99)) {
+            val multi = SafRootRegistry("/storage/emulated/$user")
+            assertTrue(!multi.selectionCovers("Download/new", "/storage/emulated/$user"))
+            assertTrue(!multi.selectionCovers("Download/new", "/storage/emulated/$user/Download"))
+            assertTrue(multi.selectionCovers("Download/new", "/storage/emulated/$user/Download/sub"))
+        }
     }
 
     @Test fun `coveringRoot resolves the effective root with session scope`() {
@@ -98,14 +112,18 @@ class SafRootRegistryTest {
         assertEquals(g.uri, r.coveringRoot("/sdcard/Download/secret/a", 2000L, "s2")?.uri)
     }
 
-    @Test fun `Downloads root is denied as platform-ungrantable while a Download subfolder stays grantable`() {
+    @Test fun `only the public root and Download root are platform-ungrantable`() {
         val r = registry()
-        val rootDenied = r.decide("Download", 2000L) as SafDecision.Denied
-        assertEquals(SafDenial.NOT_GRANTABLE, rootDenied.code)
-        val childDenied = r.decide("/sdcard/Download/a.txt", 2000L) as SafDecision.Denied
-        assertEquals(SafDenial.NOT_GRANTABLE, childDenied.code)
-        // A subfolder selected by the user (real document id primary:Download/sub) is not the
-        // platform-forbidden root and can still be granted.
+        assertEquals(SafDenial.NOT_GRANTABLE, (r.decide("Download", 2000L) as SafDecision.Denied).code)
+        assertEquals(SafDenial.NOT_GRANTABLE, (r.decide("/", 2000L) as SafDecision.Denied).code)
+        for (user in listOf(10, 11, 99)) {
+            val multi = SafRootRegistry("/storage/emulated/$user")
+            assertEquals(SafDenial.NOT_GRANTABLE, (multi.decide("Download", 2000L) as SafDecision.Denied).code)
+            assertEquals(SafDenial.NOT_GRANTED, (multi.decide("Documents/a.txt", 2000L) as SafDecision.Denied).code)
+        }
+        // Ordinary directories and Download children ask for a grant, not a platform error.
+        assertEquals(SafDenial.NOT_GRANTED, (r.decide("Documents/a.txt", 2000L) as SafDecision.Denied).code)
+        assertEquals(SafDenial.NOT_GRANTED, (r.decide("/sdcard/Download/a.txt", 2000L) as SafDecision.Denied).code)
         r.grant("content://x/sub", "/sdcard/Download/sub", SafSource.Request, "jit", 1000L)
         assertTrue(r.decide("/sdcard/Download/sub/a.txt", 2000L) is SafDecision.Allowed)
     }
@@ -120,16 +138,6 @@ class SafRootRegistryTest {
         assertTrue(!r.selectionCovers("/sdcard/Download/project/new", "/sdcard/Download"))
         // But selecting the real subfolder covers the same target.
         assertTrue(r.selectionCovers("/sdcard/Download/project/new", "/sdcard/Download/project"))
-    }
-
-    @Test fun `first null picker callback keeps the grant card pending until a real covering uri`() {
-        // Android OpenDocumentTree can callback null first, then the real tree URI. The card must
-        // not be completed as rejected on the first null, but decline must still remove it.
-        assertEquals(GrantDecision.Pending, SafGrantCallback.decide(null, explicitDecline = false, selectedCoversTarget = false))
-        assertEquals(GrantDecision.Granted, SafGrantCallback.decide("content://tree/x", explicitDecline = false, selectedCoversTarget = true))
-        assertEquals(GrantDecision.Declined, SafGrantCallback.decide(null, explicitDecline = true, selectedCoversTarget = false))
-        // A real uri that does not cover the target stays pending (card remains for re-selection).
-        assertEquals(GrantDecision.Pending, SafGrantCallback.decide("content://tree/x", explicitDecline = false, selectedCoversTarget = false))
     }
 
     @Test fun `a permanent root has no expiry`() {

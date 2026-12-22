@@ -619,10 +619,13 @@ object Projector {
         if (!running) open()?.let { t -> close(t, events.lastOrNull()?.time ?: t.start, TurnStatus.Stopped) }
         turns += pendingCommands
         turns.forEach { t -> t.blocks.replaceAll { b -> if (b is Block.Tool) withCard(b, cards, undone) else b } }
-        // A live delta belongs to the open turn only. Once the durable assistant message
-        // settles, SessionStore clears liveDraft; turn/end closes the open turn and also hides it.
-        val draft = live?.takeIf { it.visible && open() != null }
-        return Conversation(turns.map { it.build() }, todos, context, total, cwd, audit.toList(), draft)
+        return withLive(Conversation(turns.map { it.build() }, todos, context, total, cwd, audit.toList()), live)
+    }
+
+    /** O(1) attachment of the transient live preview to an already projected conversation. */
+    fun withLive(base: Conversation, live: LiveDraft?): Conversation {
+        val draft = live?.takeIf { it.visible && base.turns.lastOrNull()?.end == null }
+        return if (base.live == draft) base else base.copy(live = draft)
     }
 
     /**

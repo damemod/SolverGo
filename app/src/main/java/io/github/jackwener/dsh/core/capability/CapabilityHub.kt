@@ -339,8 +339,15 @@ class CapabilityHub @Inject constructor(
                             "The folder is still not granted after two attempts. Ask the user to grant it in DSH → Settings → Storage access.")
                         continue
                     }
-                    val scope = call.waitFor("grant folder '${e.path}'") {
-                        sessions.get().requestStorageGrant(sessionId, name, e.path)
+                    val wanted = sessions.get().grantableStoragePath(e.path)
+                    if (wanted == null) {
+                        result = ToolResult.error(io.github.jackwener.dsh.core.capability.tools.SafDenial.NOT_GRANTABLE,
+                            "Path '${e.path}' has no existing folder that Android allows to grant via SAF; " +
+                                "ask the user to create and grant an existing subfolder, or work inside a granted root.")
+                        continue
+                    }
+                    val scope = call.waitFor("grant folder '$wanted'") {
+                        sessions.get().requestStorageGrant(sessionId, name, wanted)
                     }
                     if (scope == null) {
                         result = ToolResult.error(e.code, "The user declined the storage grant; continue without this path or explain what is needed.")

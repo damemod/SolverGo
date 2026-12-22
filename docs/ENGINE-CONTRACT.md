@@ -279,7 +279,7 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   rejected | cancelled`) and `user-question/ask` `{ requestId, sessionId, questions }` (`ask_user_question` tool, plan
   mode; `user-question.cancelled { requestId }` withdraws one); consumes `session.event` / `session.status`
   notifications. Also consumes `assistant/live-chunk { sessionId, frame }` (plugin-guard bridges dsh's
-  `agent/assistant-stream`; `frame` is `start` / `chunk` / `end` with at most 40 ms coalescing of text deltas):
+  `agent/assistant-stream`; `frame` is `start` / `chunk` / `end` with 80 ms coalescing of consecutive text/reasoning deltas):
   the App keeps it in `SessionLive.liveDraft` only, never writes it to Room, and clears it on the durable
   `assistant/message` / `assistant/attempt` or turn-end. plugin-guard adds `argsDigest` (canonical-JSON SHA-256 of the call's arguments) and patch 27
   forwards it; the app binds `(sessionId, callId) → (tool, digest, engine generation)` on every allowed decision and

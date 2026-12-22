@@ -543,9 +543,11 @@ export function apply(ctx, config = {}) {
   // frames. Without this bridge the app only receives the final assistant/message,
   // so third-party models appear frozen for the whole request and then dump the
   // full reply at turn end. Keep the full stream on the wire, but coalesce text /
-  // reasoning fragments every 40 ms so a fast provider cannot flood the UI; every
+  // reasoning fragments every 80 ms so a fast provider cannot flood the UI; every
   // start/chunk/end frame still has the exact shape the Web client consumes.
   const liveFrames = new Map()
+  const LIVE_WINDOW_MS = 80
+  const LIVE_MAX_CHUNKS = 64
   const notifyLive = (sessionId, frame) => {
     try { ctx.emit('sdk-extensions/notify', 'assistant/live-chunk', { sessionId, frame }) } catch {}
   }
@@ -554,19 +556,15 @@ export function apply(ctx, config = {}) {
     if (entry === undefined) return
     const chunks = entry.chunks.splice(0)
     if (chunks.length === 0) return
-    if (chunks.length === 1) { notifyLive(sessionId, chunks[0]); return }
-    // Merge adjacent text/reasoning deltas with the same block index; keep tool-call
-    // deltas separate because the app may inspect names/ids as they grow.
+    // Merge adjacent text/reasoning deltas regardless of their raw frame indices (dsh
+    // assigns a strictly increasing index to every raw frame, so equality never holds).
+    // Keep the FIRST frame's index: the app dedups only index <= lastIndex, so gaps are
+    // fine and no delta is lost or duplicated. Tool-call deltas stay separate.
     const merged = []
     for (const chunk of chunks) {
       const prev = merged[merged.length - 1]
       if (prev !== undefined && prev.chunk.type === chunk.chunk.type &&
-          (chunk.chunk.type === 'text-delta' || chunk.chunk.type === 'reasoning-delta') &&
-          prev.chunk.index === chunk.chunk.index) {
-        // Keep the FIRST frame's index: dsh's per-attempt index is assigned per raw frame. When
-        // two frames become one, the app only skips duplicate indices (<= lastIndex), so this
-        // merged frame keeps the first index and appends all text. The next frame gets a fresh
-        // higher index, so no delta is dropped and none is duplicated.
+          (chunk.chunk.type === 'text-delta' || chunk.chunk.type === 'reasoning-delta')) {
         prev.chunk = { ...prev.chunk, text: (prev.chunk.text ?? '') + (chunk.chunk.text ?? '') }
       } else merged.push({ ...chunk, chunk: { ...chunk.chunk } })
     }
@@ -594,8 +592,13 @@ export function apply(ctx, config = {}) {
     if (frame.type !== 'chunk' || frame.chunk === undefined) return
     entry.chunks.push({ type: 'chunk', attemptId: frame.attemptId, turn: frame.turn, step: frame.step, index: frame.index, time: frame.time ?? now, chunk: frame.chunk })
     if (entry.timer === undefined) {
-      entry.timer = setTimeout(() => { entry.timer = undefined; flushLive(sessionId) }, 40)
+      entry.timer = setTimeout(() => { entry.timer = undefined; flushLive(sessionId) }, LIVE_WINDOW_MS)
       entry.timer.unref?.()
+    }
+    if (entry.chunks.length >= LIVE_MAX_CHUNKS) {
+      clearTimeout(entry.timer)
+      entry.timer = undefined
+      flushLive(sessionId)
     }
   })
   // ── 3b. App 经验库: routes and post-turn reflection (experience.js) ──────────

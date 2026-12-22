@@ -13,7 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.jackwener.dsh.core.designsystem.ChatImage
+import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshMarkdown
+import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.LocalImageScope
 import io.github.jackwener.dsh.core.session.AttachmentImage
 import io.github.jackwener.dsh.core.session.Block
@@ -41,26 +43,18 @@ fun AssistantText(b: Block.Text, selectable: Boolean) {
 }
 
 /**
- * In-flight assistant text streamed before the durable `assistant/message` lands. Rendered with
- * the same markdown path as a settled reply, keyed on the text so a delta only recomposes the
- * answer section; when the durable block arrives SessionStore clears the draft and this unmounts.
+ * In-flight assistant text streamed before the durable `assistant/message` lands. Plain text
+ * on purpose: markdown splitting and image resolution over the whole growing prefix on every
+ * delta are quadratic and stall the stream; the settled reply renders through [AssistantText].
  * [reasoning] is shown only while no answer text is available (thinking preview).
  */
 @Composable
-fun LiveAssistantText(draft: LiveDraft, selectable: Boolean = false) {
+fun LiveAssistantText(draft: LiveDraft) {
     val visible = draft.text.ifBlank { null }
     if (visible != null) {
-        val parts = remember(visible) { MarkdownImages.split(visible) }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            parts.forEach { p ->
-                when (p) {
-                    is ReplyPart.Markdown -> if (selectable) SelectionContainer { DshMarkdown(p.text) } else DshMarkdown(p.text)
-                    is ReplyPart.Images -> LinkedImages(p.images)
-                }
-            }
-        }
+        Text(visible, style = DshType.s14m.copy(lineHeight = DshType.base16.lineHeight), color = Dsh.colors.labelPrimary)
     } else if (draft.reasoning.isNotBlank()) {
-        Text(draft.reasoning.trim(), style = io.github.jackwener.dsh.core.designsystem.DshType.xs13, color = io.github.jackwener.dsh.core.designsystem.Dsh.colors.labelTertiary)
+        Text(draft.reasoning.trim(), style = DshType.xs13, color = Dsh.colors.labelTertiary)
     }
 }
 

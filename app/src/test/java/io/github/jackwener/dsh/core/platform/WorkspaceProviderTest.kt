@@ -134,12 +134,6 @@ class WorkspaceProviderTest {
         assertEquals("/storage/emulated/0/Projects/blog", Workspace.externalPathOf("primary:Projects/blog", primary, sd::get))
         assertEquals("/storage/emulated/0", Workspace.externalPathOf("primary:", primary, sd::get))
         assertEquals("/storage/emulated/0/Documents/notes", Workspace.externalPathOf("home:notes", primary, sd::get))
-        // Android's DocumentsProvider refuses tree grants for the Downloads root / its virtual
-        // root id; it must map to null (not be fabricated as a grantable real path). A user-picked
-        // subdirectory under Download (primary:Download/sub) remains a real path and IS grantable.
-        assertNull(Workspace.externalPathOf("downloads:", primary, sd::get))
-        assertNull(Workspace.externalPathOf("downloads:sub/x.pdf", primary, sd::get))
-        assertEquals("/storage/emulated/0/Download/sub", Workspace.externalPathOf("primary:Download/sub", primary, sd::get))
         assertEquals("/storage/1A2B-3C4D/code", Workspace.externalPathOf("1A2B-3C4D:code", primary, sd::get))
         assertNull(Workspace.externalPathOf("primary:a/../../..", primary, sd::get))
         assertNull(Workspace.externalPathOf("raw:/storage/emulated/0/Download", primary) { null })

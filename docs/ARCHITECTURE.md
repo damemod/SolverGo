@@ -64,7 +64,7 @@ Shizuku 用户服务（shell uid，可选）：ShellUserService
 
 ## 两条通道
 
-**SDK 通道**（stdin/stdout）：dsh 原样的 SDK JSON-RPC 2.0，App 是客户端。用到的方法有 `initialize`、`session/prompt`、`session/resume`、`shutdown`、`android/session/permission`、`android/session/mode`，以及 `account/*`。dsh 发来的服务端请求有 `approval/request`、`user-question/ask`。每个 `session.event` 都原样写进 Room 的 `events` 表；对话视图和轨迹视图都是这份日志的投影（`core/session/Projection.kt`）。运行中的 `assistant/live-chunk` 是引擎从 dsh 的 `agent/assistant-stream` 桥来的临时预览（plugin-guard 约 40ms 合并文本增量），只进 `SessionLive.liveDraft`、不入 Room，在持久 `assistant/message`/`assistant/attempt` 或回合结束时清空。
+**SDK 通道**（stdin/stdout）：dsh 原样的 SDK JSON-RPC 2.0，App 是客户端。用到的方法有 `initialize`、`session/prompt`、`session/resume`、`shutdown`、`android/session/permission`、`android/session/mode`，以及 `account/*`。dsh 发来的服务端请求有 `approval/request`、`user-question/ask`。每个 `session.event` 都原样写进 Room 的 `events` 表；对话视图和轨迹视图都是这份日志的投影（`core/session/Projection.kt`）。运行中的 `assistant/live-chunk` 是引擎从 dsh 的 `agent/assistant-stream` 桥来的临时预览（plugin-guard 约 80ms 合并连续文本/思考增量），只进 `SessionLive.liveDraft`、不入 Room，在持久 `assistant/message`/`assistant/attempt` 或回合结束时清空。
 
 **能力桥**（`DSH_BRIDGE_FD`，AF_UNIX socketpair，换行分隔的 JSON-RPC）：`plugin-device` 调用 `capability/list` 把每个 `ToolDescriptor` 注册成 dsh 工具，再用 `capability/invoke` 执行。工具描述是静态的，Shizuku 是否可用、权限是否授予都放在调用结果里返回，避免改动描述导致整段缓存的 prompt 重新计费。超时和取消规则见契约 §3.1：每个工具有一个 `timeoutMs`，App 在截止前 5 秒作答；插件超时或本轮中止时发 `capability/cancel`；所有等待在动手前都会再检查一次调用是否仍然有效。
 
@@ -80,9 +80,7 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
 
 ## 能力层（core/capability/）
 
-- **SAF 授权边界**：`SafRootRegistry` 把 Android 平台无法作为 tree 根授予的路径（如 Downloads 根及其下尚未被用户显式授予子目录的路径）判为 `saf_not_grantable`，不弹无效授权卡；错误会明确引导用户授权 Download 下已存在的子目录，之后在已授权子目录内可正常新建/读取文件。用户经系统选择器显式授予的子目录仍按白名单前缀放行；该父目录覆盖的子路径写入不再重复弹通用审批卡（仍受 `ReadOnly`/`dangerous` 约束）。新建目标的授权请求使用真实已存在的父目录/子目录，不要求授权尚不存在的完整目标路径。
-
-
+- **SAF 授权边界**：当前用户的共享存储公有根（`/storage/emulated/<user>`，多用户下按 `externalRoot` 原样）与 `Download` 目录本身不可通过 SAF 授予（`saf_not_grantable`），其余已存在目录可经系统目录选择器授予。JIT 授权向上解析到最近一个真实存在且可授予的目录，选中目录必须覆盖该请求目录才登记根；无解时直接返回 `saf_not_grantable`，不弹无效卡片。重复审批由会话范围授权 `ScopeGrants`（工具 + 父目录 `/**`，30 分钟）抑制，`outward` 仍如实记录外向写入。
 
 `CapabilityHub` 是设备能力的唯一入口。它按顺序检查：工具组是否开启 → 无人值守会话的白名单 → 锁屏 → 执行。工具缺权限时抛 `PermissionMissingException`：有人值守的会话在输入框位置显示授权卡片，用户授权后自动重试；无人值守的会话直接返回 `permission_missing`。截图类结果由 `ShotStore` 按会话保存，供界面显示。工具结果可以带一张只给用户看的卡片（`ToolResult.card`，[RESULT-CARDS.md](RESULT-CARDS.md)）：存成 `app/card` 本地事件，从不进入发给引擎的结果；引擎内置工具的卡片由 `CardDerivers` 在投影时推导；Change 卡的撤销由 `UndoLedger` 执行。
 

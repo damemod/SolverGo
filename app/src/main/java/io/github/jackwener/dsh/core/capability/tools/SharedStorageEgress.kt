@@ -34,12 +34,6 @@ object SharedStorageEgress {
         return targets.any { raw -> !PrivateStorage.isPrivate(canonicalize(raw, externalRoot)) }
     }
 
-    /** Real target paths for a write tool, or null when arguments are unparseable/unknown. */
-    fun targets(tool: String, args: String?, externalRoot: String): List<String>? {
-        if (args.isNullOrBlank()) return null
-        return parseTargets(tool, args, externalRoot)
-    }
-
     /** Real parameter names of each write tool, mirroring FileTools. Unknown tool -> null. */
     private fun parseTargets(tool: String, args: String, externalRoot: String): List<String>? = runCatching {
         val obj = RpcJson.parseToJsonElement(args) as? JsonObject ?: return@runCatching null
