@@ -344,8 +344,13 @@ class FileTools @Inject constructor(
             string("path", "Directory, default the first granted folder")
             bool("recursive", "Include subdirectories")
             int("limit", "Max entries, default 300")
+            bool("roots", "List granted storage folders instead of a directory")
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
+                if (args.bool("roots") == true) {
+                    val roots = safRoots.registry.visible(System.currentTimeMillis(), call.sessionId).map { it.path }
+                    return@io ToolResult.text(if (roots.isEmpty()) "No storage folders granted." else roots.joinToString("\n"))
+                }
                 val t = resolve(args.str("path"), call.sessionId)
                 val limit = (args.int("limit") ?: 300).coerceIn(1, 2000)
                 val shown = ArrayList<Pair<String, SafEntry>>(limit)

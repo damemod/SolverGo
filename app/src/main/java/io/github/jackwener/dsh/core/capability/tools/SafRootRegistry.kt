@@ -148,6 +148,15 @@ class SafRootRegistry(private val externalRoot: String) {
         roots.values.filter { !it.expired(now) }.sortedBy { it.grantedAt }
 
     /**
+     * 当前可见且有效的根（Global + 本会话），按路径排序；只用于向模型说明已授权范围，
+     * 不暴露未授权目录，也不修改注册表。
+     */
+    fun visible(now: Long, sessionId: String?): List<SafRoot> =
+        roots.values.filter { root ->
+            !root.expired(now) && (root.scope == SafScope.Global || (sessionId != null && root.sessionId == sessionId))
+        }.sortedBy { it.path }
+
+    /**
      * 原始快照：返回所有根（含已过期），不清理。reconcile 用它区分"过期根"与"未知根"，
      * 避免把过期短期根误当成新授权补回成永久 User 根（TTL 被绕过）。
      */

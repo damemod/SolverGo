@@ -8,6 +8,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.platform.SafRoots
+import io.github.jackwener.dsh.core.platform.Workspace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -162,6 +163,18 @@ class SafRootsStore @Inject constructor(
         if (!registry.selectionCovers(target, selected)) return null
         return grant(uri, source, reason, scope = scope, sessionId = sessionId)
             ?.takeIf { registry.selectionCovers(target, it.path) }
+    }
+
+    /**
+     * 用户从系统选择器自选目录（无预设目标路径）的授权：仍需真实路径且不能是平台不可授予的
+     * 公有根/Download 根；选择器即用户同意，不建立任何额外权限。
+     */
+    fun grantAny(
+        uri: android.net.Uri, source: SafSource, reason: String, scope: SafScope, sessionId: String?,
+    ): SafRoot? {
+        val path = Workspace.pickedDir(context, uri)?.dir?.path ?: return null
+        if (registry.platformUngrantable(path)) return null
+        return grant(uri, source, reason, scope = scope, sessionId = sessionId)
     }
 
     private fun persist() {

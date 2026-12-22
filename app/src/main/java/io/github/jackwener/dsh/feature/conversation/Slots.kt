@@ -181,7 +181,10 @@ private fun StorageGrantCard(p: PendingPermission, onGrant: (io.github.jackwener
     }
     fun decline() { answered = true; onGrant(null, null) }
     AttentionCard(stringResource(R.string.saf_grant_strip), answered, body = {
-        Text(stringResource(R.string.saf_grant_body, stringResource(ToolPresentation.info(p.toolName).title), p.safPath ?: p.what),
+        val title = stringResource(ToolPresentation.info(p.toolName).title)
+        val path = p.safPath
+        Text(if (path.isNullOrBlank()) stringResource(R.string.saf_grant_any_body, title)
+            else stringResource(R.string.saf_grant_body, title, path),
             style = DshType.s14m.copy(lineHeight = DshType.base16.lineHeight), color = c.labelPrimary)
         Text(stringResource(R.string.saf_grant_turn), style = DshType.xxs12, color = c.labelTertiary)
         if (mismatch) Text(stringResource(R.string.saf_grant_mismatch), style = DshType.xxs12, color = c.error)

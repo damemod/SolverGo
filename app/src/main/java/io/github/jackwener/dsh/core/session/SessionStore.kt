@@ -128,7 +128,7 @@ class SessionStore @Inject constructor(
     /** SAF JIT 授权卡：会话被拒路径 → 用户选中的 scope（null=拒绝）。与 permissions 分离，回答类型不同。 */
     private val storageGrants = ConcurrentHashMap<String, CompletableDeferred<io.github.jackwener.dsh.core.capability.tools.SafScope?>>()
     /** key → (sessionId, 授权卡要求目录)；授权兑现时据此登记根。 */
-    private val storageGrantCtx = ConcurrentHashMap<String, Pair<String, String>>()
+    private val storageGrantCtx = ConcurrentHashMap<String, Pair<String, String?>>()
     private val takeovers = ConcurrentHashMap<String, CompletableDeferred<TakeoverAnswer>>()
     /**
      * Sessions whose task was already continued automatically once (after an engine loss or an
@@ -1655,11 +1655,16 @@ class SessionStore @Inject constructor(
     fun grantableStoragePath(path: String): String? =
         safRootsStore.get().registry.grantableParent(path) { runCatching { java.io.File(it).isDirectory }.getOrDefault(false) }
 
+    /** 当前会话可见的已授权存储根路径（Global + 本会话），用于告知模型可访问范围。 */
+    fun visibleStorageRoots(sessionId: String): List<String> =
+        safRootsStore.get().registry.visible(System.currentTimeMillis(), sessionId).map { it.path }
+
     /**
      * 工具命中 `saf_not_granted` 时的 JIT 授权卡：[wanted] 已由 [grantableStoragePath]
-     * 解析为真实存在且可授予的目录；挂起当前调用直到用户选 本轮/本会话/全局或拒绝（null）。
+     * 解析为真实存在且可授予的目录；[wanted] 为 null 时允许用户在系统选择器中自选任意合法目录
+     * （不依赖模型猜测路径）。挂起当前调用直到用户选 本轮/本会话/全局或拒绝（null）。
      */
-    suspend fun requestStorageGrant(sessionId: String, toolName: String, wanted: String): io.github.jackwener.dsh.core.capability.tools.SafScope? {
+    suspend fun requestStorageGrant(sessionId: String, toolName: String, wanted: String?): io.github.jackwener.dsh.core.capability.tools.SafScope? {
         if (sessionId.isEmpty()) return null
         val owner = rootOf(sessionId)
         val key = UUID.randomUUID().toString()
@@ -1667,8 +1672,9 @@ class SessionStore @Inject constructor(
         storageGrants[key] = deferred
         storageGrantCtx[key] = owner to wanted
         return try {
-            awaitCard(owner, PendingPermission(key, owner, toolName, null, wanted, safPath = wanted), key, storageGrants, deferred) {
-                if (!AppVisibility.isForeground) announceWaiting(owner, context.getString(R.string.perm_card_strip), wanted)
+            val what = wanted ?: context.getString(R.string.saf_grant_any)
+            awaitCard(owner, PendingPermission(key, owner, toolName, null, what, safPath = wanted ?: ""), key, storageGrants, deferred) {
+                if (!AppVisibility.isForeground) announceWaiting(owner, context.getString(R.string.perm_card_strip), what)
             }
         } finally {
             storageGrantCtx.remove(key)
@@ -1687,16 +1693,22 @@ class SessionStore @Inject constructor(
             storageGrants.remove(requestKey)?.complete(null)
             return true
         }
-        val root = safRootsStore.get().grantForTarget(
-            uri, ctx.second,
-            pathOf = { u -> Workspace.pickedDir(context, u)?.dir?.path },
-            source = if (scope == io.github.jackwener.dsh.core.capability.tools.SafScope.Global)
-                io.github.jackwener.dsh.core.capability.tools.SafSource.User
-                else io.github.jackwener.dsh.core.capability.tools.SafSource.Request,
-            reason = "just-in-time storage grant",
-            scope = scope,
-            sessionId = ctx.first,
-        ) ?: return false
+        val source = if (scope == io.github.jackwener.dsh.core.capability.tools.SafScope.Global)
+            io.github.jackwener.dsh.core.capability.tools.SafSource.User
+        else io.github.jackwener.dsh.core.capability.tools.SafSource.Request
+        val target = ctx.second?.takeIf { it.isNotBlank() }
+        val root = if (target == null) {
+            safRootsStore.get().grantAny(uri, source, "just-in-time storage grant", scope, ctx.first)
+        } else {
+            safRootsStore.get().grantForTarget(
+                uri, target,
+                pathOf = { u -> Workspace.pickedDir(context, u)?.dir?.path },
+                source = source,
+                reason = "just-in-time storage grant",
+                scope = scope,
+                sessionId = ctx.first,
+            )
+        } ?: return false
         // 用户已通过目录选择器明确同意该文件夹；同一文件夹内的写入视为同一意图，
         // 登记会话范围授权，避免引擎侧再弹一次通用审批卡（outward 仍如实记账）。
         if (scope != io.github.jackwener.dsh.core.capability.tools.SafScope.Turn) {
