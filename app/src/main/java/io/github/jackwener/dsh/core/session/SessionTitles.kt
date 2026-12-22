@@ -27,7 +27,8 @@ object SessionTitles {
     fun pinned(st: Settings): SessionModel? {
         val provider = st.titleProvider ?: return null
         val model = st.titleModel?.takeIf { it.isNotEmpty() } ?: return null
-        return SessionModel(provider, model).takeIf { SessionModels.available(it, st, st.engineCatalog) }
+        // A pinned title model must be listed in the last known directory (never an unverified route).
+        return SessionModel(provider, model).takeIf { SessionModels.available(it, st, st.engineCatalog.takeIf { c -> !c.isEmpty }) }
     }
 
     /** The levels 推理等级 offers besides [LOWEST]: the pinned model's, or [CONVERSATION] while following. */
