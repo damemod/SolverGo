@@ -580,6 +580,11 @@
     <string name="screen_privacy_pattern_invalid">Недопустимое правило: не пустое, до 200 символов и не совпадает с пустой строкой</string>
     <string name="screen_privacy_pattern_remove">Удалить</string>
     <string name="approval_untrusted_note">В этом ходе уже читались внешние или инструментальные данные; аргументы могут зависеть от них. Проверьте перед разрешением.</string>
+    <string name="plain_approvals">Простые пояснения к разрешениям</string>
+    <string name="plain_approvals_desc">Добавлять к карточке простыми словами, что будет сделано; исходные параметры и предупреждения остаются</string>
+    <string name="approval_plain_action">Будет выполнено: %1$s %2$s</string>
+    <string name="approval_plain_outward">Операция отправит или передаст данные другому приложению, контакту, общему хранилищу или внешнему сервису.</string>
+    <string name="approval_plain_sensitive">Операция прочитает конфиденциальные данные.</string>
     <string name="keep_alive">Работа в фоне</string>
     <string name="keep_alive_device">Этот телефон: %1$s</string>
     <string name="keep_alive_desc">Многие системы завершают DSH в фоне, и автоматизация с долгими задачами прерывается. Открой по порядку настройки ниже:</string>
@@ -1179,12 +1184,10 @@
     <!-- SAF scope grant card -->
     <string name="saf_grant_strip">Требуется доступ к папке</string>
     <string name="saf_grant_body">«%1$s» нужен доступ к папке. В системном выборе выберите папку, содержащую этот путь: %2$s</string>
-    <string name="saf_grant_any">Выберите папку, которую нужно предоставить DSH.</string>
-    <string name="saf_grant_any_body">«%1$s» нужен доступ к папке. В системном выборе выберите папку, которую нужно предоставить DSH.</string>
     <string name="saf_grant_turn">Только этот ход</string>
     <string name="saf_grant_session">Этот сеанс</string>
     <string name="saf_grant_global">Глобально (постоянно)</string>
-    <string name="saf_grant_mismatch">Выбранная папка недоступна или не содержит целевой путь. Выберите другую папку.</string>
+    <string name="saf_grant_mismatch">Выбранная папка не содержит целевой путь. Выберите папку, которая его охватывает.</string>
     <string name="saf_grant_pick">Выбрать папку и разрешить</string>
     <string name="approval_args_expand">Показать все аргументы</string>
     <string name="approval_args_collapse">Свернуть аргументы</string>

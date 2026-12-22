@@ -87,6 +87,8 @@ data class Settings(
     val theme: ThemeMode = ThemeMode.System,
     val workDetails: WorkDetails = WorkDetails.Standard,
     val busySend: BusySend = BusySend.Queue,
+    /** Q-35: show a plain-language explanation on approval cards (original parameters stay visible). */
+    val plainApprovals: Boolean = false,
     val defaultPreset: PermissionPreset = PermissionPreset.Full,
     /** 允许其他 App 调用: whether the exported RUN_TASK entry accepts tasks from other apps. Off by default. */
     val allowExternalApps: Boolean = false,
@@ -150,9 +152,13 @@ data class Settings(
     val choice: ModelChoice get() = resolveChoice(provider, model, providers, engineCatalog)
 
     /** The selected third-party model's reasoning selector (null for DeepSeek, or while unknown). */
-    val reasoning: ModelReasoning? get() = choice.provider?.let { ReasoningLevels.of(it, choice.model, reasoningCatalog) }
+    val reasoning: ModelReasoning? get() = when {
+        choice.isDeepSeek -> null
+        choice.provider != null -> ReasoningLevels.of(choice.provider, choice.model, reasoningCatalog)
+        else -> ReasoningLevels.of(choice.routeProvider, choice.model, reasoningCatalog)
+    }
     /** The saved 推理强度 of the selected third-party model, null = its default. */
-    val reasoningChoice: String? get() = choice.provider?.let { reasoningChoices[ReasoningLevels.key(it.id, choice.model)] }
+    val reasoningChoice: String? get() = if (choice.isDeepSeek) null else reasoningChoices[ReasoningLevels.key(choice.routeProvider, choice.model)]
     /** The level the selected third-party route sends: the saved one while the model offers it, else none. */
     val reasoningEffort: String? get() = ReasoningLevels.effective(reasoning, reasoningChoice)
     /** 兼容模式 in effect: the user's choice, else whether repeated native crashes turned it on (#66). */
@@ -192,6 +198,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val theme = stringPreferencesKey("theme")
         val workDetails = stringPreferencesKey("work_details")
         val busySend = stringPreferencesKey("busy_send")
+        val plainApprovals = booleanPreferencesKey("plain_approvals")
         val preset = stringPreferencesKey("default_preset")
         val externalApps = booleanPreferencesKey("allow_external_apps")
         val agentScreen = booleanPreferencesKey("agent_screen")
@@ -253,6 +260,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         theme = this[K.theme]?.let { v -> ThemeMode.entries.firstOrNull { it.name == v } } ?: ThemeMode.System,
         workDetails = this[K.workDetails]?.let { v -> WorkDetails.entries.firstOrNull { it.name == v } } ?: WorkDetails.Standard,
         busySend = this[K.busySend]?.let { v -> BusySend.entries.firstOrNull { it.name == v } } ?: BusySend.Queue,
+        plainApprovals = this[K.plainApprovals] ?: false,
         defaultPreset = PermissionPreset.of(this[K.preset]),
         allowExternalApps = this[K.externalApps] ?: false,
         agentScreen = this[K.agentScreen] ?: true,
@@ -340,6 +348,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setTheme(mode: ThemeMode) = context.store.edit { it[K.theme] = mode.name }
     suspend fun setWorkDetails(v: WorkDetails) = context.store.edit { it[K.workDetails] = v.name }
     suspend fun setBusySend(v: BusySend) = context.store.edit { it[K.busySend] = v.name }
+    suspend fun setPlainApprovals(on: Boolean) = context.store.edit { it[K.plainApprovals] = on }
     suspend fun setDefaultPreset(p: PermissionPreset) = context.store.edit { it[K.preset] = p.id }
     suspend fun setAllowExternalApps(on: Boolean) = context.store.edit { it[K.externalApps] = on }
     suspend fun setAgentScreen(on: Boolean) = context.store.edit { it[K.agentScreen] = on }

@@ -1492,7 +1492,7 @@ class SessionStore @Inject constructor(
                     val canAlways = risk != Risk.dangerous && args != null
                     val shownScope = if (canAlways) scope else null
                     val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, canAlways, shownScope,
-                        untrusted = live.untrustedSinceUser), key, approvals, deferred) {
+                        untrusted = live.untrustedSinceUser, outward = outward), key, approvals, deferred) {
                         if (!AppVisibility.isForeground) announceWaiting(
                             sessionId, context.getString(R.string.notif_approval_title),
                             context.getString(R.string.notif_approval_text, tool), requestKey = quickAnswer)

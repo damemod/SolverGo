@@ -114,7 +114,7 @@ private fun ApprovalArguments(fullArgs: String?, expanded: Boolean, onToggle: ()
 
 /** dsh ApprovalCard — replaces the composer: 拒绝 / 允许一次 / 始终允许. */
 @Composable
-fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
+fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain: Boolean = false) {
     val c = Dsh.colors
     val context = LocalContext.current
     var answered by remember(a.requestKey) { mutableStateOf(false) }
@@ -137,6 +137,12 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
             else if (a.risk == Risk.sensitive) Tag(stringResource(R.string.risk_sensitive), Tone.Warn)
         }
         if (!summary.isNullOrBlank()) Text(summary, style = DshType.xs13, color = c.labelSecondary)
+        if (plain) {
+            Text(stringResource(R.string.approval_plain_action, stringResource(info.title), summary.orEmpty()),
+                style = DshType.xs13, color = c.labelPrimary)
+            if (a.outward) Text(stringResource(R.string.approval_plain_outward), style = DshType.xs13, color = c.error)
+            if (a.risk == Risk.sensitive) Text(stringResource(R.string.approval_plain_sensitive), style = DshType.xs13, color = c.error)
+        }
         if (a.untrusted) Text(stringResource(R.string.approval_untrusted_note), style = DshType.xs13, color = c.error)
         ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
         // say what "始终允许" would cover here, so the grant is never a blind whole-tool switch.

@@ -583,6 +583,11 @@
     <string name="screen_privacy_pattern_invalid">Invalid rule: non-empty, at most 200 chars and must not match the empty string</string>
     <string name="screen_privacy_pattern_remove">Remove</string>
     <string name="approval_untrusted_note">External or tool content was read earlier this turn; these arguments may be influenced by it. Verify before approving.</string>
+    <string name="plain_approvals">Plain-language approval notes</string>
+    <string name="plain_approvals_desc">Add a plain-language explanation to approval cards; original arguments and risk warnings stay visible</string>
+    <string name="approval_plain_action">This will: %1$s %2$s</string>
+    <string name="approval_plain_outward">This sends or shares content with another app, contact, shared storage or an external service.</string>
+    <string name="approval_plain_sensitive">This reads sensitive data.</string>
     <string name="keep_alive">Keep running in background</string>
     <string name="keep_alive_device">This device: %1$s</string>
     <string name="keep_alive_desc">Many ROMs kill DSH in the background, interrupting automations and long tasks. Open each setting below:</string>
@@ -1181,12 +1186,10 @@
     <!-- SAF scope grant card -->
     <string name="saf_grant_strip">Folder access needed</string>
     <string name="saf_grant_body">"%1$s" needs folder access to continue. In the system picker, select the folder containing this path: %2$s</string>
-    <string name="saf_grant_any">Choose a folder to grant to DSH.</string>
-    <string name="saf_grant_any_body">"%1$s" needs a folder grant to continue. In the system picker, select the folder to grant to DSH.</string>
     <string name="saf_grant_turn">This turn only</string>
     <string name="saf_grant_session">This session</string>
     <string name="saf_grant_global">Global (persistent)</string>
-    <string name="saf_grant_mismatch">The selected folder is unavailable or does not cover the target. Pick another folder.</string>
+    <string name="saf_grant_mismatch">The selected folder does not cover the target. Pick a folder that contains it.</string>
     <string name="saf_grant_pick">Pick a folder and grant</string>
     <string name="approval_args_expand">Show all arguments</string>
     <string name="approval_args_collapse">Collapse arguments</string>

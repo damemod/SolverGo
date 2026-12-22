@@ -41,7 +41,11 @@ data class ResolvedModel(
     /** The third-party level the conversation saved (null = the model's default). */
     val reasoningChoice: String? get() = selection.effort.takeUnless { selection.isDeepSeek }
     /** The third-party model's reasoning selector from [catalog] (null for DeepSeek, or while unknown). */
-    fun reasoning(catalog: Map<String, ModelReasoning>): ModelReasoning? = choice.provider?.let { ReasoningLevels.of(it, choice.model, catalog) }
+    fun reasoning(catalog: Map<String, ModelReasoning>): ModelReasoning? = when {
+        choice.isDeepSeek -> null
+        choice.provider != null -> ReasoningLevels.of(choice.provider, choice.model, catalog)
+        else -> ReasoningLevels.of(choice.routeProvider, choice.model, catalog)
+    }
 }
 
 object SessionModels {
@@ -106,7 +110,8 @@ object SessionModels {
      */
     fun route(m: SessionModel, st: Settings, catalog: Map<String, ModelReasoning>, deepSeekRoute: String): EngineRoute {
         if (m.isDeepSeek) return EngineRoute(deepSeekRoute, m.model, Effort.of(m.effort).id)
-        val reasoning = st.providers.firstOrNull { it.id == m.provider }?.let { ReasoningLevels.of(it, m.model, catalog) }
+        val p = st.providers.firstOrNull { it.id == m.provider }
+        val reasoning = if (p != null) ReasoningLevels.of(p, m.model, catalog) else ReasoningLevels.of(m.provider, m.model, catalog)
         return EngineRoute(m.provider, m.model, ReasoningLevels.effective(reasoning, m.effort).orEmpty())
     }
 }
