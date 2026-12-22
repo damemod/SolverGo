@@ -149,6 +149,34 @@ class SafRootsStore @Inject constructor(
     fun granted(path: String, sessionId: String? = null): Boolean =
         registry.decide(path, System.currentTimeMillis(), sessionId) is SafDecision.Allowed
 
+    /**
+     * 一次共享存储写入的目标是否全部已被用户授予的 SAF 根覆盖（按会话作用域判定）。
+     * 用户通过系统目录选择器授权父目录是明确同意；覆盖内的子路径不再被当成未授权外向写入
+     * 重复弹审批卡，只保留危险操作/预设层的原有约束（ReadOnly 仍拒绝、dangerous 仍需确认）。
+     * 目标无法解析/为空/任何一个不在有效根内时返回 false（fail closed）。
+     */
+    fun coversWrite(tool: String, args: String?, sessionId: String, externalRoot: String): Boolean {
+        val targets = SharedStorageEgress.targets(tool, args, externalRoot) ?: return false
+        if (targets.isEmpty() || targets.any { it.isBlank() }) return false
+        val now = System.currentTimeMillis()
+        return targets.all { registry.isAllowed(it, now, sessionId) }
+    }
+
+    /**
+     * 授权前兑现校验：用户在系统目录选择器里选中的目录是否真的覆盖 [target]，
+     * 并返回登记后的根（不覆盖返回 null，绝不建立无效授权导致反复弹卡）。
+     * [pathOf] 把选择器返回的 tree URI 映射为规范路径（虚拟/网盘无真实路径返回 null）。
+     */
+    fun grantForTarget(
+        uri: android.net.Uri, target: String, pathOf: (android.net.Uri) -> String?,
+        source: SafSource, reason: String, scope: SafScope, sessionId: String?,
+    ): SafRoot? {
+        val selected = pathOf(uri)?.takeIf { it.isNotBlank() } ?: return null
+        if (!registry.selectionCovers(target, selected)) return null
+        return grant(uri, source, reason, scope = scope, sessionId = sessionId)
+            ?.takeIf { registry.selectionCovers(target, it.path) }
+    }
+
     private fun persist() {
         val snapshot = registry.active(System.currentTimeMillis())
         _roots.value = snapshot

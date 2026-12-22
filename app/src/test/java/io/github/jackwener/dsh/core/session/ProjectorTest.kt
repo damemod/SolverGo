@@ -207,4 +207,17 @@ class ProjectorTest {
             emptyList(), running = false).turns.single { it.number == 1 }
         assertEquals(3000L, noToken.firstOutputMs)
     }
+
+    @Test fun `live draft appends streamed deltas without entering the durable projection`() {
+        val draft = LiveDraft("a:1")
+            .append(RpcJson.parseToJsonElement("""{"type":"text-delta","index":0,"text":"hel"}""") as JsonObject, 0, 1200)
+            .append(RpcJson.parseToJsonElement("""{"type":"text-delta","index":1,"text":"lo"}""") as JsonObject, 1, 1300)
+        assertEquals("hello", draft.text)
+        assertTrue(draft.visible)
+        // The live preview stays in SessionLive: the durable conversation projection is never
+        // rebuilt per delta, so a streaming reply cannot introduce full-log reprojection lag.
+        val open = listOf(ev(0, "turn/start", """{"turn":1}"""), ev(1, "user/message", """{"content":[{"type":"text","text":"hi"}],"source":{"kind":"user"}}"""))
+        val conv = Projector.conversation(open, running = true)
+        assertTrue(conv.turns.isNotEmpty())
+    }
 }

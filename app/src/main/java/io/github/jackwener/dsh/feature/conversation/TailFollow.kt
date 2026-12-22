@@ -94,6 +94,7 @@ internal class TailFollow(
     /** The user deliberately left the tail (drag, timeline pick, record focus): stop following. */
     fun stopFollowing() {
         followState.value = false
+        cancelScroll()
     }
 
     fun onScrollSettled(atBottom: Boolean) {
@@ -139,6 +140,8 @@ internal class TailFollow(
     /**
      * @param pinToBottom the snapshotFlow decision ([shouldPin]); the finger guard is checked here
      *   because it is deliberately not observable.
+     * @param isScrolling live scroll motion (also covers the programmatic tail `scrollToItem`, whose
+     *   animation can still be settling when a new stream chunk arrives).
      * @param scroll performs the actual `scrollToItem` (suspend, as LazyListState requires); kept as
      *   a lambda so this class stays free of LazyListState and is unit-testable with a counter.
      */
@@ -148,10 +151,9 @@ internal class TailFollow(
         job = scope.launch {
             // Re-check on the dispatcher: a pointer-down can land after the entry check but before
             // this coroutine starts, at which point cancelScroll() still saw a null job.
-            // Over-scroll rebound is a real scroll with an unbounded duration: a fixed clock guard
-            // cannot cover it. Reading the list's LIVE motion here — at the last moment before
-            // scrollToItem — is what stops a tail pin from fighting the rebound spring (the stuck
-            // list / unopenable tool rows users kept hitting while swiping past the bottom).
+            // Also re-check live scroll motion: the snapshotFlow sample can be one frame stale and
+            // a drag/fling/rebound may already be in flight; scrolling over it cancels the gesture
+            // and is the oldest user-visible "swipe up is laggy while streaming" failure.
             if (interacting || settling() || isScrolling() || !follow || hold) return@launch
             scroll()
         }

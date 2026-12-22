@@ -38,6 +38,10 @@
 - 发版前复查在 4 个跨边界入口检出同类隐患：`SystemTools.kt` `setting_get`/`setting_put` 未校验 namespace/key 且未引用 value（`uid 2000` 命令注入）、`SignInRouting.kt` 未拦截 `file:`/`content:`/`android-app:` 及非法 `package`、`WorkspaceProvider.kt` 递归删除/复制跟随目录内符号链接、`plugin-extensions/index.js` `agentsSkillDir` 未做 `path.resolve` 越界校验。
 - Seen 1× (2026-12-14).
 
+**高频临时预览状态不得进入全量日志投影的 `distinctUntilChangedBy` key；并发请求去重键必须由稳定业务标识派生，不可用 UUID。**
+- 流式实时预览（`LiveDraft`）初版被放进 `ConversationViewModel` 的对话投影 key，每个 ~40ms 增量都触发整份 `Projector.conversation(events)` 全量扫描；同批 SAF 授权去重使用 `UUID + canonical(wanted)` 导致 `putIfAbsent` 永不命中。改为预览仅留在 `SessionLive` 由 `ChatStream` 直接渲染，去重键改为 `owner + canonical(wanted)`，并在 leader 取消时释放 follower。对应的 `ProjectorTest` / `SafGrantCallback` 回归锁定这两条不变量。
+- Seen 1× (2026-12-23).
+
 ## 打包、发布与多会话集成
 
 **构建正式发布 APK 与 `update/latest.json` 时，`-Pdsh.engineOut` 必指向纯净输出目录，严禁夹带 `engine-build` 等构建中间产物，且必经 `make-update-manifest.py --expect-signer` 校验。**

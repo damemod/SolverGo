@@ -102,7 +102,9 @@ object Workspace {
     /**
      * The real path of an external-storage document id: `primary:a/b` → `<primary>/a/b`, `home:a` →
      * `<primary>/Documents/a` (the "Documents" root some phones show), `<volume uuid>:a` → that SD card's
-     * directory ([volume]).
+     * directory ([volume]). A `downloads:` virtual root is refused (null): Android's storage
+     * provider does not allow granting the Downloads root itself, only a real subdirectory picked
+     * by the user (`primary:Download/sub`), which this function still maps.
      */
     fun externalPathOf(docId: String, primary: String, volume: (String) -> String?): String? {
         val colon = docId.indexOf(':')
@@ -112,6 +114,10 @@ object Workspace {
         val base = when (val root = docId.substring(0, colon)) {
             "primary" -> primary
             "home" -> "$primary/Documents"
+            // DOWNLOADS IS DELIBERATELY UNMAPPED. Android's storage provider refuses tree grants
+            // for the Downloads root (and its direct root alias); only a subdirectory the user
+            // explicitly picks can be granted. Mapping `downloads:` here would fabricate a path
+            // the platform will never authorise, hiding that refusal until the tool call fails.
             else -> volume(root)
         }?.trimEnd('/') ?: return null
         return if (rel.isEmpty()) base else "$base/$rel"

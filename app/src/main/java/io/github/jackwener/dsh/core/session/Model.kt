@@ -83,6 +83,51 @@ data class QueuedMessage(val id: String, val text: String)
  */
 data class SteerMessage(val id: String, val text: String, val images: Int = 0, val messageId: String? = null)
 
+/**
+ * In-flight assistant reply assembled from `assistant/live-chunk` notifications (plugin-guard
+ * forwards dsh's process-local agent/assistant-stream). It is a UI preview only: never written
+ * to the event log, replaced/cleared by the durable assistant/message or attempt, and by turn end.
+ */
+data class LiveDraft(
+    val attemptId: String,
+    val text: String = "",
+    val reasoning: String = "",
+    val toolName: String? = null,
+    val toolArgs: String = "",
+    val chunks: Int = 0,
+    val lastIndex: Int = -1,
+    val lastText: String = "",
+    val updatedAt: Long = 0L,
+    val ended: Boolean = false,
+) {
+    val visible: Boolean get() = text.isNotBlank() || reasoning.isNotBlank()
+
+    /**
+     * Append one stream chunk in attempt order. dsh numbers every frame (including block-start /
+     * block-end / usage); ordered by [index] so a coalesced text-delta that inherited the last
+     * frame's index is not dropped as a duplicate.
+     */
+    fun append(chunk: JsonObject, index: Int, time: Long): LiveDraft {
+        val type = chunk.s("type")
+        val deltaText = when (type) {
+            "text-delta", "reasoning-delta" -> chunk.s("text") ?: ""
+            "tool-call-delta" -> chunk.s("argumentsDelta") ?: ""
+            else -> ""
+        }
+        // Only an exact repeated frame (same index and same content) is a duplicate. Never drop a
+        // delta just because the upstream index numbering changed or a frame arrived out of order.
+        if (index == lastIndex && deltaText == lastText && deltaText.isNotEmpty()) return this
+        return when (type) {
+            "text-delta" -> copy(text = text + deltaText, chunks = chunks + 1, lastIndex = index, lastText = deltaText, updatedAt = time)
+            "reasoning-delta" -> copy(reasoning = reasoning + deltaText, chunks = chunks + 1, lastIndex = index, lastText = deltaText, updatedAt = time)
+            "tool-call-delta" -> copy(toolName = toolName ?: chunk.s("name"), toolArgs = toolArgs + deltaText, chunks = chunks + 1, lastIndex = index, lastText = deltaText, updatedAt = time)
+            else -> copy(chunks = chunks + 1, lastIndex = index, lastText = "", updatedAt = time)
+        }
+    }
+
+    fun markEnded(): LiveDraft = copy(ended = true)
+}
+
 /** Live state of one session: the persisted log plus everything that only exists while the app runs. */
 data class SessionLive(
     val sessionId: String,
@@ -123,6 +168,8 @@ data class SessionLive(
     val exists: Boolean = false,
     /** Remote mode (#51): the host whose dsh runs this conversation (row value, or the workspace of a new one); null = this phone. */
     val hostId: String? = null,
+    /** Temporary live assistant deltas for the active model request (never persisted; cleared on settlement). */
+    val liveDraft: LiveDraft? = null,
 ) {
     /** The mode can be picked only before the conversation's first message (see [modeChangeable]). */
     val modeChangeable: Boolean get() = io.github.jackwener.dsh.core.model.modeChangeable(exists, running, events.any { it.seq >= 0 })
@@ -160,9 +207,13 @@ data class SessionLive(
     fun idle(): SessionLive = copy(
         running = false, runningCommand = false, startingEngine = false, runStartedAt = null, waitingForUnlock = false, waitingForNetwork = false, queue = emptyList(), steers = emptyList(),
         restoredDraft = (listOfNotNull(restoredDraft) + steers.map { it.text } + queue.map { it.text }).joinToString("\n\n").ifEmpty { null },
+        liveDraft = null,
     )
 
     fun withSteer(s: SteerMessage): SessionLive = copy(steers = steers + s)
+
+    /** Replace the transient live draft; null clears it. */
+    fun withLiveDraft(draft: LiveDraft?): SessionLive = if (liveDraft == draft) this else copy(liveDraft = draft)
 
     /** The engine accepted steer [id] as [messageId]; already logged (its `user/message` came first) means delivered. */
     fun steerAccepted(id: String, messageId: String?): SessionLive =
