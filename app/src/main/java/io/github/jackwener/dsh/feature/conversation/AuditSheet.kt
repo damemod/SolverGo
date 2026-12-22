@@ -15,6 +15,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -23,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshType
+import io.github.jackwener.dsh.core.designsystem.FilterPill
 import io.github.jackwener.dsh.core.designsystem.Fmt
 import io.github.jackwener.dsh.core.designsystem.Radius
 import io.github.jackwener.dsh.core.designsystem.SettingsCard
@@ -39,6 +44,16 @@ import io.github.jackwener.dsh.core.session.AuditEntry
  * future authorization surface (SAF, execution-point verdicts) fall back to the raw value instead
  * of needing a code change — the sheet stays honest about what was recorded.
  */
+internal enum class AuditFilter { All, Allowed, Rejected, Execution }
+
+/** Pure filter over the local ledger; kept out of the composable so it can be unit-tested. */
+internal fun filterAudit(audit: List<AuditEntry>, filter: AuditFilter): List<AuditEntry> = when (filter) {
+    AuditFilter.All -> audit
+    AuditFilter.Allowed -> audit.filter { it.result == ApprovalAudit.RESULT_ALLOWED_ONCE || it.result == ApprovalAudit.RESULT_ALLOW_SESSION }
+    AuditFilter.Rejected -> audit.filter { it.result == ApprovalAudit.RESULT_REJECTED }
+    AuditFilter.Execution -> audit.filter { it.stage == ApprovalAudit.STAGE_EXECUTE }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AuditSheet(audit: List<AuditEntry>, onDismiss: () -> Unit) {
@@ -51,12 +66,21 @@ fun AuditSheet(audit: List<AuditEntry>, onDismiss: () -> Unit) {
             .navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.audit_sheet_title), style = DshType.s14m, color = c.labelPrimary)
-            if (audit.isEmpty()) {
-                Text(stringResource(R.string.audit_empty), style = DshType.xs13, color = c.labelTertiary)
+            var filter by remember { mutableStateOf(AuditFilter.All) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterPill(stringResource(R.string.audit_filter_all), filter == AuditFilter.All) { filter = AuditFilter.All }
+                FilterPill(stringResource(R.string.audit_filter_allowed), filter == AuditFilter.Allowed) { filter = AuditFilter.Allowed }
+                FilterPill(stringResource(R.string.audit_filter_rejected), filter == AuditFilter.Rejected) { filter = AuditFilter.Rejected }
+                FilterPill(stringResource(R.string.audit_filter_execution), filter == AuditFilter.Execution) { filter = AuditFilter.Execution }
+            }
+            val shown = remember(audit, filter) { filterAudit(audit, filter) }
+            if (shown.isEmpty()) {
+                Text(stringResource(if (audit.isEmpty()) R.string.audit_empty else R.string.audit_filter_empty),
+                    style = DshType.xs13, color = c.labelTertiary)
                 return@Column
             }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(audit.asReversed(), key = { it.key }) { entry -> AuditRow(entry) }
+                items(shown.asReversed(), key = { it.key }) { entry -> AuditRow(entry) }
             }
         }
     }

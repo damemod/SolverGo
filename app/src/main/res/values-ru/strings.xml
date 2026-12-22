@@ -1103,6 +1103,11 @@
     <!-- M4/A-2: read-only approval audit ledger -->
     <string name="audit_cmd">Журнал разрешений</string>
     <string name="audit_cmd_desc">%1$d разрешений в этом разговоре</string>
+    <string name="audit_filter_all">Все</string>
+    <string name="audit_filter_allowed">Разрешено</string>
+    <string name="audit_filter_rejected">Отклонено</string>
+    <string name="audit_filter_execution">Исполнение</string>
+    <string name="audit_filter_empty">По этому фильтру записей нет.</string>
     <string name="audit_sheet_title">Журнал аудита разрешений</string>
     <string name="audit_empty">Разрешений пока нет.</string>
     <string name="audit_result_allowed_once">Разрешено один раз</string>
@@ -1166,6 +1171,8 @@
     <string name="saf_grant_global">Глобально (постоянно)</string>
     <string name="saf_grant_mismatch">Выбранная папка не содержит целевой путь. Выберите папку, которая его охватывает.</string>
     <string name="saf_grant_pick">Выбрать папку и разрешить</string>
+    <string name="approval_args_expand">Показать все аргументы</string>
+    <string name="approval_args_collapse">Свернуть аргументы</string>
     <string name="approval_scope_note">«Разрешить всегда» действует только для %1$s в этом диалоге в течение %2$d мин; отменить можно в любой момент.</string>
     <string name="grants_cmd">Список разрешений</string>
     <string name="grants_cmd_desc">Разрешений в этом диалоге: %1$d</string>
