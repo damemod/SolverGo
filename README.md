@@ -37,7 +37,7 @@
 
 1. 从 [Releases](../../releases/latest) 下载 APK 并安装（arm64，Android 10 及以上）。
 2. 登录 DeepSeek 账号，或者填入 [API key](https://platform.deepseek.com/api_keys)；也可以在 设置 → 模型服务 里添加其他服务商。
-3. 直接说要做什么，比如“列出下载目录里最大的 5 个文件”。用到某项权限时，App 会再引导你开启。
+3. 直接说要做什么，比如“列出下载目录里最大的 5 个文件”。用到某项权限时，App 会再引导你开启；首次访问共享存储时需在系统选择器中选择并授权一个文件夹（SAF），未授权时不会枚举或预索引共享存储。
 4. 可选：在 设置 → 手机权限 里一键安装 Shizuku，并在 Shizuku 里打开“开机启动（无线调试）”；装不上 Shizuku 的手机（Android 11+）可以用同一页的「直接 ADB 授权」，用无线调试配对码配对一次即可。
 
 ## 连接电脑（远程模式）
@@ -51,12 +51,14 @@
 
 ## 能做什么
 
-- **文件**：查找、整理、移动、重命名、压缩解压；能读 PDF / Word / Excel / PPT 里的文字。
+- **文件**：查找、整理、移动、重命名、压缩解压；能读 PDF / Word / Excel / PPT 里的文字；支持 SAF 授权目录内的 JSON/CSV/文本结构化查询，以及免脚本的纯有界 AST 变换（读结果或写回文件）。
 - **屏幕和 App**：读屏、点击、滑动、输入（基于无障碍服务）；打开 App 或直接跳到指定页面。
 - **系统设置**：亮度、音量、勿扰、闹钟、Wi‑Fi、蓝牙、定位；读取和回复通知，控制媒体播放。
 - **自动化**：定时执行，或在连上 Wi‑Fi/蓝牙、开始充电、到达某地、收到通知等条件下触发。
 - **其他模型服务**：除 DeepSeek 外，可添加 OpenAI、Claude、Gemini、Grok、OpenRouter、Kimi、智谱 GLM、通义千问、火山方舟、MiniMax、硅基流动、阶跃星辰，或任意 OpenAI 兼容接口；填 key、拉取模型列表即可在模型选择器里切换，推理强度按模型记住，只列出该模型支持的档位。
 - **完整的 dsh**：dsh 原样运行（没有 fork），技能、MCP、子 agent、网页搜索都能用。
+- **隐私与来源标注**：设置 → 隐私与访问中可统一管理屏幕隐私（按应用禁用、自定义正则脱敏）、通知读取范围和应用经验；外部工具内容入模前带不可信来源标记，审批卡会提示本轮已读取外部内容。
+- **安全与风险声明**：完整权限边界、SAF 文件访问、远程模式信任域和脱敏限制见 [SECURITY.md](SECURITY.md)。
 - **不需要 root 或 Termux**：装一个 APK 就能用；Shizuku 或自连 ADB（无线调试配对，无需 Shizuku）可选，能解锁更多系统开关。已经装了 Termux 的话，授权一次后 Agent 也能把命令交给你自己的 Termux 去跑（`termux_run`，和内置环境并列）。
 
 ## 架构
@@ -174,6 +176,7 @@ docs/       架构说明、引擎契约、设计 token、截图
 <details>
 <summary><b>设计文档</b></summary>
 
+- [安全与风险声明](SECURITY.md)
 - [架构](docs/ARCHITECTURE.md)
 - [引擎契约（App ↔ dsh）](docs/ENGINE-CONTRACT.md)
 - [设计 token](docs/design-tokens.md)
