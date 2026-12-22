@@ -302,4 +302,21 @@ class SafRootRegistryTest {
         assertTrue(r.decide("/sdcard/Private/a.txt", 2000L, "s1") is SafDecision.Allowed)
         assertTrue(r.decide("/sdcard/Shared/a.txt", 2000L, "s1") is SafDecision.Allowed)
     }
+
+    @Test fun `visible lists global and current-session active roots only`() {
+        val r = registry()
+        r.grant("content://x/g", "/sdcard/Shared", SafSource.User, "settings", grantedAt = 1000L)
+        r.grant("content://x/s1", "/sdcard/Private", SafSource.Request, "jit", grantedAt = 1000L,
+            scope = SafScope.Session, sessionId = "s1")
+        r.grant("content://x/s2", "/sdcard/Other", SafSource.Request, "jit", grantedAt = 1000L,
+            scope = SafScope.Session, sessionId = "s2")
+        r.grant("content://x/old", "/sdcard/Old", SafSource.Request, "jit", grantedAt = 1000L, expiresAt = 1500L,
+            scope = SafScope.Session, sessionId = "s1")
+        assertEquals(
+            listOf("/sdcard/Private", "/sdcard/Shared"),
+            r.visible(now = 2000L, sessionId = "s1").map { it.path },
+        )
+        assertEquals(listOf("/sdcard/Other", "/sdcard/Shared"), r.visible(now = 2000L, sessionId = "s2").map { it.path })
+        assertEquals(listOf("/sdcard/Shared"), r.visible(now = 2000L, sessionId = null).map { it.path })
+    }
 }

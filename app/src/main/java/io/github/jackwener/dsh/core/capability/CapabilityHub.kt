@@ -329,35 +329,50 @@ class CapabilityHub @Inject constructor(
                     // JIT 授权：attended 会话访问未授权文件夹 → 弹三档授权卡（本轮/本会话/全局），
                     // 选中后 scope 已登记为根，重试同一调用；未授权/过期/无人值守仍返回明确错误。
                     val reGrantable = e.code == io.github.jackwener.dsh.core.capability.tools.SafDenial.NOT_GRANTED ||
-                        e.code == io.github.jackwener.dsh.core.capability.tools.SafDenial.EXPIRED
-                    if (!reGrantable || call.unattended || sessionId.isEmpty() || e.path.isBlank()
-                    ) {
-                        result = ToolResult.error(e.code, e.message ?: "path is outside the granted storage folders")
+                        e.code == io.github.jackwener.dsh.core.capability.tools.SafDenial.EXPIRED ||
+                        e.code == io.github.jackwener.dsh.core.capability.tools.SafDenial.NOT_GRANTABLE ||
+                        e.code == io.github.jackwener.dsh.core.capability.tools.SafDenial.NO_GRANTABLE_PARENT
+                    val rootsHint = storageRootsHint(sessionId)
+                    if (!reGrantable || call.unattended || sessionId.isEmpty() || e.path.isBlank()) {
+                        result = ToolResult.error(e.code, (e.message ?: "path is outside the granted storage folders") + rootsHint)
                         continue
                     }
                     if (attempt++ >= 2) {
                         result = ToolResult.error(e.code,
-                            "The folder is still not granted after two attempts. Ask the user to grant it in DSH → Settings → Storage access.")
+                            "The folder is still not granted after two attempts. Ask the user to grant it in DSH → Settings → Storage access." + rootsHint)
                         continue
                     }
                     val wanted = sessions.get().grantableStoragePath(e.path)
                     if (wanted == null) {
+                        if (sessions.get().visibleStorageRoots(sessionId).isEmpty()) {
+                            // 没有任何已授权根且目标无法解析出可授予父目录：让用户在系统选择器中自选目录，
+                            // 不再要求模型猜出一个存在的路径；选择器本身即用户同意。
+                            val scope = call.waitFor("grant a storage folder") {
+                                sessions.get().requestStorageGrant(sessionId, name, null)
+                            }
+                            if (scope == null) {
+                                result = ToolResult.error(e.code,
+                                    "The user declined the storage grant; continue without this path or explain what is needed.")
+                            }
+                            continue
+                        }
                         val protectedRoot = sessions.get().protectedStorageRoot(e.path)
                         val code = if (protectedRoot)
                             io.github.jackwener.dsh.core.capability.tools.SafDenial.NOT_GRANTABLE
-                        else io.github.jackwener.dsh.core.capability.tools.SafDenial.NO_GRANTABLE_PARENT
-                        result = ToolResult.error(code,
-                            if (protectedRoot) "Path '${e.path}' is a protected storage root; " +
+                            else io.github.jackwener.dsh.core.capability.tools.SafDenial.NO_GRANTABLE_PARENT
+                        val message = if (protectedRoot) "Path '${e.path}' is a protected storage root; " +
                                 "ask the user to grant an existing subfolder outside it, or work inside a granted root."
                             else "Path '${e.path}' has no existing grantable parent; " +
-                                "ask the user to create and grant an existing subfolder, then retry inside it.")
+                                "ask the user to create and grant an existing subfolder, then retry inside it."
+                        result = ToolResult.error(code, message + rootsHint)
                         continue
                     }
                     val scope = call.waitFor("grant folder '$wanted'") {
                         sessions.get().requestStorageGrant(sessionId, name, wanted)
                     }
                     if (scope == null) {
-                        result = ToolResult.error(e.code, "The user declined the storage grant; continue without this path or explain what is needed.")
+                        result = ToolResult.error(e.code,
+                            "The user declined the storage grant; continue without this path or explain what is needed." + rootsHint)
                     }
                     // scope != null → 根已登记，不设 result，while 重试工具调用。
                 }
@@ -375,6 +390,11 @@ class CapabilityHub @Inject constructor(
             Log.w(TAG, "tool $name failed", e)
             ToolResult.error("failed", "${e.javaClass.simpleName}: ${e.message}")
         }
+    }
+
+    private fun storageRootsHint(sessionId: String): String {
+        val roots = sessions.get().visibleStorageRoots(sessionId)
+        return if (roots.isEmpty()) "" else " Currently granted folders: ${roots.joinToString(", ")}."
     }
 
     private fun mediaCard(sessionId: String, file: String): Card.Media {

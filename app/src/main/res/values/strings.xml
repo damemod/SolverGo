@@ -1172,10 +1172,12 @@
     <!-- SAF 三档授权卡 -->
     <string name="saf_grant_strip">需要文件夹访问权限</string>
     <string name="saf_grant_body">“%1$s”需要访问文件夹才能继续。请在系统选择器中选中包含此路径的文件夹：%2$s</string>
+    <string name="saf_grant_any">请选择一个要授权给 DSH 的文件夹。</string>
+    <string name="saf_grant_any_body">“%1$s”需要选择一个文件夹授权后继续。请在系统选择器中选中要授权给 DSH 的文件夹。</string>
     <string name="saf_grant_turn">仅本轮</string>
     <string name="saf_grant_session">本会话</string>
     <string name="saf_grant_global">全局（持久）</string>
-    <string name="saf_grant_mismatch">选中的目录未覆盖目标，请重新选择包含该路径的文件夹。</string>
+    <string name="saf_grant_mismatch">选中的目录不可用或未覆盖目标，请重新选择。</string>
     <string name="saf_grant_pick">选择文件夹并授权</string>
     <string name="approval_args_expand">展开全部参数</string>
     <string name="approval_args_collapse">收起参数</string>
