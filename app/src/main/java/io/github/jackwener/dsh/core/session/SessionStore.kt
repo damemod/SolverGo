@@ -958,9 +958,20 @@ class SessionStore @Inject constructor(
      * must stop the turn rather than continue with an engine that thinks it has full access.
      * Returns false on failure so callers can abort the prompt.
      */
-    private suspend fun sendPreset(sdk: JsonRpcPeer, sessionId: String, preset: PermissionPreset): Boolean =
-        runCatching { sdk.request("android/session/permission", buildJsonObject { put("sessionId", sessionId); put("preset", preset.id) }) }
-            .fold(onSuccess = { true }, onFailure = { android.util.Log.e(TAG, "android/session/permission failed", it); false })
+    private suspend fun sendPreset(sdk: JsonRpcPeer, sessionId: String, preset: PermissionPreset): Boolean {
+        repeat(PermissionPresetSync.ATTEMPTS) { attempt ->
+            val result = runCatching {
+                sdk.request("android/session/permission", buildJsonObject { put("sessionId", sessionId); put("preset", preset.id) })
+            }
+            if (result.isSuccess) return true
+            val error = result.exceptionOrNull()!!
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            android.util.Log.w(TAG, "android/session/permission failed (attempt ${attempt + 1}/${PermissionPresetSync.ATTEMPTS})", error)
+            if (!PermissionPresetSync.shouldRetry(error)) return false
+            if (attempt + 1 < PermissionPresetSync.ATTEMPTS) delay(PermissionPresetSync.RETRY_BASE_MS * (attempt + 1))
+        }
+        return false
+    }
 
     /**
      * Picks the session mode of a conversation that has not started yet (see [SessionLive.modeChangeable]);
