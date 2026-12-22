@@ -69,6 +69,9 @@ class SafRootRegistry(private val externalRoot: String) {
      * 绝不弹出一张任何选择都无法满足的授权卡。
      */
     fun grantableParent(path: String, exists: (String) -> Boolean): String? {
+        // A path inside a protected tree has no grantable ancestor: every ancestor would also
+        // cover the protected subtree, so stop instead of walking up to its parent.
+        if (platformUngrantable(path)) return null
         var cur = canonical(path).trimEnd('/').ifEmpty { "/" }
         while (cur.length > 1) {
             if (!platformUngrantable(cur) && exists(cur)) return cur
