@@ -91,6 +91,13 @@ data class Settings(
     val plainApprovals: Boolean = false,
     /** #15: automatically translate expanded reasoning that is not in the UI language. */
     val autoTranslateThinking: Boolean = false,
+    /** Q-27②: optional Dual-LLM isolation of untrusted tool results (default off, user opt-in). */
+    val dualLlmIsolation: Boolean = false,
+    /** Q-27②: quarantined model route; null/null = the engine's default model. */
+    val quarantineProvider: String? = null,
+    val quarantineModel: String? = null,
+    /** Q-27②: saved reasoning level for the quarantined model; null = lowest. */
+    val quarantineEffort: String? = null,
     val defaultPreset: PermissionPreset = PermissionPreset.Full,
     /** 允许其他 App 调用: whether the exported RUN_TASK entry accepts tasks from other apps. Off by default. */
     val allowExternalApps: Boolean = false,
@@ -206,6 +213,10 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val busySend = stringPreferencesKey("busy_send")
         val plainApprovals = booleanPreferencesKey("plain_approvals")
         val autoTranslateThinking = booleanPreferencesKey("auto_translate_thinking")
+        val dualLlmIsolation = booleanPreferencesKey("dual_llm_isolation")
+        val quarantineProvider = stringPreferencesKey("quarantine_provider")
+        val quarantineModel = stringPreferencesKey("quarantine_model")
+        val quarantineEffort = stringPreferencesKey("quarantine_effort")
         val preset = stringPreferencesKey("default_preset")
         val externalApps = booleanPreferencesKey("allow_external_apps")
         val agentScreen = booleanPreferencesKey("agent_screen")
@@ -269,6 +280,10 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         busySend = this[K.busySend]?.let { v -> BusySend.entries.firstOrNull { it.name == v } } ?: BusySend.Queue,
         plainApprovals = this[K.plainApprovals] ?: false,
         autoTranslateThinking = this[K.autoTranslateThinking] ?: false,
+        dualLlmIsolation = this[K.dualLlmIsolation] ?: false,
+        quarantineProvider = this[K.quarantineProvider],
+        quarantineModel = this[K.quarantineModel],
+        quarantineEffort = this[K.quarantineEffort],
         defaultPreset = PermissionPreset.of(this[K.preset]),
         allowExternalApps = this[K.externalApps] ?: false,
         agentScreen = this[K.agentScreen] ?: true,
@@ -358,6 +373,14 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setBusySend(v: BusySend) = context.store.edit { it[K.busySend] = v.name }
     suspend fun setPlainApprovals(on: Boolean) = context.store.edit { it[K.plainApprovals] = on }
     suspend fun setAutoTranslateThinking(on: Boolean) = context.store.edit { it[K.autoTranslateThinking] = on }
+    suspend fun setDualLlmIsolation(on: Boolean) = context.store.edit { it[K.dualLlmIsolation] = on }
+    suspend fun setQuarantineModel(provider: String?, model: String?) = context.store.edit {
+        if (provider == null || model == null) { it.remove(K.quarantineProvider); it.remove(K.quarantineModel); it.remove(K.quarantineEffort) }
+        else { it[K.quarantineProvider] = provider; it[K.quarantineModel] = model }
+    }
+    suspend fun setQuarantineEffort(level: String?) = context.store.edit {
+        if (level == null) it.remove(K.quarantineEffort) else it[K.quarantineEffort] = level
+    }
     suspend fun setDefaultPreset(p: PermissionPreset) = context.store.edit { it[K.preset] = p.id }
     suspend fun setAllowExternalApps(on: Boolean) = context.store.edit { it[K.externalApps] = on }
     suspend fun setAgentScreen(on: Boolean) = context.store.edit { it[K.agentScreen] = on }

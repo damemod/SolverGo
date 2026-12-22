@@ -19,6 +19,7 @@ import io.github.jackwener.dsh.core.capability.tools.SystemTools
 import io.github.jackwener.dsh.core.data.RuleDao
 import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.engine.JsonRpcException
+import io.github.jackwener.dsh.core.engine.EngineManager
 import io.github.jackwener.dsh.core.engine.JsonRpcPeer
 import io.github.jackwener.dsh.core.engine.RpcJson
 import io.github.jackwener.dsh.core.model.Risk
@@ -27,6 +28,7 @@ import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.core.model.ruleIdOfSession
 import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.session.SessionStore
+import io.github.jackwener.dsh.core.session.SessionModels
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +39,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.coroutines.Dispatchers
@@ -81,6 +84,7 @@ class CapabilityHub @Inject constructor(
     private val agentScreen: AgentScreen,
     private val appKnowledge: AppKnowledge,
     private val experience: AppExperience,
+    private val engine: Lazy<EngineManager>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val allTools: Map<String, Tool> = listOf(files, apps, screen, system, notifications, comms, media, clipboard, browser, ruleTools, knowledge)
@@ -193,7 +197,9 @@ class CapabilityHub @Inject constructor(
         if (allTools[name] == null) return ToolResult.error("invalid_args", "unknown tool $name")
         val raw = dispatch(params, viaEngine)
         val untrusted = raw.ok && ToolSources.isUntrusted(name)
-        val result = if (untrusted) raw.prependText(ToolSources.UNTRUSTED_NOTICE) else raw
+        val st = settings.current()
+        val isolated = if (untrusted && st.dualLlmIsolation) quarantine(name, raw, st) else raw
+        val result = if (untrusted) isolated.prependText(ToolSources.UNTRUSTED_NOTICE) else isolated
         // C3：每次真实调用恰好写一条执行点记录，与审批记录共享 callId。工具名未解析出来
         // （缺 tool / 未知工具）不算一次调用，不记。
         val sessionId = params["sessionId"]?.jsonPrimitive?.contentOrNull ?: ""
@@ -218,6 +224,38 @@ class CapabilityHub @Inject constructor(
                 .onFailure { if (it is CancellationException) throw it }
         }
         return result
+    }
+
+    /**
+     * Q-27② optional Dual-LLM isolation: the quarantined model call has no tool access and runs
+     * over the existing `llm` service. Fail closed — on any error nothing reaches the main model.
+     */
+    private suspend fun quarantine(name: String, raw: ToolResult, st: io.github.jackwener.dsh.core.data.Settings): ToolResult {
+        val text = raw.content.filterIsInstance<Content.Text>().joinToString("\n") { it.text }
+            .take(QUARANTINE_MAX_CHARS)
+        val payload = text.ifBlank { "[no text content; ${raw.content.size} non-text item(s)]" }
+        return try {
+            val defaultRoute = SessionModels.route(SessionModels.default(st), st, st.reasoningCatalog, "deepseek-official")
+            val res = withTimeout(QUARANTINE_TIMEOUT_MS) {
+                engine.get().control().request(QUARANTINE_METHOD, buildJsonObject {
+                    put("text", payload)
+                    put("provider", st.quarantineProvider ?: defaultRoute.provider)
+                    put("model", st.quarantineModel ?: defaultRoute.model)
+                    st.quarantineEffort?.let { put("reasoningEffort", it) }
+                })
+            } as? JsonObject
+            val summary = res?.get("summary")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: return ToolResult.error("quarantine_failed",
+                    "Dual-LLM isolation returned no valid summary for $name; nothing was sent to the model.")
+            val note = if (raw.content.any { it is Content.Image }) "\n[image omitted by isolation policy]" else ""
+            ToolResult(raw.ok, listOf(Content.Text("[Quarantined summary ($name) — untrusted]\n$summary$note")),
+                raw.errorCode, raw.errorMessage, raw.outcome, raw.screen, raw.card)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ToolResult.error("quarantine_failed",
+                "Dual-LLM isolation could not process $name; nothing was sent to the model: ${e.message?.take(160)}")
+        }
     }
 
     private suspend fun dispatch(params: JsonObject, viaEngine: Boolean): ToolResult {
@@ -409,6 +447,9 @@ class CapabilityHub @Inject constructor(
 
     companion object {
         private const val TAG = "CapabilityHub"
+        private const val QUARANTINE_METHOD = "android/quarantine/sanitize"
+        private const val QUARANTINE_MAX_CHARS = 12_000
+        private const val QUARANTINE_TIMEOUT_MS = 25_000L
         /** Tools whose image result is shown as a Media card. */
         private val MEDIA_TOOLS = setOf("screen_capture", "browser_screenshot")
 

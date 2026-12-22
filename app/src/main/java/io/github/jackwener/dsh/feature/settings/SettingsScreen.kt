@@ -65,8 +65,10 @@ import io.github.jackwener.dsh.core.designsystem.findActivity
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.CodeCard
 import io.github.jackwener.dsh.core.designsystem.DButton
+import io.github.jackwener.dsh.core.designsystem.DMenu
 import io.github.jackwener.dsh.core.designsystem.DIcon
 import io.github.jackwener.dsh.core.designsystem.DInput
+import io.github.jackwener.dsh.core.designsystem.MenuItem
 import io.github.jackwener.dsh.core.designsystem.DSwitch
 import io.github.jackwener.dsh.core.designsystem.DTopBar
 import io.github.jackwener.dsh.core.designsystem.DotKind
@@ -84,6 +86,8 @@ import io.github.jackwener.dsh.core.designsystem.Tag
 import io.github.jackwener.dsh.core.designsystem.Tone
 import io.github.jackwener.dsh.core.engine.EngineState
 import io.github.jackwener.dsh.core.model.PermissionPreset
+import io.github.jackwener.dsh.core.provider.DEEPSEEK_MODELS
+import io.github.jackwener.dsh.core.provider.ReasoningLevels
 import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.feature.conversation.PresetUi
 import io.github.jackwener.dsh.nav.AppNotesRoute
@@ -701,11 +705,68 @@ private fun keepAliveHint(kind: RomKeepAlive.Kind, zh: Boolean): String {
 
 /** 隐私与访问: one entry for screen privacy, notification scope and app experience. */
 @Composable
-private fun PrivacySection(onScreenPrivacy: () -> Unit, onNotificationApps: () -> Unit, onAppNotes: () -> Unit) {
+private fun PrivacySection(onScreenPrivacy: () -> Unit, onNotificationApps: () -> Unit, onAppNotes: () -> Unit,
+                           vm: SettingsViewModel = hiltViewModel()) {
     val c = Dsh.colors
+    val s by vm.settings.collectAsStateWithLifecycle()
+    var modelMenu by remember { mutableStateOf(false) }
     SettingsGroupTitle(stringResource(R.string.set_privacy))
     SettingsCard {
-        SettingsRow(stringResource(R.string.screen_privacy), stringResource(R.string.screen_privacy_desc), divider = false, onClick = onScreenPrivacy,
+        SettingsRow(stringResource(R.string.dual_llm_isolation), stringResource(R.string.dual_llm_isolation_desc), divider = false,
+            trailing = { DSwitch(s.dualLlmIsolation, vm::setDualLlmIsolation) })
+        if (s.dualLlmIsolation) {
+            val qProvider = s.quarantineProvider
+            val qModel = s.quarantineModel
+            val qRoute = if (qProvider == null || qModel == null) "" else qProvider
+            val qLabel = when {
+                qProvider == null || qModel == null -> stringResource(R.string.quarantine_model_default)
+                qProvider.isEmpty() -> DEEPSEEK_MODELS.firstOrNull { it.first == qModel }?.second ?: qModel
+                else -> s.providers.firstOrNull { it.id == qProvider }?.let { "$qModel · ${it.name}" }
+                    ?: s.engineCatalog.provider(qProvider)?.let { "${it.model(qModel)?.label ?: qModel} · ${it.label}" }
+                    ?: qModel
+            }
+            Box {
+                SettingsRow(stringResource(R.string.quarantine_model), qLabel, divider = true, onClick = { modelMenu = true },
+                    trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
+                DMenu(modelMenu, { modelMenu = false }) {
+                    MenuItem(stringResource(R.string.quarantine_model_default), { modelMenu = false; vm.setQuarantineModel(null, null) },
+                        selected = qProvider == null)
+                    DEEPSEEK_MODELS.forEach { (id, label) ->
+                        MenuItem(label, { modelMenu = false; vm.setQuarantineModel("", id) }, selected = qProvider == "" && qModel == id)
+                    }
+                    s.providers.filter { it.enabled }.forEach { p ->
+                        p.models.forEach { m ->
+                            MenuItem("$m · ${p.name}", { modelMenu = false; vm.setQuarantineModel(p.id, m) },
+                                selected = qProvider == p.id && qModel == m)
+                        }
+                    }
+                    s.engineCatalog.providers.filter { p ->
+                        s.providers.none { it.id == p.id } && p.id !in io.github.jackwener.dsh.core.engine.EngineManager.DEEPSEEK_ROUTES && p.models.isNotEmpty()
+                    }.forEach { p ->
+                        p.models.forEach { m ->
+                            MenuItem("${m.label} · ${p.label}", { modelMenu = false; vm.setQuarantineModel(p.id, m.id) },
+                                selected = qProvider == p.id && qModel == m.id)
+                        }
+                    }
+                }
+            }
+            val levels = when {
+                qRoute.isEmpty() -> emptyList()
+                qProvider == "" || qProvider == null -> emptyList()
+                else -> {
+                    val p = s.providers.firstOrNull { it.id == qProvider }
+                    (if (p != null) ReasoningLevels.of(p, qModel!!, s.reasoningCatalog)
+                    else ReasoningLevels.of(qProvider, qModel!!, s.reasoningCatalog))?.levels.orEmpty()
+                }
+            }
+            if (levels.isNotEmpty()) SettingsRow(stringResource(R.string.quarantine_effort), stringResource(R.string.quarantine_effort_desc), divider = true, stacked = true) {
+                val chosen = s.quarantineEffort
+                Segmented(listOf(stringResource(R.string.quarantine_effort_lowest)) + levels.map { it.name },
+                    if (chosen == null) 0 else levels.indexOfFirst { it.id == chosen } + 1,
+                    { i -> vm.setQuarantineEffort(if (i == 0) null else levels[i - 1].id) })
+            }
+        }
+        SettingsRow(stringResource(R.string.screen_privacy), stringResource(R.string.screen_privacy_desc), divider = true, onClick = onScreenPrivacy,
             trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
         SettingsRow(stringResource(R.string.notification_apps), stringResource(R.string.notification_apps_desc), divider = true, onClick = onNotificationApps,
             trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
