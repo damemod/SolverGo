@@ -1167,6 +1167,7 @@
     <string name="saf_grant_turn">仅本轮</string>
     <string name="saf_grant_session">本会话</string>
     <string name="saf_grant_global">全局（持久）</string>
+    <string name="saf_grant_mismatch">选中的目录未覆盖目标，请重新选择包含该路径的文件夹。</string>
     <string name="saf_grant_pick">选择文件夹并授权</string>
     <string name="approval_scope_note">始终允许仅覆盖本对话的 %1$s，%2$d 分钟内有效，可随时撤销。</string>
     <string name="grants_cmd">授权列表</string>

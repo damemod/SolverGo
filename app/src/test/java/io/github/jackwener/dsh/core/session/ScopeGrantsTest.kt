@@ -18,6 +18,25 @@ class ScopeGrantsTest {
 
     private val pathScope = ScopeKey("file_write", "/sdcard/Download/**")
 
+    @Test fun `a granted folder covers deeper child folders but not siblings`() {
+        val root = "/storage/emulated/0"
+        grants.grant("s", ScopeKey("file_write", "/storage/emulated/0/Project/**"))
+        val nested = ScopeKey.derive("file_write", """{"path":"/storage/emulated/0/Project/sub/a.txt"}""", root)
+        assertNotNull(grants.allows("s", nested))
+        val sibling = ScopeKey.derive("file_write", """{"path":"/storage/emulated/0/Other/a.txt"}""", root)
+        assertNull(grants.allows("s", sibling))
+    }
+
+    @Test fun `writeScopes covers the granted folder and its children for write tools only`() {
+        val scopes = ScopeKey.writeScopes("/storage/emulated/0/Project", "/storage/emulated/0")
+        assertEquals(4, scopes.size)
+        assertTrue(ScopeKey("file_write", "/storage/emulated/0/Project/**") in scopes)
+        assertTrue(ScopeKey("archive_extract", "/storage/emulated/0/Project/**") in scopes)
+        grants.grant("s", scopes.first())
+        assertNotNull(grants.allows("s", scopes.first()))
+        assertNull(grants.allows("s", ScopeKey("file_write", "/storage/emulated/0/Other/**")))
+    }
+
     @Test fun `a grant covers the exact scope and not a sibling path or another tool`() {
         grants.grant("s", pathScope)
         assertNotNull(grants.allows("s", pathScope))

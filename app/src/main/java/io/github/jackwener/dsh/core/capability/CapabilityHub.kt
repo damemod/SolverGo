@@ -328,8 +328,9 @@ class CapabilityHub @Inject constructor(
                 } catch (e: io.github.jackwener.dsh.core.capability.tools.SafDeniedException) {
                     // JIT 授权：attended 会话访问未授权文件夹 → 弹三档授权卡（本轮/本会话/全局），
                     // 选中后 scope 已登记为根，重试同一调用；未授权/过期/无人值守仍返回明确错误。
-                    if (e.code != io.github.jackwener.dsh.core.capability.tools.SafDenial.NOT_GRANTED ||
-                        call.unattended || sessionId.isEmpty() || e.path.isBlank()
+                    val reGrantable = e.code == io.github.jackwener.dsh.core.capability.tools.SafDenial.NOT_GRANTED ||
+                        e.code == io.github.jackwener.dsh.core.capability.tools.SafDenial.EXPIRED
+                    if (!reGrantable || call.unattended || sessionId.isEmpty() || e.path.isBlank()
                     ) {
                         result = ToolResult.error(e.code, e.message ?: "path is outside the granted storage folders")
                         continue

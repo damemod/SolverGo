@@ -1166,6 +1166,7 @@
     <string name="saf_grant_turn">This turn only</string>
     <string name="saf_grant_session">This session</string>
     <string name="saf_grant_global">Global (persistent)</string>
+    <string name="saf_grant_mismatch">The selected folder does not cover the target. Pick a folder that contains it.</string>
     <string name="saf_grant_pick">Pick a folder and grant</string>
     <string name="approval_scope_note">Always allow covers only %1$s in this conversation for %2$d minutes; revoke it any time.</string>
     <string name="grants_cmd">Grants</string>

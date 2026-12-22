@@ -141,7 +141,7 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
 fun PermissionCard(
     p: PendingPermission,
     onAnswer: (Boolean) -> Unit,
-    onStorageGrant: (String, io.github.jackwener.dsh.core.capability.tools.SafScope?, android.net.Uri?) -> Unit = { _, _, _ -> },
+    onStorageGrant: (String, io.github.jackwener.dsh.core.capability.tools.SafScope?, android.net.Uri?) -> Boolean = { _, _, _ -> true },
 ) {
     if (p.safPath != null) {
         StorageGrantCard(p, onGrant = { scope, uri -> onStorageGrant(p.requestKey, scope, uri) })
@@ -150,22 +150,24 @@ fun PermissionCard(
 
 /** SAF 三档授权卡：本轮 / 本会话 / 全局 + 拒绝。选中档后拉起系统目录选择器，拿到 uri 再兑现。 */
 @Composable
-private fun StorageGrantCard(p: PendingPermission, onGrant: (io.github.jackwener.dsh.core.capability.tools.SafScope?, android.net.Uri?) -> Unit) {
+private fun StorageGrantCard(p: PendingPermission, onGrant: (io.github.jackwener.dsh.core.capability.tools.SafScope?, android.net.Uri?) -> Boolean) {
     val c = Dsh.colors
     val context = LocalContext.current
     var answered by remember(p.requestKey) { mutableStateOf(false) }
     /** 记录用户选中的档：选择器返回后才知道用哪个 scope 兑现。null 档 = 用户先点了档但还没选目录。 */
     var pendingScope by remember(p.requestKey) { mutableStateOf<io.github.jackwener.dsh.core.capability.tools.SafScope?>(null) }
+    var mismatch by remember(p.requestKey) { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        answered = true
         // OpenDocumentTree returns one result per launch; null means the user cancelled.
-        onGrant(pendingScope, uri)
+        mismatch = !onGrant(pendingScope, uri)
+        answered = !mismatch
     }
     fun decline() { answered = true; onGrant(null, null) }
     AttentionCard(stringResource(R.string.saf_grant_strip), answered, body = {
         Text(stringResource(R.string.saf_grant_body, stringResource(ToolPresentation.info(p.toolName).title), p.safPath ?: p.what),
             style = DshType.s14m.copy(lineHeight = DshType.base16.lineHeight), color = c.labelPrimary)
         Text(stringResource(R.string.saf_grant_turn), style = DshType.xxs12, color = c.labelTertiary)
+        if (mismatch) Text(stringResource(R.string.saf_grant_mismatch), style = DshType.xxs12, color = c.error)
     }) {
         DButton(stringResource(R.string.reject), ::decline, variant = BtnVariant.Outline, enabled = !answered)
         DButton(stringResource(R.string.saf_grant_turn), {
