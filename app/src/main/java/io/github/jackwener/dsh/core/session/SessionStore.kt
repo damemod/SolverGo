@@ -1648,6 +1648,9 @@ class SessionStore @Inject constructor(
 
     fun answerPermission(requestKey: String, granted: Boolean) { permissions[requestKey]?.complete(granted) }
 
+    /** 请求目标本身是否为平台不可授予的受保护根（区分于「找不到可授权父目录」）。 */
+    fun protectedStorageRoot(path: String): Boolean = safRootsStore.get().registry.platformUngrantable(path)
+
     /** 目标路径最近存在且平台允许授予的目录；null = 无法经 SAF 授权，不弹无效卡片。 */
     fun grantableStoragePath(path: String): String? =
         safRootsStore.get().registry.grantableParent(path) { runCatching { java.io.File(it).isDirectory }.getOrDefault(false) }

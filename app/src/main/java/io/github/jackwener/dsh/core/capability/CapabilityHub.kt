@@ -341,9 +341,15 @@ class CapabilityHub @Inject constructor(
                     }
                     val wanted = sessions.get().grantableStoragePath(e.path)
                     if (wanted == null) {
-                        result = ToolResult.error(io.github.jackwener.dsh.core.capability.tools.SafDenial.NOT_GRANTABLE,
-                            "Path '${e.path}' has no existing folder that Android allows to grant via SAF; " +
-                                "ask the user to create and grant an existing subfolder, or work inside a granted root.")
+                        val protectedRoot = sessions.get().protectedStorageRoot(e.path)
+                        val code = if (protectedRoot)
+                            io.github.jackwener.dsh.core.capability.tools.SafDenial.NOT_GRANTABLE
+                        else io.github.jackwener.dsh.core.capability.tools.SafDenial.NO_GRANTABLE_PARENT
+                        result = ToolResult.error(code,
+                            if (protectedRoot) "Path '${e.path}' is a protected storage root; " +
+                                "ask the user to grant an existing subfolder outside it, or work inside a granted root."
+                            else "Path '${e.path}' has no existing grantable parent; " +
+                                "ask the user to create and grant an existing subfolder, then retry inside it.")
                         continue
                     }
                     val scope = call.waitFor("grant folder '$wanted'") {
