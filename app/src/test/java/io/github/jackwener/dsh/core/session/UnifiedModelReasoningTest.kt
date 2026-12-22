@@ -26,7 +26,9 @@ class UnifiedModelReasoningTest {
         assertEquals(listOf("low", "high"), app.reasoning?.levels?.map { it.id })
         assertEquals("high", app.reasoningChoice)
         assertEquals("high", app.reasoningEffort)
-        val plugin = Settings(provider = "plugin", model = "model", reasoningChoices = mapOf(ReasoningLevels.key("plugin", "model") to "deep"), reasoningCatalog = catalog)
+        val directory = EngineCatalog(listOf(EngineCatalog.EngineProvider("plugin", "Plugin", listOf(EngineCatalog.EngineModel("model")))))
+        val plugin = Settings(provider = "plugin", model = "model", engineCatalog = directory,
+            reasoningChoices = mapOf(ReasoningLevels.key("plugin", "model") to "deep"), reasoningCatalog = catalog)
         assertEquals(listOf("fast", "deep"), plugin.reasoning?.levels?.map { it.id })
         assertEquals("deep", plugin.reasoningChoice)
         assertEquals("deep", plugin.reasoningEffort)
