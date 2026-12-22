@@ -591,13 +591,15 @@ class ScreenTools @Inject constructor(
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 val key = args.reqStr("key")
                 val d = t.displayId
-                val r = read(call, d)
-                val watch = if (t.agent) agent.watch(call.sessionId) else null
+                // D-2 sibling: read() needs the accessibility tree. Without it, do not fail before
+                // the shell fallbacks below; the effect cannot be diffed, same as swipe/scroll.
+                val a11y = DshAccessibilityService.instance
+                val r = a11y?.let { read(call, d) }
                 val done: String = when (key) {
                     "enter", "search" -> pressEnter(key == "search", d, r) ?: return ToolResult.error("failed",
                         "Could not press $key: the focused field takes no editor action and shell access (Shizuku or ADB) is not available. Tap the on-screen search/send button instead (screen_read to find it).")
                     "delete" -> when {
-                        d == Display.DEFAULT_DISPLAY && svc().deleteBackward() -> "Deleted one character"
+                        d == Display.DEFAULT_DISPLAY && a11y != null && a11y.deleteBackward() -> "Deleted one character"
                         shellKey(67, d) -> "Pressed delete (shell)"
                         else -> return ToolResult.error("failed", "No focused text field to delete from.")
                     }
@@ -611,11 +613,22 @@ class ScreenTools @Inject constructor(
                             val code = when (key) { "back" -> 4; "home" -> 3; else -> throw InvalidArgsException("'$key' only works on the user's screen (screen: \"main\")") }
                             if (!shellKey(code, d)) return ToolResult.error("shizuku_unavailable", "Keys on the agent screen need Shizuku.")
                             "Pressed $key"
-                        } else if (svc().performGlobalAction(global)) "Pressed $key" else return ToolResult.error("failed", "Android refused '$key'.")
+                        } else if (a11y == null) {
+                            // No tree-based global action without accessibility; only back/home have
+                            // shell keyevent equivalents. Shade/lock actions stay a11y-only by design.
+                            val code = when (key) { "back" -> 4; "home" -> 3; else ->
+                                return ToolResult.error("accessibility_required", "'$key' needs the accessibility service; shell input has no equivalent.")
+                            }
+                            if (!shellKey(code, d)) return ToolResult.error("shizuku_unavailable", "Keys without accessibility need Shizuku or ADB.")
+                            "Pressed $key"
+                        } else if (a11y.performGlobalAction(global)) "Pressed $key" else return ToolResult.error("failed", "Android refused '$key'.")
                     }
                 }
                 if (key == "lock_screen") return ToolResult.text(done)
-                return after(call, t, r.frame, done, watch)
+                return if (r != null) {
+                    val watch = if (t.agent) agent.watch(call.sessionId) else null
+                    after(call, t, r.frame, done, watch)
+                } else ToolResult.text(done)
             }
         },
         object : ScreenTool("screen_wait", Risk.read, true,
@@ -660,10 +673,10 @@ class ScreenTools @Inject constructor(
     private fun JsonObject.only(vararg keys: String) = JsonObject(filter { it.key in keys })
 
     /** Enter/Search in the focused field: accessibility IME action, DSH keyboard, then Shizuku keyevent. Returns how, or null. */
-    private suspend fun pressEnter(search: Boolean, d: Int, r: Read): String? {
+    private suspend fun pressEnter(search: Boolean, d: Int, r: Read?): String? {
         if (d == Display.DEFAULT_DISPLAY) {
             if (DshAccessibilityService.instance?.pressImeAction(search) == true) return if (search) "Search" else "Enter"
-        } else if (Build.VERSION.SDK_INT >= 30) {
+        } else if (r != null && Build.VERSION.SDK_INT >= 30) {
             // The agent screen has its own focus: act on its focused field directly.
             val f = r.snap.nodes.firstOrNull { it.isEditable && it.isFocused }
             if (f != null && f.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return if (search) "Search" else "Enter"
