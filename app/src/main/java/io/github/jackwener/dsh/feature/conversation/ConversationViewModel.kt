@@ -251,6 +251,9 @@ open class ConversationController(
     val pluginCommands: StateFlow<List<io.github.jackwener.dsh.core.extensions.PluginCommand>> get() = store.pluginCommands
     fun refreshPluginCommands() = store.refreshPluginCommands()
 
+    /** #15: automatic translation of expanded thinking, toggled from the conversation's "+" menu. */
+    fun setAutoTranslateThinking(on: Boolean) = viewModelScope.launch { settingsRepo.setAutoTranslateThinking(on) }
+
     /** This conversation's DeepSeek 推理等级. */
     fun setEffort(e: Effort) = viewModelScope.launch {
         val cur = model.value.selection

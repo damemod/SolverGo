@@ -3,6 +3,7 @@ package io.github.jackwener.dsh.core.extensions
 import io.github.jackwener.dsh.core.engine.JsonRpcException
 import io.github.jackwener.dsh.core.engine.RpcJson
 import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -25,6 +26,9 @@ fun interface ExtRpc {
 class ExtException(val error: UserError, cause: Throwable? = null) : Exception(error.message, cause)
 
 /** Method names of PLUGINS-DESIGN §14 (registered by `@dsh-android/plugin-extensions`, row `android-extensions`). */
+@Serializable data class BuiltinConfigEntry(val entryId: String, val rowId: String? = null, val module: String, val configurable: Boolean = true)
+@Serializable data class BuiltinConfigList(val entries: List<BuiltinConfigEntry> = emptyList())
+
 object ExtMethods {
     const val LIST = "android/ext/list"
     const val RESOLVE = "android/ext/resolve"
@@ -39,6 +43,7 @@ object ExtMethods {
     const val DETAIL = "android/ext/detail"
     const val CONFIG_GET = "android/ext/config/get"
     const val CONFIG_SET = "android/ext/config/set"
+    const val BUILTIN_CONFIG_LIST = "android/ext/builtin-config/list"
     const val ASK_BEFORE_CALL = "android/ext/askBeforeCall"
     const val RESUME = "android/ext/resume"
     const val LOG = "android/ext/log"
@@ -123,6 +128,7 @@ class ExtensionsClient(private val rpc: ExtRpc) {
     suspend fun detail(name: String, language: String): DetailResult = call(ExtMethods.DETAIL, DetailResult.serializer(), obj { put("name", name); put("language", language) })
     suspend fun configGet(entryId: String): ConfigGetResult = call(ExtMethods.CONFIG_GET, ConfigGetResult.serializer(), obj { put("entryId", entryId) })
     suspend fun configSet(entryId: String, value: JsonElement): ConfigSetResult = call(ExtMethods.CONFIG_SET, ConfigSetResult.serializer(), obj { put("entryId", entryId); put("value", value) })
+    suspend fun builtinConfigList(): BuiltinConfigList = call(ExtMethods.BUILTIN_CONFIG_LIST, BuiltinConfigList.serializer())
     /** [key]: a bundle name, or `mcp:<id>` for an MCP server. */
     suspend fun askBeforeCall(key: String, enabled: Boolean) { call(ExtMethods.ASK_BEFORE_CALL, JsonElement.serializer(), obj { put("key", key); put("enabled", enabled) }) }
     suspend fun resume(name: String): ChangeView = call(ExtMethods.RESUME, ChangeView.serializer(), obj { put("name", name) })

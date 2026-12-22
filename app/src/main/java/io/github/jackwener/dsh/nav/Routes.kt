@@ -56,6 +56,8 @@ sealed interface Route
 @Serializable data class MarketEntryRoute(val url: String, val name: String) : Route
 /** 扩展 → 管理索引. */
 @Serializable data object IndexesRoute : Route
+/** 扩展 → 内置插件（引擎随附能力与其应用侧设置入口）. */
+@Serializable data object BuiltinPluginsRoute : Route
 /** 扩展 → MCP editor: a server ([id]) or a new one (remote, or npm with [npm]). */
 @Serializable data class McpRoute(val id: String? = null, val npm: Boolean = false) : Route
 /** A plugin's panel page (#103), from the drawer, a plugin's detail page or another panel's link. */

@@ -73,6 +73,8 @@ import io.github.jackwener.dsh.core.extensions.RestartState
 import io.github.jackwener.dsh.core.extensions.SourceKind
 import io.github.jackwener.dsh.core.extensions.UserError
 import io.github.jackwener.dsh.nav.IndexesRoute
+import io.github.jackwener.dsh.nav.BuiltinPluginsRoute
+import io.github.jackwener.dsh.feature.settings.SettingsPage
 import io.github.jackwener.dsh.nav.MarketEntryRoute
 import io.github.jackwener.dsh.nav.McpRoute
 import io.github.jackwener.dsh.nav.PluginRoute
@@ -119,6 +121,7 @@ fun extensionsPageTitle(route: Route, vm: ExtensionsViewModel = hiltViewModel())
         is PluginRoute -> list?.plugins?.firstOrNull { it.name == route.name }?.displayTitle ?: route.name
         is MarketEntryRoute -> vm.market.state.value.entries.firstOrNull { it.second.name == route.name }?.second?.title(lang) ?: route.name
         IndexesRoute -> stringResource(R.string.ext_manage_indexes)
+        BuiltinPluginsRoute -> stringResource(R.string.ext_builtin)
         is McpRoute -> route.id?.let { id -> vm.settings.value.mcpServers.firstOrNull { it.id == id }?.name ?: id } ?: stringResource(R.string.ext_mcp_new)
         else -> stringResource(R.string.set_extensions)
     }
@@ -135,6 +138,7 @@ fun ExtensionsSubPage(route: Route, onBack: () -> Unit, toSection: () -> Unit, o
         is PluginRoute -> PluginDetailPage(vm, route.name, onBack = onBack, onOpenPanel = { open(io.github.jackwener.dsh.nav.PanelRoute(it)) })
         is MarketEntryRoute -> MarketEntryPage(vm, route.url, route.name, onInstalled = onBack)
         IndexesRoute -> IndexesPage(vm)
+        BuiltinPluginsRoute -> BuiltinPluginsScreen(vm, onBack)
         is McpRoute -> McpEditorPage(vm, route.id, route.npm, onDone = onBack)
         else -> {}
     }
@@ -146,6 +150,10 @@ private fun ExtensionsTabs(vm: ExtensionsViewModel, open: (Route) -> Unit) {
     val tab by vm.tab.collectAsStateWithLifecycle()
     Spacer(Modifier.height(8.dp))
     Segmented(listOf(stringResource(R.string.ext_tab_plugins), stringResource(R.string.ext_tab_skills), stringResource(R.string.ext_tab_mcp)), tab, { vm.tab.value = it })
+    SettingsCard(Modifier.padding(top = 8.dp)) {
+        SettingsRow(stringResource(R.string.ext_builtin), stringResource(R.string.ext_builtin_desc), divider = false, onClick = { open(BuiltinPluginsRoute) },
+            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = Dsh.colors.labelTertiary) })
+    }
     EngineGate(vm)
     StatusBanners(vm)
     if (tab == 0) KeepAliveHint(vm)
@@ -153,6 +161,22 @@ private fun ExtensionsTabs(vm: ExtensionsViewModel, open: (Route) -> Unit) {
         0 -> PluginsTab(vm, open)
         1 -> SkillsTab(vm)
         2 -> McpTab(vm, open)
+    }
+}
+
+/** 内置插件: real config forms through the same android/ext/config/get|set channel as installed plugins. */
+@Composable
+private fun BuiltinPluginsScreen(vm: ExtensionsViewModel, onBack: () -> Unit) {
+    val c = Dsh.colors
+    val builtins by vm.builtins.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.loadBuiltins() }
+    SettingsPage(stringResource(R.string.ext_builtin), onBack) {
+        Text(stringResource(R.string.ext_builtin_desc), Modifier.padding(vertical = 8.dp), style = DshType.xs13, color = c.labelTertiary)
+        if (builtins.entries.isEmpty()) EmptyNote(stringResource(R.string.ext_builtin_none))
+        else builtins.entries.forEach { e ->
+            SettingsGroupTitle(e.module)
+            ConfigForm(vm, e.entryId)
+        }
     }
 }
 

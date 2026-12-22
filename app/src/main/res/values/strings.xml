@@ -1205,4 +1205,10 @@
     <string name="grants_revoke_all">全部撤销</string>
     <string name="grants_until">到期 %1$s</string>
     <string name="grants_scope_any">该工具的全部资源</string>
+    <string name="auto_translate_thinking">自动翻译思考</string>
+    <string name="translation_translate_partial">翻译当前内容</string>
+    <string name="translation_partial">运行中仅翻译当前已生成内容，结束后可重新翻译全文</string>
+    <string name="ext_builtin">内置插件</string>
+    <string name="ext_builtin_desc">引擎随附的内置插件配置，复用与已安装插件相同的设置表单；自动翻译也在其中</string>
+    <string name="ext_builtin_none">当前引擎没有可编辑的内置插件配置项</string>
 </resources>

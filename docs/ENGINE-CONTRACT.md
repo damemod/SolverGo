@@ -435,6 +435,11 @@ them schemas. plugin-mode (`deferred.js`) therefore loads definitions on demand,
 Plugins, skills and MCP servers: `android/ext/*` methods and `android.ext.*` notifications, specified in
 [`PLUGINS-CONTRACT.md`](PLUGINS-CONTRACT.md) §3–§5. Plugin panels (native pages a plugin declares): §2.9.
 
+Built-in plugin configuration reuses `android/ext/config/get {entryId}` and `android/ext/config/set {entryId, value}`:
+`android/ext/builtin-config/list {}` → `{entries: [{entryId, rowId?, module, configurable}]}` lists loaded cordis
+entries with a `Config` schema or a plain patch config, excluding rows already reported by `android/ext/list`. The
+app renders them with the same `ConfigForm` as installed plugins; no separate config channel or native dependency.
+
 ### 2.7 Turn ends and continuation — `@dsh-android/plugin-guard` (`continuation.js`, #37)
 
 dsh's loop has no step limit. A turn ends (`turn/end.reason.kind`) when the model answers without a tool call
@@ -758,4 +763,3 @@ command, provider, model, share-key switch, trusted host key) plus the active wo
 passphrase and the environment text in `SecretStore` (`remote-<id>-password|key|passphrase|env`). Each conversation
 row records its runtime in `sessions.hostId` (null = this phone; Room v7). Deleting a host entry deletes its secrets
 and its conversations on the phone; dsh's own session logs on the computer stay.
-

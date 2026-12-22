@@ -274,7 +274,7 @@ fun MarketEntryPage(vm: ExtensionsViewModel, url: String, name: String, onInstal
 // ---- settings form (§7.2) -------------------------------------------------------------------------
 
 @Composable
-private fun ConfigForm(vm: ExtensionsViewModel, entryId: String) {
+internal fun ConfigForm(vm: ExtensionsViewModel, entryId: String) {
     val c = Dsh.colors
     val editor = remember(entryId) { vm.configEditor(entryId) }
     val s by editor.state.collectAsStateWithLifecycle()

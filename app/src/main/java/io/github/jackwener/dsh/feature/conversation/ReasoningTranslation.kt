@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -35,40 +37,55 @@ import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.session.ReasoningTranslator
 import io.github.jackwener.dsh.core.session.ReasoningTranslator.Failure
 import io.github.jackwener.dsh.core.session.ReasoningTranslator.State
+import io.github.jackwener.dsh.core.data.SettingsRepository
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
-interface ReasoningTranslatorEntryPoint { fun reasoningTranslator(): ReasoningTranslator }
+interface ReasoningTranslatorEntryPoint {
+    fun reasoningTranslator(): ReasoningTranslator
+    fun settingsRepository(): SettingsRepository
+}
 
 private fun translatorOf(context: Context): ReasoningTranslator =
     EntryPointAccessors.fromApplication(context.applicationContext, ReasoningTranslatorEntryPoint::class.java).reasoningTranslator()
 
+private fun settingsOf(context: Context): SettingsRepository =
+    EntryPointAccessors.fromApplication(context.applicationContext, ReasoningTranslatorEntryPoint::class.java).settingsRepository()
+
 /**
  * 翻译 under an expanded thinking row (#15): the translation into the UI language goes under the
  * original, 隐藏译文 / 显示译文 toggles it (per row), failures say why with 重试. Not offered while the
- * text still streams, nor when it is already in the UI language's script (DeepSeek's Chinese
- * reasoning for a Chinese UI).
+ * text streams it translates a debounced snapshot (so a running turn is translatable too), nor when
+ * it is already in the UI language's script (DeepSeek's Chinese reasoning for a Chinese UI).
  */
 @Composable
-fun ReasoningTranslation(rowKey: String, text: String) {
+fun ReasoningTranslation(rowKey: String, text: String, live: Boolean = false) {
     if (LocalInspectionMode.current) return
     val locale = LocalConfiguration.current.locales[0]
-    val wanted = remember(text, locale) { text.isNotBlank() && ReasoningTranslator.needsTranslation(text, locale) }
-    if (!wanted) return
     val context = LocalContext.current
     val translator = remember { translatorOf(context) }
+    val settings by settingsOf(context).settings.collectAsStateWithLifecycle(null)
+    val auto = settings?.autoTranslateThinking == true
     val language = remember(locale) { ReasoningTranslator.targetTag(locale) }
+    var snapshot by remember(rowKey) { mutableStateOf(text) }
+    LaunchedEffect(rowKey, text, live) {
+        if (live) { delay(700); snapshot = text } else snapshot = text
+    }
+    val wanted = remember(snapshot, locale) { snapshot.isNotBlank() && ReasoningTranslator.needsTranslation(snapshot, locale) }
+    if (!wanted) return
     val states by translator.states.collectAsStateWithLifecycle()
-    val state = states[ReasoningTranslator.Key(text, language)]
-    var shown by rememberSaveable(rowKey) { mutableStateOf(false) }
+    val state = states[ReasoningTranslator.Key(snapshot, language)]
+    var shown by rememberSaveable(rowKey) { mutableStateOf(auto) }
     val c = Dsh.colors
-    val translate = { shown = true; translator.request(text, language) }
+    val translate = { shown = true; translator.request(snapshot, language) }
+    LaunchedEffect(auto, snapshot, language) { if (auto) { shown = true; translator.request(snapshot, language) } }
 
     Column(Modifier.padding(top = 6.dp)) {
         when (state) {
             is State.Done -> if (shown) {
                 Text(stringResource(R.string.translation_label), style = DshType.xxxs11, color = c.labelCaption)
                 DshMarkdown(state.text, Modifier.padding(top = 2.dp), compact = true)
+                if (live && snapshot != text) Text(stringResource(R.string.translation_partial), style = DshType.xxxs11, color = c.labelTertiary)
                 Action(stringResource(R.string.translation_hide)) { shown = false }
             } else Action(stringResource(R.string.translation_show)) { shown = true }
             State.Loading -> Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -80,7 +97,7 @@ fun ReasoningTranslation(rowKey: String, text: String) {
                 Text(failureText(state), Modifier.padding(top = 2.dp), style = DshType.xxs12, color = c.error)
                 Action(stringResource(R.string.retry), translate)
             }
-            null -> Action(stringResource(R.string.translation_translate), translate)
+            null -> Action(stringResource(if (live) R.string.translation_translate_partial else R.string.translation_translate), translate)
         }
     }
 }

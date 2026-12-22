@@ -341,8 +341,10 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             actions = ComposerActions(
                 onNewSession = if (conv.isEmpty) null else ({ vm.newSession() }),
                 onTrajectory = if (conv.isEmpty) null else ({ vm.view.value = SessionView.Trajectory }),
-                onUsage = if (usage.usage.isEmpty) null else ({ usageOpen = true }),
-                usageSummary = if (usage.usage.isEmpty) null else usageSummary(usage),
+            onUsage = if (usage.usage.isEmpty) null else ({ usageOpen = true }),
+            usageSummary = if (usage.usage.isEmpty) null else usageSummary(usage),
+            autoTranslate = settings.autoTranslateThinking,
+            onAutoTranslate = { vm.setAutoTranslateThinking(!settings.autoTranslateThinking) },
                 onAudit = if (conv.audit.isEmpty()) null else ({ auditOpen = true }),
                 auditCount = conv.audit.size,
                 onGrants = ({ grantsOpen = true }),

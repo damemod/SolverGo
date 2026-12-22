@@ -89,6 +89,8 @@ data class Settings(
     val busySend: BusySend = BusySend.Queue,
     /** Q-35: show a plain-language explanation on approval cards (original parameters stay visible). */
     val plainApprovals: Boolean = false,
+    /** #15: automatically translate expanded reasoning that is not in the UI language. */
+    val autoTranslateThinking: Boolean = false,
     val defaultPreset: PermissionPreset = PermissionPreset.Full,
     /** 允许其他 App 调用: whether the exported RUN_TASK entry accepts tasks from other apps. Off by default. */
     val allowExternalApps: Boolean = false,
@@ -203,6 +205,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val workDetails = stringPreferencesKey("work_details")
         val busySend = stringPreferencesKey("busy_send")
         val plainApprovals = booleanPreferencesKey("plain_approvals")
+        val autoTranslateThinking = booleanPreferencesKey("auto_translate_thinking")
         val preset = stringPreferencesKey("default_preset")
         val externalApps = booleanPreferencesKey("allow_external_apps")
         val agentScreen = booleanPreferencesKey("agent_screen")
@@ -265,6 +268,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         workDetails = this[K.workDetails]?.let { v -> WorkDetails.entries.firstOrNull { it.name == v } } ?: WorkDetails.Standard,
         busySend = this[K.busySend]?.let { v -> BusySend.entries.firstOrNull { it.name == v } } ?: BusySend.Queue,
         plainApprovals = this[K.plainApprovals] ?: false,
+        autoTranslateThinking = this[K.autoTranslateThinking] ?: false,
         defaultPreset = PermissionPreset.of(this[K.preset]),
         allowExternalApps = this[K.externalApps] ?: false,
         agentScreen = this[K.agentScreen] ?: true,
@@ -353,6 +357,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setWorkDetails(v: WorkDetails) = context.store.edit { it[K.workDetails] = v.name }
     suspend fun setBusySend(v: BusySend) = context.store.edit { it[K.busySend] = v.name }
     suspend fun setPlainApprovals(on: Boolean) = context.store.edit { it[K.plainApprovals] = on }
+    suspend fun setAutoTranslateThinking(on: Boolean) = context.store.edit { it[K.autoTranslateThinking] = on }
     suspend fun setDefaultPreset(p: PermissionPreset) = context.store.edit { it[K.preset] = p.id }
     suspend fun setAllowExternalApps(on: Boolean) = context.store.edit { it[K.externalApps] = on }
     suspend fun setAgentScreen(on: Boolean) = context.store.edit { it[K.agentScreen] = on }
