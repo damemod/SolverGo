@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,12 +81,23 @@ fun AuditSheet(audit: List<AuditEntry>, onDismiss: () -> Unit) {
             var filter by remember { mutableStateOf(AuditFilter.All) }
             AuditFilterRow(filter) { filter = it }
             val shown = remember(audit, filter) { filterAudit(audit, filter) }
+            val listState = rememberLazyListState()
+            var priorSize by remember { mutableStateOf(shown.size) }
+            LaunchedEffect(shown.size) {
+                // 新记录追加到账本末尾，反转视图把它插到顶部；按可见项索引补偿，
+                // 避免审计记录持续写入时整块内容向上抖动。
+                val added = shown.size - priorSize
+                if (added > 0 && listState.firstVisibleItemIndex > 0) {
+                    listState.scrollToItem(listState.firstVisibleItemIndex + added, listState.firstVisibleItemScrollOffset)
+                }
+                priorSize = shown.size
+            }
             if (shown.isEmpty()) {
                 Text(stringResource(if (audit.isEmpty()) R.string.audit_empty else R.string.audit_filter_empty),
                     style = DshType.xs13, color = c.labelTertiary)
                 return@Column
             }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(shown.asReversed(), key = { it.key }) { entry -> AuditRow(entry) }
             }
         }
