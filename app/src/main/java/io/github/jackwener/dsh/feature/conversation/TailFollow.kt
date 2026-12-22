@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.lazy.LazyListState
 
 /**
  * Whether the streaming list is pinned to its tail. One boolean, one rule:
@@ -40,33 +39,14 @@ internal class TailFollow(
     }
 }
 
-/**
- * Synchronous hand-off on pointer down, in the Initial pass. [onOverScroll] reports an active
- * downward over-scroll drag from the bottom, so the live preview can pause remeasurement while
- * the elastic stretch animates without disabling the overscroll effect itself.
- */
-internal fun Modifier.tailFollowGuard(
-    controller: TailFollow,
-    listState: LazyListState? = null,
-    touchSlop: Float = 8f,
-    onOverScroll: (Boolean) -> Unit = {},
-): Modifier =
-    pointerInput(controller, listState) {
+/** Synchronous hand-off on pointer down, in the Initial pass. */
+internal fun Modifier.tailFollowGuard(controller: TailFollow): Modifier =
+    pointerInput(controller) {
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             controller.stopFollowing()
-            val startedAtBottom = listState != null && !listState.canScrollForward
-            var overScrolling = false
             do {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                if (startedAtBottom && !overScrolling) {
-                    val p = event.changes.firstOrNull()?.position
-                    if (p != null && p.y - down.position.y > touchSlop) {
-                        overScrolling = true
-                        onOverScroll(true)
-                    }
-                }
             } while (event.changes.any { it.pressed })
-            if (overScrolling) onOverScroll(false)
         }
     }
