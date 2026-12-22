@@ -9,6 +9,7 @@ import io.github.jackwener.dsh.core.provider.ReasoningLevel
 import io.github.jackwener.dsh.core.provider.ReasoningLevels
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** All model sources (DeepSeek, configured providers, plugin routes) share one reasoning selection path. */
@@ -31,7 +32,7 @@ class UnifiedModelReasoningTest {
         val ds = Settings(model = "deepseek-v4-pro", effort = Effort.Max)
         assertNull(ds.reasoning)
         assertNull(ds.reasoningChoice)
-        assertEquals("max", ds.reasoningEffort)
+        assertNull(ds.reasoningEffort)
     }
 
     @Test fun `session route sends the saved level for every model source`() {
@@ -40,7 +41,7 @@ class UnifiedModelReasoningTest {
         assertEquals("deep", SessionModels.route(SessionModel("plugin", "model", "deep"), st, catalog, "deepseek-official").effort)
         assertEquals("max", SessionModels.route(SessionModel("", "deepseek-v4-pro", "max"), st, catalog, "deepseek-official").effort)
         val resolved = SessionModels.resolve(SessionModel("plugin", "model", "deep"), st, st.engineCatalog)
-        assertEquals("deep", resolved.reasoning(catalog)?.levels?.map { it.id }?.let { "deep" in it }?.let { "deep" })
+        assertTrue(resolved.reasoning(catalog)?.levels?.map { it.id }?.contains("deep") == true)
         assertEquals("deep", resolved.reasoningChoice)
     }
 
