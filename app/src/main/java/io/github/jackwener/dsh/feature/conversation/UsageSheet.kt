@@ -30,6 +30,7 @@ import io.github.jackwener.dsh.core.designsystem.Fmt
 import io.github.jackwener.dsh.core.designsystem.Radius
 import io.github.jackwener.dsh.core.designsystem.SettingsCard
 import io.github.jackwener.dsh.core.designsystem.SettingsRow
+import io.github.jackwener.dsh.core.session.RowStatus
 import io.github.jackwener.dsh.core.session.ModelRef
 import io.github.jackwener.dsh.core.session.SessionCost
 
@@ -57,7 +58,7 @@ private fun modelName(ref: ModelRef?, settings: Settings): String = when {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun UsageSheet(cost: SessionCost, settings: Settings, remote: Boolean, onPrices: (() -> Unit)?, onDismiss: () -> Unit) {
+fun UsageSheet(cost: SessionCost, settings: Settings, remote: Boolean, subagents: Map<String, RowStatus> = emptyMap(), onPrices: (() -> Unit)?, onDismiss: () -> Unit) {
     val c = Dsh.colors
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val u = cost.usage.total
@@ -84,6 +85,24 @@ fun UsageSheet(cost: SessionCost, settings: Settings, remote: Boolean, onPrices:
                 cost.usage.subagents.takeIf { !it.isEmpty }?.let { stringResource(R.string.usage_subagents, Fmt.tokens(it.total)) },
             )
             Text(details.joinToString(" · "), style = DshType.xxs12, color = c.labelTertiary)
+
+            // U1: read-only subagent status list. Data is already local (SessionStore.status);
+            // token totals stay aggregated in usage above, no new collection or permission.
+            val children = subagents.filterKeys { it.contains('/') }
+            if (children.isNotEmpty()) {
+                Text(stringResource(R.string.usage_subagents_title), style = DshType.xs13m, color = c.labelSecondary)
+                SettingsCard {
+                    children.entries.forEachIndexed { i, (id, st) ->
+                        val label = when (st) {
+                            RowStatus.Approval -> stringResource(R.string.row_approval)
+                            RowStatus.Question -> stringResource(R.string.row_answer)
+                            RowStatus.Running -> stringResource(R.string.usage_subagent_running)
+                            else -> stringResource(R.string.usage_subagent_idle)
+                        }
+                        SettingsRow(id.substringAfter('/'), label, divider = i > 0)
+                    }
+                }
+            }
 
             val amounts = cost.amounts
             Text(stringResource(R.string.usage_cost_estimate), style = DshType.xs13m, color = c.labelSecondary)

@@ -1136,6 +1136,9 @@
     <string name="usage_cache_write">запись в кеш %1$s</string>
     <string name="usage_reasoning_part">рассуждения %1$s</string>
     <string name="usage_requests">запросов к модели: %1$d</string>
+    <string name="usage_subagents_title">Субагенты</string>
+    <string name="usage_subagent_running">Выполняется</string>
+    <string name="usage_subagent_idle">Простой</string>
     <string name="usage_subagents">субагенты %1$s</string>
     <string name="usage_cost_estimate">Оценка стоимости</string>
     <string name="usage_cost_none">Цены не заданы — считаются только токены.</string>

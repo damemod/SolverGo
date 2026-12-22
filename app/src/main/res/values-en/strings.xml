@@ -1138,6 +1138,9 @@
     <string name="usage_cache_write">cache write %1$s</string>
     <string name="usage_reasoning_part">reasoning %1$s</string>
     <string name="usage_requests">%1$d model requests</string>
+    <string name="usage_subagents_title">Subagents</string>
+    <string name="usage_subagent_running">Running</string>
+    <string name="usage_subagent_idle">Idle</string>
     <string name="usage_subagents">subagents %1$s</string>
     <string name="usage_cost_estimate">Estimated cost</string>
     <string name="usage_cost_none">No prices set yet: tokens only.</string>
