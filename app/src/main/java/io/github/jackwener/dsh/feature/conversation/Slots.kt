@@ -97,12 +97,28 @@ private fun AttentionCard(strip: String, answered: Boolean, body: @Composable Co
     }
 }
 
+/** Approval argument preview: bounded preview, explicit expand/collapse, single source of the shown text. */
+@Composable
+private fun ApprovalArguments(fullArgs: String?, expanded: Boolean, onToggle: () -> Unit) {
+    if (fullArgs.isNullOrBlank()) return
+    val c = Dsh.colors
+    if (fullArgs.length > 1500) {
+        Text(stringResource(if (expanded) R.string.approval_args_collapse else R.string.approval_args_expand),
+            style = DshType.xs13m, color = c.labelSecondary, modifier = Modifier.pressable(onToggle))
+    }
+    val text = if (expanded) fullArgs else fullArgs.take(1500)
+    if (expanded) Box(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+        Text(text, style = DshType.mono13, color = c.labelTertiary)
+    } else Text(text, style = DshType.mono13, color = c.labelTertiary)
+}
+
 /** dsh ApprovalCard — replaces the composer: 拒绝 / 允许一次 / 始终允许. */
 @Composable
 fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
     val c = Dsh.colors
     val context = LocalContext.current
     var answered by remember(a.requestKey) { mutableStateOf(false) }
+    var expanded by remember(a.requestKey) { mutableStateOf(false) }
     ReenableAfter(answered) { answered = false }
     val info = ToolPresentation.info(a.toolName)
     // A3：审批卡是人类审批人的唯一依据。参数里的 U+202E 等双向覆盖符会把"收件人 / 路径 / URL"
@@ -111,6 +127,7 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
     val shownArgs = a.arguments?.let(InvisibleText::strip)
     val pseudo = Block.Tool("", a.callId ?: "", a.toolName, shownArgs ?: "", parseArgs(shownArgs), ToolState.Running, null, null, null, 0, null)
     val summary = ToolPresentation.summary(context, pseudo)?.let(InvisibleText::strip)
+    val fullArgs = remember(shownArgs) { shownArgs?.takeIf { it.isNotBlank() && it != "{}" }?.let(::prettyJson) }
     AttentionCard(stringResource(R.string.waiting_approval), answered, body = {
         Text(shownReason?.takeIf { it.isNotBlank() } ?: stringResource(R.string.approval_headline, stringResource(info.title)),
             style = DshType.s14m.copy(fontSize = DshType.base16.fontSize * 0.94f, lineHeight = DshType.base16.lineHeight), color = c.labelPrimary)
@@ -120,7 +137,7 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
             else if (a.risk == Risk.sensitive) Tag(stringResource(R.string.risk_sensitive), Tone.Warn)
         }
         if (!summary.isNullOrBlank()) Text(summary, style = DshType.xs13, color = c.labelSecondary)
-        if (!shownArgs.isNullOrBlank() && shownArgs != "{}") Text(prettyJson(shownArgs).take(1500), style = DshType.mono13, color = c.labelTertiary)
+        ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
         // say what "始终允许" would cover here, so the grant is never a blind whole-tool switch.
         a.scope?.let { scope ->
             val label = if (scope.resource == io.github.jackwener.dsh.core.session.ScopeKey.ANY)

@@ -1106,6 +1106,11 @@
     <!-- M4/A-2: read-only approval audit ledger -->
     <string name="audit_cmd">审批记录</string>
     <string name="audit_cmd_desc">本对话 %1$d 条审批</string>
+    <string name="audit_filter_all">全部</string>
+    <string name="audit_filter_allowed">已允许</string>
+    <string name="audit_filter_rejected">已拒绝</string>
+    <string name="audit_filter_execution">执行点</string>
+    <string name="audit_filter_empty">当前筛选下没有记录。</string>
     <string name="audit_sheet_title">审批审计记录</string>
     <string name="audit_empty">还没有审批记录。</string>
     <string name="audit_result_allowed_once">允许一次</string>
@@ -1169,6 +1174,8 @@
     <string name="saf_grant_global">全局（持久）</string>
     <string name="saf_grant_mismatch">选中的目录未覆盖目标，请重新选择包含该路径的文件夹。</string>
     <string name="saf_grant_pick">选择文件夹并授权</string>
+    <string name="approval_args_expand">展开全部参数</string>
+    <string name="approval_args_collapse">收起参数</string>
     <string name="approval_scope_note">始终允许仅覆盖本对话的 %1$s，%2$d 分钟内有效，可随时撤销。</string>
     <string name="grants_cmd">授权列表</string>
     <string name="grants_cmd_desc">本对话 %1$d 项始终允许</string>

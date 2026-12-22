@@ -1105,6 +1105,11 @@
     <!-- M4/A-2: read-only approval audit ledger -->
     <string name="audit_cmd">Audit log</string>
     <string name="audit_cmd_desc">%1$d approvals in this conversation</string>
+    <string name="audit_filter_all">All</string>
+    <string name="audit_filter_allowed">Allowed</string>
+    <string name="audit_filter_rejected">Rejected</string>
+    <string name="audit_filter_execution">Execution</string>
+    <string name="audit_filter_empty">No records for this filter.</string>
     <string name="audit_sheet_title">Approval audit log</string>
     <string name="audit_empty">No approvals recorded yet.</string>
     <string name="audit_result_allowed_once">Allowed once</string>
@@ -1168,6 +1173,8 @@
     <string name="saf_grant_global">Global (persistent)</string>
     <string name="saf_grant_mismatch">The selected folder does not cover the target. Pick a folder that contains it.</string>
     <string name="saf_grant_pick">Pick a folder and grant</string>
+    <string name="approval_args_expand">Show all arguments</string>
+    <string name="approval_args_collapse">Collapse arguments</string>
     <string name="approval_scope_note">Always allow covers only %1$s in this conversation for %2$d minutes; revoke it any time.</string>
     <string name="grants_cmd">Grants</string>
     <string name="grants_cmd_desc">%1$d always-allow scopes in this conversation</string>
