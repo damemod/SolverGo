@@ -294,7 +294,10 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
     // 用量 (#91): the conversation's tokens and estimated cost, in the "+" menu and its sheet.
     val usage by vm.usage.collectAsStateWithLifecycle()
     var usageOpen by remember { mutableStateOf(false) }
-    if (usageOpen) UsageSheet(usage, settings, remote = remote != null, onPrices = onPrices, onDismiss = { usageOpen = false })
+    if (usageOpen) {
+        val subagents by vm.subagentStatus.collectAsStateWithLifecycle()
+        UsageSheet(usage, settings, remote = remote != null, subagentStatus = subagents, onPrices = onPrices, onDismiss = { usageOpen = false })
+    }
     // 审批审计 (M4/A-2): read-only ledger from the same session log; empty until a decision is made.
     var auditOpen by remember { mutableStateOf(false) }
     if (auditOpen) AuditSheet(conv.audit, onDismiss = { auditOpen = false })

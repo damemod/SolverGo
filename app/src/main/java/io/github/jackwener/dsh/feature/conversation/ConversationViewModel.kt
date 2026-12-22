@@ -90,6 +90,14 @@ open class ConversationController(
     val live: StateFlow<SessionLive> = sessionId.flatMapLatest { id -> flow { emitAll(store.state(id)) } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SessionLive(sessionId.value))
 
+    /** Live sidebar status per session, shared by the home drawer and the quick panel. */
+    val rowStatus: StateFlow<Map<String, RowStatus>> = store.status
+
+    /** This conversation's subagents, keyed by their path below it and ordered by id. */
+    val subagentStatus: StateFlow<Map<String, RowStatus>> =
+        combine(currentId, store.status) { id, all -> subagentStatusFor(id, all) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
     /**
      * The conversation's model (#53): its own, or the settings default (a new conversation, rows from
      * before #53); [ResolvedModel.fellBack] when its own is no longer available. The composer's chip
@@ -330,7 +338,6 @@ class HomeViewModel @Inject constructor(
     /** The workspace's conversations (#51): this phone's, or one computer's. */
     val sessions: StateFlow<List<SessionEntity>> = combine(store.conversations, remoteHosts.workspace) { rows, ws -> rows.filter { it.hostId == ws } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val rowStatus: StateFlow<Map<String, RowStatus>> = store.status
 
     /** A1 drawer search: a blank query means no body search; otherwise the matching session ids. */
     val searchQuery = MutableStateFlow("")
