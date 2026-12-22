@@ -21,6 +21,14 @@ data class ScopeKey(val tool: String, val resource: String = ANY) {
     companion object {
         const val ANY = "*"
 
+        /** 授权一个 SAF 文件夹后，同一文件夹内的写入工具视为同一意图，免重复审批。 */
+        fun writeScopes(folder: String, externalRoot: String): Set<ScopeKey> {
+            val norm = ProtectedPaths.normalize(folder, externalRoot).trimEnd('/')
+            val resource = "$norm/**"
+            return setOf("file_write", "file_move", "file_mkdir", "archive_extract")
+                .map { ScopeKey(it, resource) }.toSet()
+        }
+
         /** 由 `tool` 与已记录的调用参数 JSON（[SessionStore.callArguments] 的原文）派生范围。 */
         fun derive(tool: String, argsJson: String?, externalRoot: String): ScopeKey {
             val obj = argsJson?.let { runCatching { RpcJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }

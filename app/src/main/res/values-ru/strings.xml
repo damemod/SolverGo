@@ -1164,6 +1164,7 @@
     <string name="saf_grant_turn">Только этот ход</string>
     <string name="saf_grant_session">Этот сеанс</string>
     <string name="saf_grant_global">Глобально (постоянно)</string>
+    <string name="saf_grant_mismatch">Выбранная папка не содержит целевой путь. Выберите папку, которая его охватывает.</string>
     <string name="saf_grant_pick">Выбрать папку и разрешить</string>
     <string name="approval_scope_note">«Разрешить всегда» действует только для %1$s в этом диалоге в течение %2$d мин; отменить можно в любой момент.</string>
     <string name="grants_cmd">Список разрешений</string>

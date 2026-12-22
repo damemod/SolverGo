@@ -1679,12 +1679,13 @@ class SessionStore @Inject constructor(
      * 用户点了某一档：系统目录选择器返回 [uri] 后，先按 [scope] 登记根，再兑现 deferred。
      * 顺序关键——工具调用重试前根必须已经生效，否则会二次命中 saf_not_granted。
      * 取消（scope == null 或 uri == null）按拒绝处理；选中的目录不覆盖 [wanted] 时保留卡片重选。
+     * 返回 false 仅表示“选中目录不覆盖目标”，用于卡片提示，不代表授权失败。
      */
-    fun answerStorageGrant(requestKey: String, scope: io.github.jackwener.dsh.core.capability.tools.SafScope?, uri: android.net.Uri?) {
-        val ctx = storageGrantCtx[requestKey] ?: return
+    fun answerStorageGrant(requestKey: String, scope: io.github.jackwener.dsh.core.capability.tools.SafScope?, uri: android.net.Uri?): Boolean {
+        val ctx = storageGrantCtx[requestKey] ?: return true
         if (scope == null || uri == null) {
             storageGrants.remove(requestKey)?.complete(null)
-            return
+            return true
         }
         val granted = safRootsStore.get().grantForTarget(
             uri, ctx.second,
@@ -1696,7 +1697,13 @@ class SessionStore @Inject constructor(
             scope = scope,
             sessionId = ctx.first,
         ) != null
-        if (granted) storageGrants.remove(requestKey)?.complete(scope)
+        if (!granted) return false
+        // 用户已通过目录选择器明确同意该文件夹；同一文件夹内的写入视为同一意图，
+        // 登记会话范围授权，避免引擎侧再弹一次通用审批卡（outward 仍如实记账）。
+        ScopeKey.writeScopes(ctx.second, externalRoot).forEach { sessionGrants.grant(ctx.first, it) }
+        _grantsRevision.update { it + 1 }
+        storageGrants.remove(requestKey)?.complete(scope)
+        return true
     }
 
     /**
