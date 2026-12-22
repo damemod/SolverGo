@@ -80,7 +80,7 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
 
 ## 能力层（core/capability/）
 
-- **SAF 授权边界**：当前用户的共享存储公有根（`/storage/emulated/<user>`，多用户下按 `externalRoot` 原样）、`Download` 根以及 `Android/data`、`Android/obb` 等平台保护的目录树不可通过 SAF 授予；其余已存在目录可经系统目录选择器授予。JIT 授权向上解析到最近一个真实存在且可授予的目录，选中目录必须覆盖该请求目录才登记根。目标本身受保护返回 `saf_not_grantable`（换目录）；目标可授予但找不到现有父目录返回 `saf_no_grantable_parent`（建/选子目录后重试），均不弹无效卡片。重复审批由会话范围授权 `ScopeGrants`（工具 + 父目录 `/**`，30 分钟）抑制，`outward` 仍如实记录外向写入。
+- **SAF 授权边界**：当前用户的共享存储公有根（`/storage/emulated/<user>`，多用户下按 `externalRoot` 原样）与 `Download` 根不可通过 SAF 授予；其余已存在目录可经系统目录选择器授予。JIT 授权向上解析到最近一个真实存在且可授予的目录，选中目录必须覆盖该请求目录才登记根。目标本身受保护返回 `saf_not_grantable`（换目录）；目标可授予但找不到现有父目录返回 `saf_no_grantable_parent`（建/选子目录后重试），均不弹无效卡片。重复审批由会话范围授权 `ScopeGrants`（工具 + 父目录 `/**`，30 分钟）抑制，`outward` 仍如实记录外向写入。
 
 `CapabilityHub` 是设备能力的唯一入口。它按顺序检查：工具组是否开启 → 无人值守会话的白名单 → 锁屏 → 执行。工具缺权限时抛 `PermissionMissingException`：有人值守的会话在输入框位置显示授权卡片，用户授权后自动重试；无人值守的会话直接返回 `permission_missing`。截图类结果由 `ShotStore` 按会话保存，供界面显示。工具结果可以带一张只给用户看的卡片（`ToolResult.card`，[RESULT-CARDS.md](RESULT-CARDS.md)）：存成 `app/card` 本地事件，从不进入发给引擎的结果；引擎内置工具的卡片由 `CardDerivers` 在投影时推导；Change 卡的撤销由 `UndoLedger` 执行。
 

@@ -114,10 +114,6 @@ class SafRootRegistryTest {
         // Ordinary directories and Download children ask for a grant, not a platform error.
         assertEquals(SafDenial.NOT_GRANTED, (r.decide("Documents/a.txt", 2000L) as SafDecision.Denied).code)
         assertEquals(SafDenial.NOT_GRANTED, (r.decide("/sdcard/Download/a.txt", 2000L) as SafDecision.Denied).code)
-        // Platform-protected app directories are also ungrantable as tree roots.
-        assertEquals(SafDenial.NOT_GRANTABLE, (r.decide("/sdcard/Android/data/com.example/a", 2000L) as SafDecision.Denied).code)
-        assertEquals(SafDenial.NOT_GRANTABLE, (r.decide("/sdcard/Android/obb/com.example", 2000L) as SafDecision.Denied).code)
-        assertNull(r.grantableParent("Android/data/com.example/a.txt") { true })
         r.grant("content://x/sub", "/sdcard/Download/sub", SafSource.Request, "jit", 1000L)
         assertTrue(r.decide("/sdcard/Download/sub/a.txt", 2000L) is SafDecision.Allowed)
     }
