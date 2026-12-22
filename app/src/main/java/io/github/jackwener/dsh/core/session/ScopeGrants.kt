@@ -107,7 +107,16 @@ class ScopeGrants(
         val m = grants[sessionId] ?: return null
         val at = now()
         val exact = m[scope]
-        val g = exact ?: if (scope.resource != ScopeKey.ANY) m[ScopeKey(scope.tool, ScopeKey.ANY)] else null
+        // A granted folder also covers writes in its deeper subfolders, and ANY still covers
+        // every resource of that tool. Both are one user decision, not new approvals.
+        val g = exact
+            ?: m[ScopeKey(scope.tool, ScopeKey.ANY)].takeIf { scope.resource != ScopeKey.ANY }
+            ?: m.values.firstOrNull { candidate ->
+                candidate.scope.tool == scope.tool &&
+                    candidate.scope.resource.endsWith("/**") &&
+                    scope.resource.endsWith("/**") &&
+                    isUnder(scope.resource, candidate.scope.resource.removeSuffix("/**"))
+            }
         if (g == null) return null
         if (g.expired(at)) { m.remove(g.scope, g); return null }
         return g
