@@ -40,7 +40,7 @@
 
 **高频流式增量必须与持久日志状态隔离，且贴底不得与手势/回弹争抢；`js/packages/*` 新增文件必须登记 `package.json#files` 并由 CI 守卫拦截。**
 - 流式预览曾挂在 `SessionLive.liveDraft`，每个增量触发整份 `SessionLive` 发射与全量对话重组；改为独立 `StateFlow` 并在 `LiveAssistantPreview` 内局部收集，`MutableSharedFlow` 内容修订信号驱动贴底，不触发列表重组。
-- `TailFollow` 曾反复尝试回弹时钟与手指/滚动状态反馈环（36b86bf、9a06bac），f6888f7 收敛为单一 `following` + 内容驱动 `requestScrollToItem`；再次加回 `interacting`/`settleUntil` 属于重复修复并会回退该收敛，故撤回，底部 q弹与跟底问题另立真机实测项。
+- `TailFollow` 曾反复尝试回弹时钟与手指/滚动状态反馈环（36b86bf、9a06bac），f6888f7 收敛为单一 `following` + 内容驱动 `requestScrollToItem`；再次加回 `interacting`/`settleUntil` 属于重复修复并已撤回。真机对照显示「非流式底部 q弹 + 流式跟底均不卡，只有二者叠加才卡」，根因是拉伸中的 LazyColumn 被高频流式文本反复重测；修复放在预览层：底部下拉过滚动时冻结实时预览文本（保留 q弹），松手后恢复，不碰 TailFollow 跟随决策。
 - Q-27 新增 `quarantine.js` 漏登记 `plugin-guard/package.json#files`，engine.zip 缺文件导致 `android-guard` 加载失败、`android/session/permission` 必现失败；`js/test/package-files.test.mjs` 已晋升为 CI 门禁。
 - Seen 1× (2026-12-23).
 

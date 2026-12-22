@@ -49,6 +49,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -157,6 +158,7 @@ fun ChatStream(
     val atBottom by remember { derivedStateOf { !listState.canScrollForward } }
     // One stream shown for another conversation (the quick panel): its latest.
     var shown by rememberSaveable { mutableStateOf(live.sessionId) }
+    var overScrolling by remember { mutableStateOf(false) }
     // Revision signal: content changes pin the tail without recomposing the conversation list.
     val contentRevisions = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     val onContentGrowth: () -> Unit = { contentRevisions.tryEmit(Unit) }
@@ -201,7 +203,9 @@ fun ChatStream(
         CardHost(live.sessionId, live.hostId != null, ask = null, openAutomation = null, canUndo = { false }, undo = { io.github.jackwener.dsh.core.capability.UndoLedger.Outcome.Gone })
     }
     CompositionLocalProvider(LocalImageScope provides imageScope, LocalCardHost provides cardHost) { Box(modifier) {
-        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow),
+        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(
+            tailFollow, listState, LocalViewConfiguration.current.touchSlop, { overScrolling = it }
+        ),
             state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
             // Forking needs the conversation at rest (no turn running, no fork being made).
@@ -210,7 +214,7 @@ fun ChatStream(
                 val isLast = turn === conv.turns.last()
                 TurnView(turn, isLast, live, details, onInspect, onRetry, onOpenSettings, onContinue, compact,
                     actions?.let { a -> TurnActions(a, conv.turns, turn, enabled = turnActions != null) },
-                    draftFlow, onContentGrowth)
+                    draftFlow, overScrolling, onContentGrowth)
             }
             // Sent into the running turn, not logged yet: the logged user/message takes its place.
             items(live.steers, key = { "steer/${it.id}" }) { PendingSteer(it) }
@@ -246,6 +250,7 @@ private fun TurnView(
     onInspect: (String) -> Unit, onRetry: (TurnError) -> Unit, onOpenSettings: (String) -> Unit, onContinue: () -> Unit, compact: Boolean,
     actions: TurnActions?,
     draftFlow: StateFlow<io.github.jackwener.dsh.core.session.LiveDraft?>?,
+    overScrolling: Boolean,
     onContentGrowth: () -> Unit,
 ) {
     val running = turn.status == TurnStatus.Running
@@ -286,7 +291,7 @@ private fun TurnView(
         // assistant/message replaces this block on settlement (SessionStore clears liveDraft).
         if (isLast && running && turn.reply == null && draftFlow != null) {
             Spacer(Modifier.height(12.dp))
-            LiveAssistantPreview(draftFlow, onContentGrowth)
+            LiveAssistantPreview(draftFlow, overScrolling, onContentGrowth)
         }
         if (outcomes.isNotEmpty()) TurnResults(outcomes, turnEnd)
         val end = turn.endReason

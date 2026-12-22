@@ -9,7 +9,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -54,15 +56,24 @@ fun AssistantText(b: Block.Text, selectable: Boolean) {
  * quadratic; the settled reply renders through [AssistantText].
  */
 @Composable
-fun LiveAssistantPreview(draftFlow: StateFlow<LiveDraft?>, onContentRevision: () -> Unit) {
+fun LiveAssistantPreview(draftFlow: StateFlow<LiveDraft?>, paused: Boolean, onContentRevision: () -> Unit) {
     val draft by draftFlow.collectAsStateWithLifecycle()
-    LaunchedEffect(draft?.chunks) { if (draft != null) onContentRevision() }
-    val visible = draft?.text?.ifBlank { null }
+    // Freeze the preview during an active bottom over-scroll drag: the elastic stretch stays
+    // alive, while growing text no longer forces remeasurement of a stretched LazyColumn.
+    var frozen by remember { mutableStateOf<LiveDraft?>(null) }
+    LaunchedEffect(draft, paused) {
+        if (!paused) {
+            frozen = draft
+            if (draft != null) onContentRevision()
+        }
+    }
+    val shown = if (paused) frozen else draft
+    val visible = shown?.text?.ifBlank { null }
     if (visible != null) {
         Text(visible, Modifier.onSizeChanged { onContentRevision() },
             style = DshType.s14m.copy(lineHeight = DshType.base16.lineHeight), color = Dsh.colors.labelPrimary)
-    } else if (!draft?.reasoning.isNullOrBlank()) {
-        Text(draft!!.reasoning.trim(), Modifier.onSizeChanged { onContentRevision() },
+    } else if (!shown?.reasoning.isNullOrBlank()) {
+        Text(shown!!.reasoning.trim(), Modifier.onSizeChanged { onContentRevision() },
             style = DshType.xs13, color = Dsh.colors.labelTertiary)
     }
 }
