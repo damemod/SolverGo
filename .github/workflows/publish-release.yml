@@ -7,7 +7,7 @@ name: 发布 Release（构建 + 打 tag + 上传资产）
 #   （fail-closed）：换签名会让所有用户无法升级（docs/RELEASE.md）。
 # - 只创建/覆盖 tag 与 GitHub Release，绝不回写 main、绝不推 update/latest.json：
 #   清单必须在 Release 公开后由人确认再提交（docs/RELEASE.md 第 6 步）。
-# - 同名 tag 会先删除再重建；同名 Release 覆盖为最新构建。默认创建草稿，App 检测不到。
+# - 同名 tag 会先删除再重建；同名 Release 覆盖为最新构建。运行即公开，不再创建草稿。
 
 on:
   workflow_dispatch:
@@ -25,12 +25,6 @@ on:
         required: false
         default: false
         type: boolean
-      draft:
-        description: '创建为草稿 Release（不公开、App 检测不到），确认后再手动发布'
-        required: false
-        default: true
-        type: boolean
-
 permissions:
   contents: read # 顶层最小权限；只有 publish job 单独提权到 write
 
@@ -124,11 +118,10 @@ jobs:
             --repo "${{ github.repository }}" -o dist/update.json
           (cd dist && sha256sum *.apk update.json sbom.json > SHA256SUMS && cat SHA256SUMS)
 
-      - name: 覆盖同名 tag 并创建/更新 Release
+      - name: 覆盖同名 tag 并公开 Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.resolve.outputs.tag }}
-          DRAFT: ${{ inputs.draft }}
         run: |
           set -euo pipefail
           git tag -d "$TAG" 2>/dev/null || true
@@ -136,10 +129,8 @@ jobs:
           git tag -a "$TAG" -m "Release $TAG" "$GITHUB_SHA"
           git push origin "$TAG"
           gh release delete "$TAG" --yes --cleanup-tag=false 2>/dev/null || true
-          FLAGS=""
-          [ "$DRAFT" = "true" ] && FLAGS="--draft"
           gh release create "$TAG" dist/*.apk dist/update.json dist/sbom.json dist/SHA256SUMS \
-            --title "$TAG" --notes "资产含 APK / update.json（format 1）/ sbom.json / SHA256SUMS。发布后按 docs/RELEASE.md 第 6 步提交 update/latest.json 并刷新 jsDelivr 缓存。" $FLAGS
+            --title "$TAG" --notes "资产含 APK / update.json（format 1）/ sbom.json / SHA256SUMS。发布后按 docs/RELEASE.md 第 6 步提交 update/latest.json 并刷新 jsDelivr 缓存。"
 
       - name: 提示人工收尾
         run: echo "::notice::Release ${{ needs.resolve.outputs.tag }} 已创建。按 docs/RELEASE.md 第 6 步提交 update/latest.json 到 main 并推送。"
