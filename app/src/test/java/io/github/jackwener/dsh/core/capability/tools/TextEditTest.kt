@@ -12,7 +12,7 @@ class TextEditTest {
     }
 
     @Test fun `repeated matches require all=true`() {
-        assertEquals(EditOutcome.Ambiguous(2), TextEdit.replaceExact("a-a-a", "a", "b", all = false))
+        assertEquals(EditOutcome.Ambiguous(3), TextEdit.replaceExact("a-a-a", "a", "b", all = false))
         assertEquals(EditOutcome.Replaced("b-b-b", 3), TextEdit.replaceExact("a-a-a", "a", "b", all = true))
     }
 
