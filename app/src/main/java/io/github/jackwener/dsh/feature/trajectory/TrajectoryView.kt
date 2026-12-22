@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -105,6 +106,8 @@ fun TrajectoryView(vm: ConversationController) {
     val hasMore = t.turns.size > shownTurns
     val offset = if (hasMore) 1 else 0
     val follow = remember { TailFollow() }
+    val atBottom by remember { derivedStateOf { !list.canScrollForward } }
+    LaunchedEffect(atBottom) { if (atBottom) follow.onAtBottom() }
     // Same content-driven pin as ChatStream; no scroll-state feedback loop.
     LaunchedEffect(follow.following, rows.size, offset, focus, list) {
         if (follow.following && focus == null && rows.isNotEmpty()) {

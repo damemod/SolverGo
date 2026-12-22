@@ -29,8 +29,18 @@ internal class TailFollow(
         followState.value = false
     }
 
-    /** Only an explicit action resumes tail pinning; settling at the bottom never does. */
+    /** Explicit return to bottom, a new turn, or settling at the bottom resumes tail pinning. */
     fun onBackToBottom() {
+        followState.value = true
+    }
+
+    /** A new user turn or steer resets the viewport takeover without any timers or scroll feedback. */
+    fun onNewTurn() {
+        followState.value = true
+    }
+
+    /** Reaching the bottom manually resumes following; pin itself stays content-revision driven. */
+    fun onAtBottom() {
         followState.value = true
     }
 

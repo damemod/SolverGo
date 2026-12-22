@@ -74,18 +74,20 @@ export async function sanitizeUntrusted(ctx, params, deps = {}) {
     const modelId = typeof params?.model === 'string' && params.model !== '' ? params.model : undefined
     const wantedEffort = typeof params?.reasoningEffort === 'string' && params.reasoningEffort !== '' ? params.reasoningEffort : undefined
     const route = { ...provider === undefined ? {} : { provider }, ...modelId === undefined ? {} : { model: modelId }, maxTokens: MAX_OUTPUT_TOKENS }
-    const call = await llm.prepareCall(route, callDeadline.signal, (controls, model) => {
-      const ids = (model?.reasoning?.efforts ?? []).map(e => e?.id).filter(id => typeof id === 'string')
-      const effort = wantedEffort !== undefined && ids.includes(wantedEffort) ? wantedEffort : lowestEffort(model)
-      return { ...controls, ...effort === undefined ? {} : { reasoningEffort: effort } }
-    })
     const messages = [createUserMessage({ content: [{ type: 'text', text: frameInput(text) }], source: { kind: 'dsh-quarantine' } })]
-    const options = { ...call.config, messages, system: SYSTEM, purpose: 'quarantine', signal: callDeadline.signal }
     // Some providers return an empty first attempt on a tiny sanitization prompt; one retry
     // avoids turning a silent empty response into a hard failure while keeping fail-closed.
+    // Each attempt needs its own prepared call: a prepared LLM call is single-dispatch.
     let summary
+    let routeUsed
     for (let attempt = 0; attempt < 2 && summary === undefined; attempt += 1) {
       callDeadline.signal.throwIfAborted()
+      const call = await llm.prepareCall(route, callDeadline.signal, (controls, model) => {
+        const ids = (model?.reasoning?.efforts ?? []).map(e => e?.id).filter(id => typeof id === 'string')
+        const effort = wantedEffort !== undefined && ids.includes(wantedEffort) ? wantedEffort : lowestEffort(model)
+        return { ...controls, ...effort === undefined ? {} : { reasoningEffort: effort } }
+      })
+      const options = { ...call.config, messages, system: SYSTEM, purpose: 'quarantine', signal: callDeadline.signal }
       const assembler = new BlockAssembler()
       for await (const chunk of call.stream(options)) {
         callDeadline.signal.throwIfAborted()
@@ -93,9 +95,10 @@ export async function sanitizeUntrusted(ctx, params, deps = {}) {
       }
       const raw = assembler.blocks().filter(b => b?.type === 'text').map(b => b.text).join('\n')
       summary = parseSummary(raw)
+      routeUsed = { provider: call.config.provider, model: call.config.model }
     }
     if (summary === undefined) throw new Error(`${METHOD}: the quarantined model returned no valid summary`)
-    return { summary, route: { provider: call.config.provider, model: call.config.model } }
+    return { summary, route: routeUsed }
   } finally {
     callDeadline[Symbol.dispose]?.()
   }

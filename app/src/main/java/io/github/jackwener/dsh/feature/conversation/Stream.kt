@@ -162,6 +162,8 @@ fun ChatStream(
     val contentRevisions = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     val onContentGrowth: () -> Unit = { contentRevisions.tryEmit(Unit) }
     LaunchedEffect(live.sessionId) { if (shown != live.sessionId) { shown = live.sessionId; tailFollow.onSessionChanged() } }
+    LaunchedEffect(atBottom) { if (atBottom) tailFollow.onAtBottom() }
+    LaunchedEffect(conv.turns.size, conv.turns.lastOrNull()?.key, live.steers.size) { tailFollow.onNewTurn() }
     // One pin per content revision, never driven by scroll state. Content growth includes
     // delayed markdown/layout sizes via onSizeChanged, so async rendering cannot pull the
     // viewport out of the bottom. requestScrollToItem is applied during layout with the

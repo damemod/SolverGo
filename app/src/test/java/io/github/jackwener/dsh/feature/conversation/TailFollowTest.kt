@@ -22,4 +22,16 @@ class TailFollowTest {
         follow.onSessionChanged()
         assertTrue(follow.following)
     }
+
+    @Test fun newTurnAndAtBottomResumeFollowing() {
+        val turn = TailFollow()
+        turn.stopFollowing()
+        turn.onNewTurn()
+        assertTrue(turn.following)
+
+        val bottom = TailFollow()
+        bottom.stopFollowing()
+        bottom.onAtBottom()
+        assertTrue(bottom.following)
+    }
 }
