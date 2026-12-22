@@ -34,7 +34,7 @@ test('sanitizeUntrusted uses the LLM service with a bounded call and rejects inv
       }
     },
   }
-  const deadline = () => ({ [Symbol.dispose]() {} })
+  const deadline = () => ({ signal: { throwIfAborted() {} }, [Symbol.dispose]() {} })
   const llmLib = {
     createUserMessage: ({ content, source }) => ({ role: 'user', content, source }),
     BlockAssembler: class {

@@ -83,5 +83,6 @@ jobs:
         # 硬超时防止回归成"卡一小时"：单测异常挂起时 15 分钟内失败，而不是耗尽整个 job。
         timeout-minutes: 15
         run: |
+          node --test js/test/package-files.test.mjs js/test/quarantine.test.mjs
           chmod +x gradlew
           ./gradlew testDebugUnitTest --no-daemon -Pdsh.engineOut="$GITHUB_WORKSPACE/toolchains/out/engine"
