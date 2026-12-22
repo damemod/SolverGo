@@ -1,6 +1,10 @@
 package io.github.jackwener.dsh.core.capability
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
@@ -11,7 +15,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** One recognized line with its centre in screen pixels (tappable as `t<n>`). */
-data class OcrLine(val text: String, val x: Int, val y: Int)
+data class OcrLine(val text: String, val x: Int, val y: Int, val box: Rect? = null)
 
 /**
  * On-device text recognition (ML Kit, bundled Chinese model, which also reads Latin script) for
@@ -31,8 +35,29 @@ class ScreenOcr @Inject constructor() {
         }
         return result.textBlocks.flatMap { it.lines }.mapNotNull { l ->
             val box = l.boundingBox ?: return@mapNotNull null
-            l.text.trim().takeIf { it.isNotEmpty() }?.let { OcrLine(it, box.centerX(), box.centerY()) }
+            l.text.trim().takeIf { it.isNotEmpty() }?.let { OcrLine(it, box.centerX(), box.centerY(), Rect(box)) }
         }.sortedWith(compareBy({ it.y / ROW_PX }, { it.x }))
+    }
+
+    /**
+     * D-1: black out OCR line boxes whose text matches the user's redaction set before a screenshot
+     * leaves the app. Non-matching lines stay untouched; if OCR fails the original bitmap is returned
+     * only when no redaction was asked for, otherwise null (fail closed for a privacy policy).
+     */
+    suspend fun redact(bitmap: Bitmap, raw: Collection<String>): Bitmap? {
+        val regexes = ScreenPrivacy.compile(raw)
+        if (regexes.isEmpty()) return bitmap
+        val lines = runCatching { read(bitmap) }.getOrNull() ?: return null
+        val hits = lines.filter { line -> line.box != null && ScreenPrivacy.redact(line.text, regexes) != line.text }
+        if (hits.isEmpty()) return bitmap
+        val out = bitmap.copy(Bitmap.Config.ARGB_8888, true) ?: return null
+        val canvas = Canvas(out)
+        val paint = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL }
+        for (line in hits) {
+            val b = line.box ?: continue
+            canvas.drawRect(b.left.toFloat() - 2f, b.top.toFloat() - 2f, b.right.toFloat() + 2f, b.bottom.toFloat() + 2f, paint)
+        }
+        return out
     }
 
     companion object {

@@ -340,6 +340,13 @@ class SessionStore @Inject constructor(
     /** The composer took the [SessionLive.restoredDraft]. */
     fun consumeRestoredDraft(sessionId: String) = scope.launch { mutate(sessionId) { it.copy(restoredDraft = null) } }
 
+    /** Q-27: an external/tool result entered this session's model context; used for the approval warning. */
+    suspend fun noteUntrustedContent(sessionId: String) {
+        if (sessionId.isEmpty()) return
+        val owner = rootOf(sessionId)
+        mutate(owner) { if (it.untrustedSinceUser) it else it.copy(untrustedSinceUser = true) }
+    }
+
     // ---- sending ---------------------------------------------------------------------------------
 
     /**
@@ -505,7 +512,7 @@ class SessionStore @Inject constructor(
     private suspend fun steer(sessionId: String, text: String, images: List<Pair<String, String>> = emptyList()) {
         val id = UUID.randomUUID().toString()
         // pending bubble 用原文：用户该看到自己输入的内容；送引擎的副本才脱敏。
-        mutate(sessionId) { it.withSteer(SteerMessage(id, text, images.size)) }
+        mutate(sessionId) { it.withSteer(SteerMessage(id, text, images.size)).copy(untrustedSinceUser = false) }
         // The user spoke: the capability guards start again, as for a prompt (steering stays the same task).
         capabilities.onUserPrompt(sessionId, text)
         // 发送前脱敏，与 prompt() 同一套规则：插话同样会把凭据送进模型。
@@ -571,7 +578,8 @@ class SessionStore @Inject constructor(
         else dao.setRunning(sessionId, true)
         // Steering a running session keeps it an engine run (no startingEngine): see hasEngineRuns.
         mutate(sessionId) { it.copy(running = true, exists = true, runStartedAt = it.runStartedAt.takeIf { _ -> live.running } ?: now,
-            startingEngine = it.startingEngine || !live.running, waitingForNetwork = false, model = it.model ?: ownModel) }
+            startingEngine = it.startingEngine || !live.running, waitingForNetwork = false, model = it.model ?: ownModel,
+            untrustedSinceUser = if (appPrompt) it.untrustedSinceUser else false) }
         val target = engineOf(live.hostId)
         target.cancelIdleShutdown()
         if (live.hostId == null && ruleIdOfSession(sessionId) != null && engine.restarts.open && engine.state.value != EngineState.Ready) {
@@ -1483,7 +1491,8 @@ class SessionStore @Inject constructor(
                 try {
                     val canAlways = risk != Risk.dangerous && args != null
                     val shownScope = if (canAlways) scope else null
-                    val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, canAlways, shownScope), key, approvals, deferred) {
+                    val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, canAlways, shownScope,
+                        untrusted = live.untrustedSinceUser), key, approvals, deferred) {
                         if (!AppVisibility.isForeground) announceWaiting(
                             sessionId, context.getString(R.string.notif_approval_title),
                             context.getString(R.string.notif_approval_text, tool), requestKey = quickAnswer)

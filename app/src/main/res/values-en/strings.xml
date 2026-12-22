@@ -573,6 +573,16 @@
     <string name="set_more">More</string>
     <string name="notification_apps">Apps whose notifications can be read (all by default)</string>
     <string name="notification_apps_desc">All apps\' notifications are readable by default; exclude the ones you want kept private</string>
+    <string name="screen_privacy">Screen privacy</string>
+    <string name="set_privacy">Privacy &amp; access</string>
+    <string name="screen_privacy_desc">Block screen access per app and redact screen text/screenshots with local rules</string>
+    <string name="screen_privacy_blocked_apps">Apps blocked from screen access</string>
+    <string name="screen_privacy_blocked_apps_desc">Reading, capturing and operating their screen is refused</string>
+    <string name="screen_privacy_patterns">Redaction rules (regular expressions)</string>
+    <string name="screen_privacy_pattern_hint">e.g. \\d{16} or [A-Z]{3}-\\d+</string>
+    <string name="screen_privacy_pattern_invalid">Invalid rule: non-empty, at most 200 chars and must not match the empty string</string>
+    <string name="screen_privacy_pattern_remove">Remove</string>
+    <string name="approval_untrusted_note">External or tool content was read earlier this turn; these arguments may be influenced by it. Verify before approving.</string>
     <string name="keep_alive">Keep running in background</string>
     <string name="keep_alive_device">This device: %1$s</string>
     <string name="keep_alive_desc">Many ROMs kill DSH in the background, interrupting automations and long tasks. Open each setting below:</string>

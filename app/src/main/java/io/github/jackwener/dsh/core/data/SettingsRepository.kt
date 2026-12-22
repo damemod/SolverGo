@@ -29,8 +29,13 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -68,6 +73,10 @@ data class Settings(
     val disabledGroups: Set<ToolGroup> = emptySet(),
     /** Apps whose notifications DSH must not read (default: none — every app is readable). */
     val notificationBlocked: Set<String> = emptySet(),
+    /** D-1: packages whose screen the screen tools must not read/capture/operate (default: none). */
+    val screenBlocked: Set<String> = emptySet(),
+    /** D-1: user-editable local regexes redacted from model-facing screen text and screenshots. */
+    val screenRedactionPatterns: List<String> = emptyList(),
     /** SAF 白名单根（系统 tree URI + 映射后的规范路径）；空 = 未向任何共享存储目录授权。 */
     val safRoots: List<io.github.jackwener.dsh.core.capability.tools.SafRoot> = emptyList(),
     val floatingBall: Boolean = false,
@@ -173,6 +182,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val effort = stringPreferencesKey("effort")
         val disabledGroups = stringSetPreferencesKey("disabled_groups")
         val notifBlocked = stringSetPreferencesKey("notif_blocked")
+        val screenBlocked = stringSetPreferencesKey("screen_blocked")
+        val screenRedact = stringSetPreferencesKey("screen_redact")
         val safRoots = stringPreferencesKey("saf_roots_json")
         val ball = booleanPreferencesKey("floating_ball")
         val ballStatus = booleanPreferencesKey("ball_status")
@@ -212,6 +223,14 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
 
     suspend fun current(): Settings = settings.first()
 
+    @Volatile private var cached: Settings? = null
+    init {
+        // Synchronous access for UI paths that must capture the screen before composition
+        // (QuickActivity); refreshed from the single DataStore source.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { settings.collect { cached = it } }
+    }
+    fun currentCached(): Settings? = cached
+
     private fun Preferences.toSettings() = Settings(
         provider = this[K.provider] ?: "",
         providers = this[K.providers]?.let { runCatching { json.decodeFromString(providerList, it) }.getOrNull() } ?: emptyList(),
@@ -224,6 +243,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         deepseekPrices = this[K.deepseekPrices]?.let { runCatching { json.decodeFromString(priceMap, it) }.getOrNull() } ?: emptyMap(),
         disabledGroups = this[K.disabledGroups]?.mapNotNull(ToolGroup::of)?.toSet() ?: emptySet(),
         notificationBlocked = this[K.notifBlocked] ?: emptySet(),
+        screenBlocked = this[K.screenBlocked] ?: emptySet(),
+        screenRedactionPatterns = (this[K.screenRedact] ?: emptySet()).sorted(),
         safRoots = this[K.safRoots]?.let { runCatching { json.decodeFromString(safRootList, it) }.getOrNull() } ?: emptyList(),
         floatingBall = this[K.ball] ?: false,
         ballStatus = this[K.ballStatus] ?: true,
@@ -305,6 +326,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         it[K.disabledGroups] = if (enabled) cur - group.id else cur + group.id
     }
     suspend fun setNotificationBlocked(apps: Set<String>) = context.store.edit { it[K.notifBlocked] = apps }
+    suspend fun setScreenBlocked(apps: Set<String>) = context.store.edit { it[K.screenBlocked] = apps }
+    suspend fun setScreenRedaction(patterns: Collection<String>) = context.store.edit { it[K.screenRedact] = patterns.toSet() }
     /** SAF 白名单根：整表替换（注册表是唯一写者，见 SafRoots.grant / revoke）。 */
     suspend fun setSafRoots(roots: Collection<io.github.jackwener.dsh.core.capability.tools.SafRoot>) = context.store.edit {
         it[K.safRoots] = json.encodeToString(safRootList, roots.toList())

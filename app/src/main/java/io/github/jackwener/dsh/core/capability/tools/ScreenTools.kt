@@ -35,6 +35,7 @@ import io.github.jackwener.dsh.core.capability.PermissionMissingException
 import io.github.jackwener.dsh.core.capability.SchemaBuilder
 import io.github.jackwener.dsh.core.capability.ScreenDiff
 import io.github.jackwener.dsh.core.capability.ScreenOcr
+import io.github.jackwener.dsh.core.capability.ScreenPrivacy
 import io.github.jackwener.dsh.core.capability.ScreenTarget
 import io.github.jackwener.dsh.core.capability.StableIds
 import io.github.jackwener.dsh.core.capability.TextInput
@@ -52,6 +53,7 @@ import io.github.jackwener.dsh.core.platform.DeviceShell
 import io.github.jackwener.dsh.core.platform.ShellResult
 import io.github.jackwener.dsh.core.session.SessionStore
 import io.github.jackwener.dsh.core.session.TakeoverAnswer
+import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.service.DshAccessibilityService
 import io.github.jackwener.dsh.service.ScreenSnapshot
 import kotlinx.coroutines.CancellationException
@@ -78,6 +80,7 @@ class ScreenTools @Inject constructor(
     private val ocr: ScreenOcr,
     private val knowledge: AppKnowledge,
     private val guard: ActionGuard,
+    private val settings: SettingsRepository,
 ) : ToolSet {
     /** What the model has seen of one screen of one conversation. */
     private class View {
@@ -147,9 +150,10 @@ class ScreenTools @Inject constructor(
         if (bmp == null) { v.ocr = emptyList(); return if (force) "\n(text recognition unavailable: no screenshot of this screen)" else "" }
         if (isBlank(bmp)) { v.ocr = emptyList(); return if (force) "\n(text recognition skipped: the page is protected)" else "" }
         val lines = runCatching { ocr.read(bmp) }.getOrElse { v.ocr = emptyList(); return "\n(text recognition failed: ${it.message})" }
-        v.ocr = lines
-        if (lines.isEmpty()) return "\n-- text recognized from the screenshot: none --"
-        return "\n-- text recognized from the screenshot (tap with node \"t<n>\") --\n" + ScreenOcr.render(lines)
+        val safe = ScreenPrivacy.redactLines(lines, settings.current().screenRedactionPatterns)
+        v.ocr = safe
+        if (safe.isEmpty()) return "\n-- text recognized from the screenshot: none --"
+        return "\n-- text recognized from the screenshot (tap with node \"t<n>\") --\n" + ScreenOcr.render(safe)
     }
 
     /** First time in an app: its usage knowledge, if any. The agent screen also mutes apps that arrive on it. */
@@ -369,8 +373,14 @@ class ScreenTools @Inject constructor(
             t.off?.let { return ToolResult.error("agent_display_off", it) }
             if (t.agent && risk != Risk.read && agent.userTookOver(call.sessionId)) return ToolResult.error("user_took_over",
                 "The user took the app over from the agent screen and is using it on their own screen. Do not operate it; wait for their message or ask them.")
+            val privacy = settings.current()
+            val pkg = runCatching { DshAccessibilityService.instance?.snapshot(t.displayId)?.packageName }.getOrNull()
+                ?: runCatching { agent.tasks().firstOrNull { it.displayId == t.displayId }?.packageName }.getOrNull()
+            if (ScreenPrivacy.isBlocked(pkg, privacy.screenBlocked)) return ToolResult.error("screen_blocked",
+                "The user's screen privacy policy blocks reading or operating '$pkg'. Ask the user to handle this app themselves, or use another app.")
             val r = run(args, call, t)
-            return t.note?.let { r.prependText(it) } ?: r
+            val result = t.note?.let { r.prependText(it) } ?: r
+            return ScreenPrivacy.redactResult(result, privacy.screenRedactionPatterns)
         }
     }
 
@@ -409,10 +419,14 @@ class ScreenTools @Inject constructor(
                     if (Build.VERSION.SDK_INT < 34 && interactive && isBlank(b)) return protectedScreen(call, t, name)
                     b
                 }
-                val img = Images.encode(bmp)
-                val k = bmp.width.toFloat() / img.width
-                val caption = (if (img.width == bmp.width) "image ${img.width}x${img.height} = screen pixels"
-                    else "image ${img.width}x${img.height} = screen ${bmp.width}x${bmp.height} scaled ${"%.3f".format(1 / k)}. " +
+                val privacyPatterns = settings.current().screenRedactionPatterns
+                val safe = if (privacyPatterns.isEmpty()) bmp else ocr.redact(bmp, privacyPatterns)
+                    ?: return ToolResult.error("screen_redaction_failed",
+                        "Screenshot text recognition failed, so the user's screen redaction rules could not be applied; nothing was captured.")
+                val img = Images.encode(safe)
+                val k = safe.width.toFloat() / img.width
+                val caption = (if (img.width == safe.width) "image ${img.width}x${img.height} = screen pixels"
+                    else "image ${img.width}x${img.height} = screen ${safe.width}x${safe.height} scaled ${"%.3f".format(1 / k)}. " +
                         "screen_tap/screen_swipe take SCREEN pixels: multiply image coordinates by ${"%.3f".format(k)}.") + " (${where(t)})"
                 return ToolResult.image(Images.MIME, Base64.encodeToString(img.bytes, Base64.NO_WRAP), caption)
             }
