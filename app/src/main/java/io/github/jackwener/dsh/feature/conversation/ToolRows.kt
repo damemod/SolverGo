@@ -79,7 +79,7 @@ fun ReasoningRow(b: Block.Reasoning, live: Boolean) {
         ExpandBody(open) {
             Column(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) {
                 DshMarkdown(b.text, compact = true)
-                if (!live) ReasoningTranslation(b.key, b.text)
+                ReasoningTranslation(b.key, b.text, live = live)
             }
         }
     }

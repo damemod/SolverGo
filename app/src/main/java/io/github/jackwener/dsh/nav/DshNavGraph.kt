@@ -81,6 +81,7 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
         composable<PluginRoute> { e -> ExtensionsPage(nav, e, e.toRoute<PluginRoute>()) }
         composable<MarketEntryRoute> { e -> ExtensionsPage(nav, e, e.toRoute<MarketEntryRoute>()) }
         composable<IndexesRoute> { e -> ExtensionsPage(nav, e, IndexesRoute) }
+        composable<BuiltinPluginsRoute> { e -> ExtensionsPage(nav, e, BuiltinPluginsRoute) }
         composable<McpRoute> { e -> ExtensionsPage(nav, e, e.toRoute<McpRoute>()) }
         composable<AppNotesRoute> { e -> InSettings(nav, e) { AppNotesScreen(null, onBack = { nav.up(e) }, onOpen = { open(AppNotesGroupRoute(it)) }) } }
         composable<AppNotesGroupRoute> { e -> InSettings(nav, e) { AppNotesScreen(e.toRoute<AppNotesGroupRoute>().pkg, onBack = { nav.up(e) }) } }

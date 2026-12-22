@@ -538,6 +538,21 @@ export function apply(ctx) {
 
   const methods = new Map(Object.entries({
     'android/ext/list': () => list(),
+    // Built-in plugin config discovery: the same config/get|set channel serves them, using the
+    // cordis entry id. Third-party bundle rows are excluded (already shown in their plugin detail).
+    'android/ext/builtin-config/list': async () => {
+      const thirdParty = new Set((await list()).plugins.flatMap(p => p.rows.map(r => r.id)))
+      const out = []
+      for (const entry of entries()) {
+        const id = await entryIdOf(entry)
+        const rowId = entry.options?.id
+        if (!id || thirdParty.has(rowId) || thirdParty.has(id)) continue
+        const configurable = entry.fiber?.runtime?.Config !== undefined || hasPlainConfig(entry.options?.config)
+        if (!configurable) continue
+        out.push({ entryId: id, rowId, module: entry.options?.name ?? entry.id, configurable })
+      }
+      return { entries: out.sort((a, b) => a.module.localeCompare(b.module) || a.entryId.localeCompare(b.entryId)) }
+    },
     'android/ext/resolve': async params => {
       const r = await resolveInput(need(params, 'input'))
       return r.error ? { error: r.error } : { spec: r.source.spec, kind: r.source.kind, display: r.source.display, updatable: r.source.updatable, ...r.source.repo ? { repo: r.source.repo } : {}, ...r.source.note ? { note: r.source.note } : {} }

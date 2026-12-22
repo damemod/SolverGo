@@ -242,6 +242,9 @@ data class ComposerActions(
     /** opens the conversation's active scope grants (授权列表); [grantCount] is its line. */
     val onGrants: (() -> Unit)? = null,
     val grantCount: Int = 0,
+    /** #15: toggle automatic translation of expanded thinking from the conversation's "+" menu. */
+    val autoTranslate: Boolean = false,
+    val onAutoTranslate: (() -> Unit)? = null,
 )
 
 /**
@@ -381,6 +384,10 @@ fun Composer(
         actions.onWorkingDirectory?.let { add(ComposerCommand("cwd", stringResource(R.string.workdir_cmd), R.drawable.dsw_folder_open_outline,
             stringResource(R.string.workdir_cmd_desc, actions.workingDirectory ?: "~"), run = it)) }
         actions.onAutomation?.let { add(ComposerCommand("automation", stringResource(R.string.automation), R.drawable.dsw_clock_outline, run = it)) }
+        actions.onAutoTranslate?.let { on ->
+            add(ComposerCommand("auto_translate", stringResource(R.string.auto_translate_thinking), R.drawable.dsw_think_outline,
+                stringResource(if (actions.autoTranslate) R.string.on else R.string.off), run = on))
+        }
     }
     // "/" + a word: the matching commands, listed in the card above the editor (#76). Not a popup: a popup
     // takes the keyboard's taps as taps outside it and closed (and cleared the "/") on the next key.

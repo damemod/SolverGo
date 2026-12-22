@@ -1204,4 +1204,10 @@
     <string name="grants_revoke_all">Revoke all</string>
     <string name="grants_until">until %1$s</string>
     <string name="grants_scope_any">all resources of this tool</string>
+    <string name="auto_translate_thinking">Auto-translate thinking</string>
+    <string name="translation_translate_partial">Translate so far</string>
+    <string name="translation_partial">Still running: only the text generated so far is translated; translate again after it settles</string>
+    <string name="ext_builtin">Built-in plugins</string>
+    <string name="ext_builtin_desc">Configuration of engine-shipped built-in plugins, using the same forms as installed plugins; auto-translation is here too</string>
+    <string name="ext_builtin_none">No editable built-in plugin configuration in this engine</string>
 </resources>

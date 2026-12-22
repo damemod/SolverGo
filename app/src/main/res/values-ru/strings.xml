@@ -1202,4 +1202,10 @@
     <string name="grants_revoke_all">Отменить все</string>
     <string name="grants_until">до %1$s</string>
     <string name="grants_scope_any">все ресурсы инструмента</string>
+    <string name="auto_translate_thinking">Автоперевод размышлений</string>
+    <string name="translation_translate_partial">Перевести текущее</string>
+    <string name="translation_partial">Пока идёт генерация переведён только готовый текст; после завершения можно перевести целиком</string>
+    <string name="ext_builtin">Встроенные плагины</string>
+    <string name="ext_builtin_desc">Настройки встроенных плагинов движка через те же формы, что и для установленных плагинов; автоперевод также здесь</string>
+    <string name="ext_builtin_none">В этой версии движка нет редактируемых настроек встроенных плагинов</string>
 </resources>
