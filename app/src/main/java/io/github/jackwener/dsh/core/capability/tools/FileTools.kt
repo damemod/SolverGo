@@ -24,6 +24,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 import java.io.InputStream
 import java.text.SimpleDateFormat
@@ -256,6 +259,23 @@ class FileTools @Inject constructor(
 
     private suspend fun io(block: suspend CoroutineScope.() -> ToolResult): ToolResult = withContext(Dispatchers.IO) { block() }
 
+    private fun transformValue(expr: JsonElement?, text: String, format: String): JsonElement {
+        val input = StructuredData.decode(text, format)
+        return if (expr == null) input else TransformProgram.compile(expr).eval(input)
+    }
+
+    private fun renderTransform(out: JsonElement): String =
+        if (out is JsonPrimitive && out.isString) out.content else out.toString()
+
+    private fun transformText(expr: JsonElement?, text: String, format: String): ToolResult = try {
+        val rendered = renderTransform(transformValue(expr, text, format))
+        if (rendered.length > MAX_CHARS) ToolResult.error("result_too_large",
+            "Transformed result is ${rendered.length} characters (limit $MAX_CHARS); narrow the expression or use file_search.")
+        else ToolResult.text(rendered)
+    } catch (e: TransformException) {
+        ToolResult.error(e.code, e.message ?: "invalid transform")
+    }
+
     override val tools = listOf(
         object : Tool("file_search", ToolGroup.Files, Risk.read, false,
             "Find files inside granted storage folders by name pattern and/or text content. " +
@@ -346,11 +366,16 @@ class FileTools @Inject constructor(
         },
         object : Tool("file_read", ToolGroup.Files, Risk.read, false,
             "Read a file inside a granted storage folder. Text files return text (use offset/limit lines for big files; GBK/GB18030 is detected); " +
-                "images return the image (any size, HEIC included); PDF, Word (docx), Excel (xlsx) and PowerPoint (pptx) return their text.", {
+                "images return the image (any size, HEIC included); PDF, Word (docx), Excel (xlsx) and PowerPoint (pptx) return their text. " +
+                "With expr: run a pure bounded JSON AST over json/csv/lines/text input: primitives/arrays are literal; {lit:v}; {path:[k,i]}; {get:[e,k]}; " +
+                "{map:[a,e]}; {filter:[a,e]}; {object:{k:e}}; {array:[e]}; {op:[...]} with op eq ne lt le gt ge and or not if coalesce concat lower upper " +
+                "trim replace split join contains startsWith endsWith length sum min max avg sort unique keys values has type to_number to_string reverse flatten slice all some add sub mul div mod.", {
                 string("path", "File path", required = true)
                 int("offset", "First line (0-based)")
                 int("limit", "Number of lines, default 400")
                 string("pages", "PDF only: page range like \"1-5\" (default the first 10 pages)")
+                string("as", "With expr: input format", enum = listOf("json", "csv", "lines", "text"))
+                obj("expr", "With expr: pure bounded AST evaluated over the parsed file")
             }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
                 val t = resolve(args.reqStr("path"), call.sessionId)
@@ -362,6 +387,19 @@ class FileTools @Inject constructor(
                 val lim = (args.int("limit") ?: 400).coerceIn(1, 4000)
                 val described = entryLine(t.path, e)
                 val open = { t.fs.openRead(t.path) }
+                val expr = args["expr"]?.takeIf { it !is JsonNull }
+                if (expr != null) {
+                    val format = args.str("as") ?: "json"
+                    if (format !in setOf("json", "csv", "lines", "text")) throw InvalidArgsException("as must be json, csv, lines or text")
+                    if (e.size > TransformProgram.MAX_INPUT_BYTES) return@io ToolResult.error("file_too_large",
+                        "${t.path} is ${human(e.size)}; expr mode supports text/JSON/CSV files up to ${human(TransformProgram.MAX_INPUT_BYTES)}.")
+                    val head = readHead(open, 65_536)
+                    if (looksBinary(head)) return@io ToolResult.error("not_text",
+                        "${t.path} is binary; expr mode supports text, JSON or CSV files.")
+                    val cs = charsetOf(head)
+                    val text = open().bufferedReader(cs).use { it.readText() }
+                    return@io transformText(expr, text, format)
+                }
                 when {
                     mime.startsWith("image/") || ext in setOf("heic", "heif", "avif") -> {
                         var tmp: File? = null
@@ -423,15 +461,50 @@ class FileTools @Inject constructor(
             }
         },
         object : Tool("file_write", ToolGroup.Files, Risk.write, false,
-            "Create/overwrite/append a text file inside a granted storage folder; with old, replace exact text with content.", {
+            "Create/overwrite/append a text file; with old, exact-replace text; with from, parse that file (as) and write expr's result to path.", {
             string("path", "File path", required = true)
-            string("content", "Text content, or replacement text when old is given (may be empty)", required = true)
-            bool("append", "Append instead of overwrite (not with old)")
+            string("content", "Text content or replacement; required unless from is given (may be empty)")
+            bool("append", "Append instead of overwrite (not with old/from)")
             string("old", "Exact existing text to replace; fails if missing or ambiguous")
             bool("all", "With old: replace every occurrence (default requires exactly one)")
+            string("from", "Read this source file, parse it as 'as', apply expr, write result to path")
+            string("as", "With from: source format", enum = listOf("json", "csv", "lines", "text"))
+            obj("expr", "With from: pure bounded AST evaluated over the parsed source")
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
                 val t = resolve(args.reqStr("path"), call.sessionId)
+                val from = args.str("from")?.takeIf { it.isNotBlank() }
+                if (from != null) {
+                    if ("old" in args || args.str("content") != null || args.bool("append") == true)
+                        throw InvalidArgsException("from cannot be combined with content, old or append")
+                    val src = resolve(from, call.sessionId)
+                    val e = src.fs.stat(src.path) ?: throw InvalidArgsException("Source not found: ${src.path}")
+                    if (e.dir) throw InvalidArgsException("Source is a directory: ${src.path}")
+                    if (e.size > TransformProgram.MAX_INPUT_BYTES) return@io ToolResult.error("file_too_large",
+                        "${src.path} is ${human(e.size)}; transform supports text/JSON/CSV files up to ${human(TransformProgram.MAX_INPUT_BYTES)}.")
+                    val open = { src.fs.openRead(src.path) }
+                    val head = readHead(open, 65_536)
+                    if (looksBinary(head)) return@io ToolResult.error("not_text",
+                        "${src.path} is binary; transform supports text, JSON or CSV files.")
+                    val format = args.str("as") ?: "json"
+                    if (format !in setOf("json", "csv", "lines", "text")) throw InvalidArgsException("as must be json, csv, lines or text")
+                    val cs = charsetOf(head)
+                    val text = open().bufferedReader(cs).use { it.readText() }
+                    val expr = args["expr"]?.takeIf { it !is JsonNull }
+                    val rendered = try { renderTransform(transformValue(expr, text, format)) } catch (e: TransformException) {
+                        return@io ToolResult.error(e.code, e.message ?: "invalid transform")
+                    }
+                    if (rendered.length > MAX_CHARS) return@io ToolResult.error("result_too_large",
+                        "Transformed result is ${rendered.length} characters (limit $MAX_CHARS); narrow the expression or write a smaller result.")
+                    val existed = t.fs.stat(t.path) != null
+                    val bytes = rendered.toByteArray(Charsets.UTF_8)
+                    t.fs.mkdirs(t.path.substringBeforeLast('/', ""))
+                    t.fs.openWrite(t.path, append = false).use { it.write(bytes) }
+                    invalidate(t.path)
+                    val size = t.fs.stat(t.path)?.size ?: bytes.size.toLong()
+                    return@io ToolResult.text("Transformed ${src.path} -> ${t.path} (${human(size)})",
+                        fileCard(t, !existed, size = size))
+                }
                 if ("old" in args) {
                     val old = args.str("old") ?: ""
                     if (old.isEmpty()) throw InvalidArgsException("old must not be empty")
@@ -467,8 +540,10 @@ class FileTools @Inject constructor(
                         }
                     }
                 } else {
+                    val content = args.str("content")
+                        ?: throw InvalidArgsException("missing 'content' (or use from/old)")
                     val existed = t.fs.stat(t.path) != null
-                    val bytes = (args.str("content") ?: "").toByteArray(Charsets.UTF_8)
+                    val bytes = content.toByteArray(Charsets.UTF_8)
                     t.fs.mkdirs(t.path.substringBeforeLast('/', ""))
                     t.fs.openWrite(t.path, append = args.bool("append") == true).use { it.write(bytes) }
                     invalidate(t.path)
