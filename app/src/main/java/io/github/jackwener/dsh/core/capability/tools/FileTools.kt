@@ -59,6 +59,7 @@ class FileTools @Inject constructor(
         const val MAX_CHARS = 100_000
         const val MAX_COPY = 64L shl 20
         const val MAX_SEARCH_BYTES = 32L shl 20
+        const val MAX_EDIT_BYTES = 8L shl 20
         const val DIR_MIME = "inode/directory"
     }
 
@@ -421,20 +422,59 @@ class FileTools @Inject constructor(
                 }.joinToString("\n"))
             }
         },
-        object : Tool("file_write", ToolGroup.Files, Risk.write, false, "Create or overwrite a text file (or append) inside a granted storage folder.", {
+        object : Tool("file_write", ToolGroup.Files, Risk.write, false,
+            "Create/overwrite/append a text file inside a granted storage folder; with old, replace exact text with content.", {
             string("path", "File path", required = true)
-            string("content", "Text content", required = true)
-            bool("append", "Append instead of overwrite")
+            string("content", "Text content, or replacement text when old is given (may be empty)", required = true)
+            bool("append", "Append instead of overwrite (not with old)")
+            string("old", "Exact existing text to replace; fails if missing or ambiguous")
+            bool("all", "With old: replace every occurrence (default requires exactly one)")
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext) = io {
                 val t = resolve(args.reqStr("path"), call.sessionId)
-                val existed = t.fs.stat(t.path) != null
-                val bytes = (args.str("content") ?: "").toByteArray(Charsets.UTF_8)
-                t.fs.mkdirs(t.path.substringBeforeLast('/', ""))
-                t.fs.openWrite(t.path, append = args.bool("append") == true).use { it.write(bytes) }
-                invalidate(t.path)
-                val size = t.fs.stat(t.path)?.size ?: bytes.size.toLong()
-                ToolResult.text("Wrote ${t.path} (${human(size)})", fileCard(t, !existed, size = size))
+                if ("old" in args) {
+                    val old = args.str("old") ?: ""
+                    if (old.isEmpty()) throw InvalidArgsException("old must not be empty")
+                    if (args.bool("append") == true) throw InvalidArgsException("old cannot be combined with append=true")
+                    val replacement = args.str("content")
+                        ?: throw InvalidArgsException("content is required with old (use an empty string to delete the match)")
+                    val e = t.fs.stat(t.path) ?: return@io ToolResult.error("not_found", "Not found: ${t.path}")
+                    if (e.dir) throw InvalidArgsException("Not a file: ${t.path}")
+                    if (e.size > MAX_EDIT_BYTES) return@io ToolResult.error("file_too_large",
+                        "${t.path} is ${human(e.size)}; exact edit supports text files up to ${human(MAX_EDIT_BYTES)}. " +
+                            "Use a smaller file or the engine's edit tool.")
+                    val open = { t.fs.openRead(t.path) }
+                    val head = readHead(open, 65_536)
+                    if (looksBinary(head)) return@io ToolResult.error("not_text",
+                        "${t.path} is not a text file; exact edit cannot change it.")
+                    val cs = charsetOf(head)
+                    val text = open().bufferedReader(cs).use { it.readText() }
+                    when (val out = TextEdit.replaceExact(text, old, replacement, args.bool("all") == true)) {
+                        EditOutcome.NotFound -> ToolResult.error("old_text_not_found",
+                            "The text to replace was not found in ${t.path}; read the file and copy the exact text, then retry.")
+                        is EditOutcome.Ambiguous -> ToolResult.error("old_text_ambiguous",
+                            "The old text occurs ${out.count} times in ${t.path}; include more context or pass all=true.")
+                        is EditOutcome.Replaced -> {
+                            val bytes = out.text.toByteArray(cs)
+                            t.fs.openWrite(t.path, append = false).use { it.write(bytes) }
+                            invalidate(t.path)
+                            val size = t.fs.stat(t.path)?.size ?: bytes.size.toLong()
+                            ToolResult.text(
+                                "Edited ${t.path} (replaced ${out.count} occurrence${if (out.count == 1) "" else "s"})" +
+                                    if (cs != Charsets.UTF_8) " [${cs.name()}]" else "",
+                                fileCard(t, false, size = size),
+                            )
+                        }
+                    }
+                } else {
+                    val existed = t.fs.stat(t.path) != null
+                    val bytes = (args.str("content") ?: "").toByteArray(Charsets.UTF_8)
+                    t.fs.mkdirs(t.path.substringBeforeLast('/', ""))
+                    t.fs.openWrite(t.path, append = args.bool("append") == true).use { it.write(bytes) }
+                    invalidate(t.path)
+                    val size = t.fs.stat(t.path)?.size ?: bytes.size.toLong()
+                    ToolResult.text("Wrote ${t.path} (${human(size)})", fileCard(t, !existed, size = size))
+                }
             }
         },
         object : Tool("file_mkdir", ToolGroup.Files, Risk.write, false, "Create folders (with parents) inside a granted storage folder.", {

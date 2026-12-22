@@ -1,6 +1,7 @@
 package io.github.jackwener.dsh.core.capability.tools
 
 import io.github.jackwener.dsh.core.engine.RpcJson
+import io.github.jackwener.dsh.core.session.ScopeKey
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -20,7 +21,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * confirmation is cheaper than letting data leave unasked.
  */
 object SharedStorageEgress {
-    val WRITE_TOOLS = setOf("file_write", "file_move", "file_mkdir", "archive_extract")
+    val WRITE_TOOLS: Set<String> = ScopeKey.WRITE_TOOLS
 
     /**
      * [argsJson] is the recorded call arguments; [externalRoot] is Environment.getExternalStorageDirectory().path.
