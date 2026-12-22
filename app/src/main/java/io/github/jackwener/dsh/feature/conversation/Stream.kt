@@ -49,7 +49,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -168,11 +167,11 @@ fun ChatStream(
     // index clamped to the newest item and holds no coroutine to cancel a gesture.
     LaunchedEffect(listState) {
         contentRevisions.collect {
-            if (tailFollow.canPin) listState.requestScrollToItem(Int.MAX_VALUE / 2, Int.MAX_VALUE / 2)
+            if (tailFollow.following) listState.requestScrollToItem(Int.MAX_VALUE / 2, Int.MAX_VALUE / 2)
         }
     }
     LaunchedEffect(live.events.size, live.steers.size, tailFollow.following, listState) {
-        if (tailFollow.canPin) onContentGrowth()
+        if (tailFollow.following) onContentGrowth()
     }
 
     // A1: an opened search hit scrolls its turn into view. Stop tail following first — otherwise the
@@ -202,7 +201,7 @@ fun ChatStream(
         CardHost(live.sessionId, live.hostId != null, ask = null, openAutomation = null, canUndo = { false }, undo = { io.github.jackwener.dsh.core.capability.UndoLedger.Outcome.Gone })
     }
     CompositionLocalProvider(LocalImageScope provides imageScope, LocalCardHost provides cardHost) { Box(modifier) {
-        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, listState, LocalViewConfiguration.current.touchSlop),
+        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow),
             state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
             // Forking needs the conversation at rest (no turn running, no fork being made).

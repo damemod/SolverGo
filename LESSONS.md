@@ -40,7 +40,7 @@
 
 **高频流式增量必须与持久日志状态隔离，且贴底不得与手势/回弹争抢；`js/packages/*` 新增文件必须登记 `package.json#files` 并由 CI 守卫拦截。**
 - 流式预览曾挂在 `SessionLive.liveDraft`，每个增量触发整份 `SessionLive` 发射与全量对话重组；改为独立 `StateFlow` 并在 `LiveAssistantPreview` 内局部收集，`MutableSharedFlow` 内容修订信号驱动贴底，不触发列表重组。
-- `TailFollow` 用 `requestScrollToItem` 单次贴底，但底部 over-scroll q弹期间若指针按下立即 `stopFollowing`，弹回后内容增长会把视口拉出底部且无法继续跟底；改为底部手势保留 follow，仅暂停 pin 到回弹结束，拖离底部或点击才交还视口。
+- `TailFollow` 曾反复尝试回弹时钟与手指/滚动状态反馈环（36b86bf、9a06bac），f6888f7 收敛为单一 `following` + 内容驱动 `requestScrollToItem`；再次加回 `interacting`/`settleUntil` 属于重复修复并会回退该收敛，故撤回，底部 q弹与跟底问题另立真机实测项。
 - Q-27 新增 `quarantine.js` 漏登记 `plugin-guard/package.json#files`，engine.zip 缺文件导致 `android-guard` 加载失败、`android/session/permission` 必现失败；`js/test/package-files.test.mjs` 已晋升为 CI 门禁。
 - Seen 1× (2026-12-23).
 
