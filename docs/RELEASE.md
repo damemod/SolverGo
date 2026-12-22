@@ -8,7 +8,8 @@ DSH-Android 只通过 GitHub Releases 分发。App 内更新（`core/update/`）
 
 `RELEASE_SIGNER_SHA256`（Repository Secret）填的是**签名证书 SHA-256 指纹**，不是 APK 文件哈希：
 
-- 同一把 keystore 的证书指纹恒定；本项目正式证书为 `2b37a375ead19476e5d0d9e38920032ea9822e880dcc7540a14e5ab6ac1f4f69`（见下文第 4 步）。
+- 同一把 keystore 的证书指纹恒定；当前正式证书为 `5ac4d5d3c3564247cf8ee0a93eee14ca033e6f8eb368f816e7bf751ef73a927e`（CI build job 的 `keytool -printcert -jarfile` 输出，亦见下文第 4 步）。可用 `keytool -printcert -jarfile <APK>` 读取；冒号、空格、大小写不影响校验。
+- 该 Secret 必须建在仓库 **Settings → Secrets and variables → Actions → Repository secrets**，名称精确为 `RELEASE_SIGNER_SHA256`（填在 Variables 或 Environment secrets 里 workflow 读不到，会 fail-closed 拒绝发布）。换 keystore 会让已安装版本无法覆盖升级，发布前先与 `update/latest.json` 里的 `signerSha256` 核对。
 - 填错成 APK 文件的 `SHA256SUMS` 会每次构建都变，导致验签失败；CI 日志会同时打印证书指纹与 APK 哈希以便区分。
 - 需与 `SIGNING_KEYSTORE_BASE64` / `SIGNING_STORE_PASSWORD` / `SIGNING_KEY_ALIAS` / `SIGNING_KEY_PASSWORD` 四个 Secret 配套；任一缺失或回退到 debug key，构建即 fail-closed。
 
@@ -31,7 +32,7 @@ DSH-Android 只通过 GitHub Releases 分发。App 内更新（`core/update/`）
    ```bash
    tools/make-update-manifest.py DSH-Android-vX.Y.Z-arm64.apk \
      --notes-zh notes-zh.md --notes-en notes-en.md \
-     --expect-signer 2b37a375ead19476e5d0d9e38920032ea9822e880dcc7540a14e5ab6ac1f4f69 \
+     --expect-signer 5ac4d5d3c3564247cf8ee0a93eee14ca033e6f8eb368f816e7bf751ef73a927e \
      -o update/latest.json
    ```
 
