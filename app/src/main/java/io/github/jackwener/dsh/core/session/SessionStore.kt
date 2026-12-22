@@ -1700,8 +1700,10 @@ class SessionStore @Inject constructor(
         if (!granted) return false
         // 用户已通过目录选择器明确同意该文件夹；同一文件夹内的写入视为同一意图，
         // 登记会话范围授权，避免引擎侧再弹一次通用审批卡（outward 仍如实记账）。
-        ScopeKey.writeScopes(ctx.second, externalRoot).forEach { sessionGrants.grant(ctx.first, it) }
-        _grantsRevision.update { it + 1 }
+        if (scope != io.github.jackwener.dsh.core.capability.tools.SafScope.Turn) {
+            ScopeKey.writeScopes(ctx.second, externalRoot).forEach { sessionGrants.grant(ctx.first, it) }
+            _grantsRevision.update { it + 1 }
+        }
         storageGrants.remove(requestKey)?.complete(scope)
         return true
     }
