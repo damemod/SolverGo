@@ -1186,10 +1186,12 @@
     <!-- SAF scope grant card -->
     <string name="saf_grant_strip">Folder access needed</string>
     <string name="saf_grant_body">"%1$s" needs folder access to continue. In the system picker, select the folder containing this path: %2$s</string>
+    <string name="saf_grant_any">Choose a folder to grant to DSH.</string>
+    <string name="saf_grant_any_body">"%1$s" needs a folder grant to continue. In the system picker, select the folder to grant to DSH.</string>
     <string name="saf_grant_turn">This turn only</string>
     <string name="saf_grant_session">This session</string>
     <string name="saf_grant_global">Global (persistent)</string>
-    <string name="saf_grant_mismatch">The selected folder does not cover the target. Pick a folder that contains it.</string>
+    <string name="saf_grant_mismatch">The selected folder is unavailable or does not cover the target. Pick another folder.</string>
     <string name="saf_grant_pick">Pick a folder and grant</string>
     <string name="approval_args_expand">Show all arguments</string>
     <string name="approval_args_collapse">Collapse arguments</string>

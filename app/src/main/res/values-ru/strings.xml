@@ -1184,10 +1184,12 @@
     <!-- SAF scope grant card -->
     <string name="saf_grant_strip">Требуется доступ к папке</string>
     <string name="saf_grant_body">«%1$s» нужен доступ к папке. В системном выборе выберите папку, содержащую этот путь: %2$s</string>
+    <string name="saf_grant_any">Выберите папку, которую нужно предоставить DSH.</string>
+    <string name="saf_grant_any_body">«%1$s» нужен доступ к папке. В системном выборе выберите папку, которую нужно предоставить DSH.</string>
     <string name="saf_grant_turn">Только этот ход</string>
     <string name="saf_grant_session">Этот сеанс</string>
     <string name="saf_grant_global">Глобально (постоянно)</string>
-    <string name="saf_grant_mismatch">Выбранная папка не содержит целевой путь. Выберите папку, которая его охватывает.</string>
+    <string name="saf_grant_mismatch">Выбранная папка недоступна или не содержит целевой путь. Выберите другую папку.</string>
     <string name="saf_grant_pick">Выбрать папку и разрешить</string>
     <string name="approval_args_expand">Показать все аргументы</string>
     <string name="approval_args_collapse">Свернуть аргументы</string>
