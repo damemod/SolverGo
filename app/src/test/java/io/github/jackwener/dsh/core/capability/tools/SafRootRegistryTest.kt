@@ -313,10 +313,10 @@ class SafRootRegistryTest {
         r.grant("content://x/old", "/sdcard/Old", SafSource.Request, "jit", grantedAt = 1000L, expiresAt = 1500L,
             scope = SafScope.Session, sessionId = "s1")
         assertEquals(
-            listOf("/sdcard/Private", "/sdcard/Shared"),
+            listOf("/storage/emulated/0/Private", "/storage/emulated/0/Shared"),
             r.visible(now = 2000L, sessionId = "s1").map { it.path },
         )
-        assertEquals(listOf("/sdcard/Other", "/sdcard/Shared"), r.visible(now = 2000L, sessionId = "s2").map { it.path })
-        assertEquals(listOf("/sdcard/Shared"), r.visible(now = 2000L, sessionId = null).map { it.path })
+        assertEquals(listOf("/storage/emulated/0/Other", "/storage/emulated/0/Shared"), r.visible(now = 2000L, sessionId = "s2").map { it.path })
+        assertEquals(listOf("/storage/emulated/0/Shared"), r.visible(now = 2000L, sessionId = null).map { it.path })
     }
 }
