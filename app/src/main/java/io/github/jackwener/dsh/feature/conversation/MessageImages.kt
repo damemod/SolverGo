@@ -7,11 +7,16 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import io.github.jackwener.dsh.core.designsystem.ChatImage
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshMarkdown
@@ -43,18 +48,22 @@ fun AssistantText(b: Block.Text, selectable: Boolean) {
 }
 
 /**
- * In-flight assistant text streamed before the durable `assistant/message` lands. Plain text
- * on purpose: markdown splitting and image resolution over the whole growing prefix on every
- * delta are quadratic and stall the stream; the settled reply renders through [AssistantText].
- * [reasoning] is shown only while no answer text is available (thinking preview).
+ * In-flight assistant text streamed before the durable `assistant/message` lands. Collects the
+ * isolated draft flow here so a delta recomposes only this preview, never the conversation list.
+ * Plain text on purpose: markdown splitting over the whole growing prefix on every delta is
+ * quadratic; the settled reply renders through [AssistantText].
  */
 @Composable
-fun LiveAssistantText(draft: LiveDraft) {
-    val visible = draft.text.ifBlank { null }
+fun LiveAssistantPreview(draftFlow: StateFlow<LiveDraft?>, onContentRevision: () -> Unit) {
+    val draft by draftFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(draft?.chunks) { if (draft != null) onContentRevision() }
+    val visible = draft?.text?.ifBlank { null }
     if (visible != null) {
-        Text(visible, style = DshType.s14m.copy(lineHeight = DshType.base16.lineHeight), color = Dsh.colors.labelPrimary)
-    } else if (draft.reasoning.isNotBlank()) {
-        Text(draft.reasoning.trim(), style = DshType.xs13, color = Dsh.colors.labelTertiary)
+        Text(visible, Modifier.onSizeChanged { onContentRevision() },
+            style = DshType.s14m.copy(lineHeight = DshType.base16.lineHeight), color = Dsh.colors.labelPrimary)
+    } else if (!draft?.reasoning.isNullOrBlank()) {
+        Text(draft!!.reasoning.trim(), Modifier.onSizeChanged { onContentRevision() },
+            style = DshType.xs13, color = Dsh.colors.labelTertiary)
     }
 }
 

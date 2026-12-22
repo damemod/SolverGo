@@ -46,8 +46,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -58,6 +60,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collect
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.data.WorkDetails
 import io.github.jackwener.dsh.core.designsystem.BtnSize
@@ -142,6 +147,8 @@ fun ChatStream(
     onJumpConsumed: () -> Unit = {},
     /** What result cards may do here (docs/RESULT-CARDS.md §3); null: they only open, copy and share. */
     cards: CardHost? = null,
+    /** Isolated live stream preview; deltas never re-compose the whole conversation. */
+    draftFlow: StateFlow<io.github.jackwener.dsh.core.session.LiveDraft?>? = null,
 ) {
     val scope = rememberCoroutineScope()
     // Persist the follow decision across config changes / process restore (#76): returning to the
@@ -151,13 +158,21 @@ fun ChatStream(
     val atBottom by remember { derivedStateOf { !listState.canScrollForward } }
     // One stream shown for another conversation (the quick panel): its latest.
     var shown by rememberSaveable { mutableStateOf(live.sessionId) }
+    // Revision signal: content changes pin the tail without recomposing the conversation list.
+    val contentRevisions = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+    val onContentGrowth: () -> Unit = { contentRevisions.tryEmit(Unit) }
     LaunchedEffect(live.sessionId) { if (shown != live.sessionId) { shown = live.sessionId; tailFollow.onSessionChanged() } }
-    // One pin per content revision, never driven by scroll state. requestScrollToItem
-    // is applied during layout with the index clamped to the newest item, so it holds
-    // no coroutine and cancels nothing mid-gesture; a pointer down stops following
-    // synchronously in tailFollowGuard before the next content revision arrives.
-    LaunchedEffect(tailFollow.following, live.events.size, live.liveDraft?.chunks ?: -1, live.steers.size, listState) {
-        if (tailFollow.following) listState.requestScrollToItem(Int.MAX_VALUE / 2, Int.MAX_VALUE / 2)
+    // One pin per content revision, never driven by scroll state. Content growth includes
+    // delayed markdown/layout sizes via onSizeChanged, so async rendering cannot pull the
+    // viewport out of the bottom. requestScrollToItem is applied during layout with the
+    // index clamped to the newest item and holds no coroutine to cancel a gesture.
+    LaunchedEffect(listState) {
+        contentRevisions.collect {
+            if (tailFollow.canPin) listState.requestScrollToItem(Int.MAX_VALUE / 2, Int.MAX_VALUE / 2)
+        }
+    }
+    LaunchedEffect(live.events.size, live.steers.size, tailFollow.following, listState) {
+        if (tailFollow.canPin) onContentGrowth()
     }
 
     // A1: an opened search hit scrolls its turn into view. Stop tail following first — otherwise the
@@ -187,7 +202,7 @@ fun ChatStream(
         CardHost(live.sessionId, live.hostId != null, ask = null, openAutomation = null, canUndo = { false }, undo = { io.github.jackwener.dsh.core.capability.UndoLedger.Outcome.Gone })
     }
     CompositionLocalProvider(LocalImageScope provides imageScope, LocalCardHost provides cardHost) { Box(modifier) {
-        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow),
+        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, listState, LocalViewConfiguration.current.touchSlop),
             state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
             // Forking needs the conversation at rest (no turn running, no fork being made).
@@ -195,7 +210,8 @@ fun ChatStream(
             items(conv.turns, key = { it.key }) { turn ->
                 val isLast = turn === conv.turns.last()
                 TurnView(turn, isLast, live, details, onInspect, onRetry, onOpenSettings, onContinue, compact,
-                    actions?.let { a -> TurnActions(a, conv.turns, turn, enabled = turnActions != null) })
+                    actions?.let { a -> TurnActions(a, conv.turns, turn, enabled = turnActions != null) },
+                    draftFlow, onContentGrowth)
             }
             // Sent into the running turn, not logged yet: the logged user/message takes its place.
             items(live.steers, key = { "steer/${it.id}" }) { PendingSteer(it) }
@@ -230,6 +246,8 @@ private fun TurnView(
     turn: Turn, isLast: Boolean, live: SessionLive, details: WorkDetails,
     onInspect: (String) -> Unit, onRetry: (TurnError) -> Unit, onOpenSettings: (String) -> Unit, onContinue: () -> Unit, compact: Boolean,
     actions: TurnActions?,
+    draftFlow: StateFlow<io.github.jackwener.dsh.core.session.LiveDraft?>?,
+    onContentGrowth: () -> Unit,
 ) {
     val running = turn.status == TurnStatus.Running
     val process = turn.process
@@ -251,7 +269,7 @@ private fun TurnView(
     val inlineCards = remember(turn) { CardRules.inline(turn) }
     val outcomes = remember(turn) { CardRules.outcomes(turn) }
     val turnEnd = turn.endTime.takeIf { !running }
-    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).then(if (isLast) Modifier.onSizeChanged { onContentGrowth() } else Modifier)) {
         turn.user?.let { if (DshNotice.isNotice(it.text)) DshNoticeRow(it.text) else UserMessage(it, compact, actions?.takeIf { _ -> it.messageId != null }) }
         if (process.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
@@ -267,9 +285,9 @@ private fun TurnView(
         }
         // While the run streams, show the provider deltas immediately in the last turn. The durable
         // assistant/message replaces this block on settlement (SessionStore clears liveDraft).
-        if (isLast && running && live.liveDraft?.visible == true && turn.reply == null) {
+        if (isLast && running && turn.reply == null && draftFlow != null) {
             Spacer(Modifier.height(12.dp))
-            LiveAssistantText(live.liveDraft)
+            LiveAssistantPreview(draftFlow, onContentGrowth)
         }
         if (outcomes.isNotEmpty()) TurnResults(outcomes, turnEnd)
         val end = turn.endReason

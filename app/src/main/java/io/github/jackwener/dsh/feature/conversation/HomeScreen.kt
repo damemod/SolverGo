@@ -187,6 +187,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                             // A1: a search hit jumps to the turn carrying this event seq (once).
                             jumpSeq = jump?.takeIf { it.first == sid }?.second,
                             onJumpConsumed = { vm.consumeJump(sid) },
+                            draftFlow = vm.liveDraft,
                             cards = remember(paneLive.sessionId, paneLive.hostId, composer) {
                                 vm.cardHost(paneLive.sessionId, paneLive.hostId != null, { composer.text = listOf(composer.text, it).filter(String::isNotBlank).joinToString("\n") }, onAutomation)
                             })

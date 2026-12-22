@@ -130,9 +130,13 @@ open class ConversationController(
         .distinctUntilChangedBy { LiveProjectionKey(it.sessionId, it.events.size, it.running) }
         .conflate()
         .map { Projector.conversation(it.events, it.running) }
-        .combine(live.map { it.liveDraft }.distinctUntilChanged()) { base, draft -> Projector.withLive(base, draft) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, Conversation())
+
+    /** Isolated stream preview: deltas never emit [live] or re-project the durable log. */
+    val liveDraft: StateFlow<io.github.jackwener.dsh.core.session.LiveDraft?> = currentId
+        .flatMapLatest { id -> store.liveDraft(id) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** Remote mode (#51): the computer this conversation runs on and its link, or null (this phone). */
     val remote: StateFlow<RemoteView?> = combine(live.map { it.hostId }.distinctUntilChanged(), remoteHosts.hosts, remotes.states) { hostId, hosts, states ->

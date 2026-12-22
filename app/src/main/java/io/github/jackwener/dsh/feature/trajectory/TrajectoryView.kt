@@ -105,7 +105,7 @@ fun TrajectoryView(vm: ConversationController) {
     val follow = remember { TailFollow() }
     // Same content-driven pin as ChatStream; no scroll-state feedback loop.
     LaunchedEffect(follow.following, rows.size, offset, focus, list) {
-        if (follow.following && focus == null && rows.isNotEmpty()) {
+        if (follow.canPin && focus == null && rows.isNotEmpty()) {
             list.requestScrollToItem(Int.MAX_VALUE / 2, 0)
         }
     }
@@ -138,7 +138,7 @@ fun TrajectoryView(vm: ConversationController) {
             }
         }
         HDivider(Modifier.padding(top = 6.dp))
-        LazyColumn(Modifier.weight(1f).tailFollowGuard(follow), state = list, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp)) {
+        LazyColumn(Modifier.weight(1f).tailFollowGuard(follow, list, androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop), state = list, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp)) {
             if (hasMore) item(key = "more") {
                 Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
                     DButton(stringResource(R.string.traj_load_earlier), { shownTurns += PAGE_TURNS }, variant = BtnVariant.Outline, size = BtnSize.Sm)

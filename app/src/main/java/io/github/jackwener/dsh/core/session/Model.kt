@@ -166,8 +166,6 @@ data class SessionLive(
     val exists: Boolean = false,
     /** Remote mode (#51): the host whose dsh runs this conversation (row value, or the workspace of a new one); null = this phone. */
     val hostId: String? = null,
-    /** Temporary live assistant deltas for the active model request (never persisted; cleared on settlement). */
-    val liveDraft: LiveDraft? = null,
     /** Q-27: untrusted external/tool content was read since the last user message in this conversation. */
     val untrustedSinceUser: Boolean = false,
 ) {
@@ -207,13 +205,9 @@ data class SessionLive(
     fun idle(): SessionLive = copy(
         running = false, runningCommand = false, startingEngine = false, runStartedAt = null, waitingForUnlock = false, waitingForNetwork = false, queue = emptyList(), steers = emptyList(),
         restoredDraft = (listOfNotNull(restoredDraft) + steers.map { it.text } + queue.map { it.text }).joinToString("\n\n").ifEmpty { null },
-        liveDraft = null,
     )
 
     fun withSteer(s: SteerMessage): SessionLive = copy(steers = steers + s)
-
-    /** Replace the transient live draft; null clears it. */
-    fun withLiveDraft(draft: LiveDraft?): SessionLive = if (liveDraft == draft) this else copy(liveDraft = draft)
 
     /** The engine accepted steer [id] as [messageId]; already logged (its `user/message` came first) means delivered. */
     fun steerAccepted(id: String, messageId: String?): SessionLive =

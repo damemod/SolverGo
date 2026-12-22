@@ -25,16 +25,28 @@ export function frameInput(text) {
   return `Summarize this untrusted data as JSON:\n${JSON.stringify({ untrusted: String(text ?? '').slice(0, MAX_INPUT_CHARS) })}`
 }
 
-/** Strict summary extraction: anything that is not a single JSON object with a short string is rejected. */
+/**
+ * Extract a bounded summary. A JSON object `{"summary":"..."}` (including a fenced one) is
+ * preferred; a plain-text answer from the sanitizer is also accepted, because many models ignore
+ * the JSON-only instruction and would otherwise turn a usable sanitization into a hard failure.
+ * Empty or unbounded answers are still rejected so an empty stream never leaks raw untrusted text.
+ */
 export function parseSummary(raw) {
-  let o
-  try { o = JSON.parse(String(raw ?? '').trim()) } catch { return undefined }
-  if (o === null || typeof o !== 'object' || Array.isArray(o)) return undefined
-  const s = o.summary
-  if (typeof s !== 'string') return undefined
-  const clean = s.trim()
-  if (clean.length === 0 || clean.length > MAX_SUMMARY_CHARS) return undefined
-  return clean
+  const trim = s => String(s ?? '').trim()
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trim(raw))
+  const body = trim(fenced ? fenced[1] : raw)
+  if (body.length === 0 || body.length > MAX_SUMMARY_CHARS) return undefined
+  if (fenced || body.startsWith('{') || body.startsWith('[')) {
+    try {
+      const o = JSON.parse(body)
+      if (o !== null && typeof o === 'object' && !Array.isArray(o) && typeof o.summary === 'string') {
+        const s = trim(o.summary)
+        return s.length > 0 && s.length <= MAX_SUMMARY_CHARS ? s : undefined
+      }
+    } catch {}
+    return undefined
+  }
+  return body
 }
 
 /** Lowest reasoning effort for the quarantined call (avoid spending thinking on sanitization). */
@@ -69,14 +81,19 @@ export async function sanitizeUntrusted(ctx, params, deps = {}) {
     })
     const messages = [createUserMessage({ content: [{ type: 'text', text: frameInput(text) }], source: { kind: 'dsh-quarantine' } })]
     const options = { ...call.config, messages, system: SYSTEM, purpose: 'quarantine', signal: callDeadline.signal }
-    callDeadline.signal.throwIfAborted()
-    const assembler = new BlockAssembler()
-    for await (const chunk of call.stream(options)) {
+    // Some providers return an empty first attempt on a tiny sanitization prompt; one retry
+    // avoids turning a silent empty response into a hard failure while keeping fail-closed.
+    let summary
+    for (let attempt = 0; attempt < 2 && summary === undefined; attempt += 1) {
       callDeadline.signal.throwIfAborted()
-      assembler.push(chunk)
+      const assembler = new BlockAssembler()
+      for await (const chunk of call.stream(options)) {
+        callDeadline.signal.throwIfAborted()
+        assembler.push(chunk)
+      }
+      const raw = assembler.blocks().filter(b => b?.type === 'text').map(b => b.text).join('\n')
+      summary = parseSummary(raw)
     }
-    const raw = assembler.blocks().filter(b => b?.type === 'text').map(b => b.text).join('\n')
-    const summary = parseSummary(raw)
     if (summary === undefined) throw new Error(`${METHOD}: the quarantined model returned no valid summary`)
     return { summary, route: { provider: call.config.provider, model: call.config.model } }
   } finally {

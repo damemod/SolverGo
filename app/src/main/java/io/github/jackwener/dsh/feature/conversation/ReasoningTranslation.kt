@@ -53,13 +53,13 @@ private fun settingsOf(context: Context): SettingsRepository =
     EntryPointAccessors.fromApplication(context.applicationContext, ReasoningTranslatorEntryPoint::class.java).settingsRepository()
 
 /**
- * 翻译 under an expanded thinking row (#15): the translation into the UI language goes under the
- * original, 隐藏译文 / 显示译文 toggles it (per row), failures say why with 重试. Not offered while the
- * text streams it translates a debounced snapshot (so a running turn is translatable too), nor when
- * it is already in the UI language's script (DeepSeek's Chinese reasoning for a Chinese UI).
+ * 翻译 under an expanded thinking row (#15): with 自动翻译思考 on, the translation replaces the
+ * original via [onTranslated] rather than adding a second copy; manual translation keeps the
+ * original and shows the translation below with 隐藏译文 / 显示译文 toggles (per row). Failures
+ * say why with 重试. Not offered when the text is already in the UI language's script.
  */
 @Composable
-fun ReasoningTranslation(rowKey: String, text: String, live: Boolean = false) {
+fun ReasoningTranslation(rowKey: String, text: String, live: Boolean = false, onTranslated: (String?) -> Unit = {}) {
     if (LocalInspectionMode.current) return
     val locale = LocalConfiguration.current.locales[0]
     val context = LocalContext.current
@@ -72,14 +72,20 @@ fun ReasoningTranslation(rowKey: String, text: String, live: Boolean = false) {
         if (live) { delay(700); snapshot = text } else snapshot = text
     }
     val wanted = remember(snapshot, locale) { snapshot.isNotBlank() && ReasoningTranslator.needsTranslation(snapshot, locale) }
+    LaunchedEffect(wanted) { if (!wanted) onTranslated(null) }
     if (!wanted) return
     val states by translator.states.collectAsStateWithLifecycle()
     val state = states[ReasoningTranslator.Key(snapshot, language)]
     var shown by rememberSaveable(rowKey) { mutableStateOf(auto) }
+    val replace = auto && shown
     val c = Dsh.colors
     val translate = { shown = true; translator.request(snapshot, language) }
     LaunchedEffect(auto, snapshot, language) { if (auto) { shown = true; translator.request(snapshot, language) } }
+    LaunchedEffect(replace, state) {
+        onTranslated(if (replace && state is State.Done) state.text else null)
+    }
 
+    if (replace) return
     Column(Modifier.padding(top = 6.dp)) {
         when (state) {
             is State.Done -> if (shown) {

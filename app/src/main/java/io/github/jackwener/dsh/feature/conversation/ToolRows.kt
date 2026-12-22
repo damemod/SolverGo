@@ -73,13 +73,15 @@ fun prettyJson(raw: String?): String = raw?.let {
 @Composable
 fun ReasoningRow(b: Block.Reasoning, live: Boolean) {
     var open by rememberSaveable(b.key) { mutableStateOf(false) }
-    val preview = remember(b.text) { b.text.lineSequence().map { it.trim().trimStart('#', '*', '-', ' ') }.firstOrNull { it.isNotBlank() } ?: "" }
+    var translated by remember(b.key) { mutableStateOf<String?>(null) }
+    val display = translated ?: b.text
+    val preview = remember(display) { display.lineSequence().map { it.trim().trimStart('#', '*', '-', ' ') }.firstOrNull { it.isNotBlank() } ?: "" }
     Column {
         DisclosureRow(R.drawable.dsw_think_outline, stringResource(R.string.think), preview, open, { open = !open }, live = live)
         ExpandBody(open) {
             Column(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) {
-                DshMarkdown(b.text, compact = true)
-                ReasoningTranslation(b.key, b.text, live = live)
+                DshMarkdown(display, compact = true)
+                ReasoningTranslation(b.key, b.text, live = live, onTranslated = { translated = it })
             }
         }
     }

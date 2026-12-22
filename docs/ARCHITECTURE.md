@@ -64,7 +64,7 @@ Shizuku 用户服务（shell uid，可选）：ShellUserService
 
 ## 两条通道
 
-**SDK 通道**（stdin/stdout）：dsh 原样的 SDK JSON-RPC 2.0，App 是客户端。用到的方法有 `initialize`、`session/prompt`、`session/resume`、`shutdown`、`android/session/permission`、`android/session/mode`，以及 `account/*`。dsh 发来的服务端请求有 `approval/request`、`user-question/ask`。每个 `session.event` 都原样写进 Room 的 `events` 表；对话视图和轨迹视图都是这份日志的投影（`core/session/Projection.kt`）。运行中的 `assistant/live-chunk` 是引擎从 dsh 的 `agent/assistant-stream` 桥来的临时预览（plugin-guard 约 80ms 合并连续文本/思考增量），只进 `SessionLive.liveDraft`、不入 Room，在持久 `assistant/message`/`assistant/attempt` 或回合结束时清空。
+**SDK 通道**（stdin/stdout）：dsh 原样的 SDK JSON-RPC 2.0，App 是客户端。用到的方法有 `initialize`、`session/prompt`、`session/resume`、`shutdown`、`android/session/permission`、`android/session/mode`，以及 `account/*`。dsh 发来的服务端请求有 `approval/request`、`user-question/ask`。每个 `session.event` 都原样写进 Room 的 `events` 表；对话视图和轨迹视图都是这份日志的投影（`core/session/Projection.kt`）。运行中的 `assistant/live-chunk` 是引擎从 dsh 的 `agent/assistant-stream` 桥来的临时预览（plugin-guard 约 20ms 合并连续文本/思考增量），只进独立的 `SessionStore.liveDraft(sessionId)` StateFlow、不入 Room 与 `SessionLive`，由 `LiveAssistantPreview` 局部收集，在持久 `assistant/message`/`assistant/attempt` 或回合结束时清空。
 
 **能力桥**（`DSH_BRIDGE_FD`，AF_UNIX socketpair，换行分隔的 JSON-RPC）：`plugin-device` 调用 `capability/list` 把每个 `ToolDescriptor` 注册成 dsh 工具，再用 `capability/invoke` 执行。工具描述是静态的，Shizuku 是否可用、权限是否授予都放在调用结果里返回，避免改动描述导致整段缓存的 prompt 重新计费。超时和取消规则见契约 §3.1：每个工具有一个 `timeoutMs`，App 在截止前 5 秒作答；插件超时或本轮中止时发 `capability/cancel`；所有等待在动手前都会再检查一次调用是否仍然有效。
 

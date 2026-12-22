@@ -119,6 +119,11 @@ class SessionStore @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> android.util.Log.e(TAG, "session task crashed", e) })
     private val states = ConcurrentHashMap<String, MutableStateFlow<SessionLive>>()
+    /** Transient live stream preview, kept out of SessionLive so a delta never re-projects the whole log. */
+    private val liveDrafts = ConcurrentHashMap<String, MutableStateFlow<LiveDraft?>>()
+    private fun draftOf(sessionId: String): MutableStateFlow<LiveDraft?> = liveDrafts.computeIfAbsent(sessionId) { MutableStateFlow(null) }
+    fun liveDraft(sessionId: String): StateFlow<LiveDraft?> = draftOf(sessionId).asStateFlow()
+    private fun clearDraft(sessionId: String) { draftOf(sessionId).value = null }
     private val loadLock = Mutex()
     private val approvals = ConcurrentHashMap<String, CompletableDeferred<ApprovalOutcome>>()
     /** F-2 / G-1: allowed-once 并发消费状态机；判定与 deferred 兑现分离，见 [ApprovalUnitTable]。 */
@@ -872,6 +877,7 @@ class SessionStore @Inject constructor(
         own.filter { it.hasPendingRequest || it.waitingForUnlock }.forEach { s ->
             mutate(s.sessionId) { it.withoutAnyPending().copy(waitingForUnlock = false) }
         }
+        own.forEach { clearDraft(it.sessionId) }
     }
 
     // ---- session management ----------------------------------------------------------------------
@@ -1079,7 +1085,7 @@ class SessionStore @Inject constructor(
             sessionGrants.revokeSession(id)
             bindings.forgetSession(id)
             if (id == sessionId) _grantsRevision.update { it + 1 }
-            dao.delete(id); dao.deleteEvents(id); dao.deleteSearch(id); states.remove(id)
+            dao.delete(id); dao.deleteEvents(id); dao.deleteSearch(id); states.remove(id); clearDraft(id)
             resumedIn.remove(id); logSeqs.forget(id)
         }
         ShotStore.deleteSession(context, sessionId)
@@ -1218,7 +1224,7 @@ class SessionStore @Inject constructor(
         deletedIds += child
         dao.delete(child); dao.deleteEvents(child); dao.deleteSearch(child)
         ShotStore.deleteSession(context, child)
-        states.remove(child); ownedRoots -= child
+        states.remove(child); clearDraft(child); ownedRoots -= child
         _status.update { it - child }
     }
 
@@ -1259,15 +1265,17 @@ class SessionStore @Inject constructor(
                 val attemptId = frame.s("attemptId") ?: return
                 val kind = frame.s("type") ?: return
                 when (kind) {
-                    "start" -> mutate(sessionId) { it.copy(liveDraft = LiveDraft(attemptId)) }
+                    "start" -> draftOf(sessionId).value = LiveDraft(attemptId)
                     "chunk" -> {
                         val chunk = frame.o("chunk") ?: return
-                        mutate(sessionId) { s ->
-                            val d = s.liveDraft?.takeIf { it.attemptId == attemptId } ?: LiveDraft(attemptId)
-                            s.copy(liveDraft = d.append(chunk, frame.i("index") ?: 0, frame.l("time") ?: System.currentTimeMillis()))
-                        }
+                        val d = draftOf(sessionId)
+                        d.value = (d.value?.takeIf { it.attemptId == attemptId } ?: LiveDraft(attemptId))
+                            .append(chunk, frame.i("index") ?: 0, frame.l("time") ?: System.currentTimeMillis())
                     }
-                    "end" -> mutate(sessionId) { s -> s.copy(liveDraft = s.liveDraft?.takeIf { it.attemptId == attemptId }?.markEnded()) }
+                    "end" -> {
+                        val d = draftOf(sessionId)
+                        d.value = d.value?.takeIf { it.attemptId == attemptId }?.markEnded()
+                    }
                 }
             }
             "session.event" -> {
@@ -1288,10 +1296,8 @@ class SessionStore @Inject constructor(
                     indexEvent(sessionId, seq, type, data)
                 } else if (source.androidExtensions) noteBackgroundSession(sessionId)
                 val logged = LoggedEvent(seq, type, time, data)
-                mutate(sessionId) { s ->
-                    val next = if (s.events.any { it.seq == seq }) s else s.copy(events = s.events + logged).withLogged(logged)
-                    if (type in LIVE_DRAFT_CLEARS) next.copy(liveDraft = null) else next
-                }
+                mutate(sessionId) { s -> if (s.events.any { it.seq == seq }) s else s.copy(events = s.events + logged).withLogged(logged) }
+                if (type in LIVE_DRAFT_CLEARS) clearDraft(sessionId)
                 if (type == "session/title") data.s("title")?.let { onEngineTitle(sessionId, it) }
                 if (type == "assistant/message" || type == "assistant/attempt") recordUsage(data)
             }
@@ -1302,7 +1308,8 @@ class SessionStore @Inject constructor(
                 // A repeated idle while the session waits for the network must not end (or re-arm) the wait.
                 if (!running && flowOf(sessionId).value.waitingForNetwork) return
                 dao.setRunning(sessionId, running)
-                mutate(sessionId) { it.copy(running = running, startingEngine = false, runStartedAt = if (running) (it.runStartedAt ?: System.currentTimeMillis()) else null, liveDraft = if (running) it.liveDraft else null) }
+                mutate(sessionId) { it.copy(running = running, startingEngine = false, runStartedAt = if (running) (it.runStartedAt ?: System.currentTimeMillis()) else null) }
+                if (!running) clearDraft(sessionId)
                 if (!running) onTurnFinished(sessionId)
             }
         }

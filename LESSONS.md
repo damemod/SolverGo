@@ -38,6 +38,12 @@
 - 发版前复查在 4 个跨边界入口检出同类隐患：`SystemTools.kt` `setting_get`/`setting_put` 未校验 namespace/key 且未引用 value（`uid 2000` 命令注入）、`SignInRouting.kt` 未拦截 `file:`/`content:`/`android-app:` 及非法 `package`、`WorkspaceProvider.kt` 递归删除/复制跟随目录内符号链接、`plugin-extensions/index.js` `agentsSkillDir` 未做 `path.resolve` 越界校验。
 - Seen 1× (2026-12-14).
 
+**高频流式增量必须与持久日志状态隔离，且贴底不得与手势/回弹争抢；`js/packages/*` 新增文件必须登记 `package.json#files` 并由 CI 守卫拦截。**
+- 流式预览曾挂在 `SessionLive.liveDraft`，每个增量触发整份 `SessionLive` 发射与全量对话重组；改为独立 `StateFlow` 并在 `LiveAssistantPreview` 内局部收集，`MutableSharedFlow` 内容修订信号驱动贴底，不触发列表重组。
+- `TailFollow` 用 `requestScrollToItem` 单次贴底，但底部 over-scroll q弹期间若指针按下立即 `stopFollowing`，弹回后内容增长会把视口拉出底部且无法继续跟底；改为底部手势保留 follow，仅暂停 pin 到回弹结束，拖离底部或点击才交还视口。
+- Q-27 新增 `quarantine.js` 漏登记 `plugin-guard/package.json#files`，engine.zip 缺文件导致 `android-guard` 加载失败、`android/session/permission` 必现失败；`js/test/package-files.test.mjs` 已晋升为 CI 门禁。
+- Seen 1× (2026-12-23).
+
 ## 打包、发布与多会话集成
 
 **构建正式发布 APK 与 `update/latest.json` 时，`-Pdsh.engineOut` 必指向纯净输出目录，严禁夹带 `engine-build` 等构建中间产物，且必经 `make-update-manifest.py --expect-signer` 校验。**

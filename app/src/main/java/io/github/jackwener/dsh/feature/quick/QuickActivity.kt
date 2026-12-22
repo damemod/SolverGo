@@ -141,6 +141,7 @@ class QuickActivity : ComponentActivity() {
                             // weight(fill = false): the stream gives way first, so the composer / approval buttons stay on screen.
                             ChatStream(conv, live, settings.workDetails, list, onInspect = { open(vm.id) }, onRetry = vm::retry, onContinue = { vm.continueTask() }, onOpenSettings = { openSettings(it) },
                                 modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 380.dp), compact = true,
+                                draftFlow = vm.liveDraft,
                                 cards = remember(live.sessionId, composer) {
                                     vm.cardHost(live.sessionId, live.hostId != null, { composer.text = listOf(composer.text, it).filter(String::isNotBlank).joinToString("\n") }, null)
                                 })
