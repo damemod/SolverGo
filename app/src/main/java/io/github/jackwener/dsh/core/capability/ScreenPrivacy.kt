@@ -28,7 +28,8 @@ object ScreenPrivacy {
         !pkg.isNullOrBlank() && pkg in blocked
 
     fun redact(text: String?, regexes: List<Regex>): String? {
-        if (text == null || regexes.isEmpty()) return text
+        if (text == null) return null
+        if (regexes.isEmpty()) return text
         var out = text
         for (r in regexes) out = r.replace(out, REDACTED)
         return out
