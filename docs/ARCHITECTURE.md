@@ -80,13 +80,13 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
 
 ## 能力层（core/capability/）
 
-- **SAF 授权边界**：当前用户的共享存储公有根（`/storage/emulated/<user>`，多用户下按 `externalRoot` 原样）与 `Download` 根不可通过 SAF 授予；其余已存在目录可经系统目录选择器授予。JIT 授权向上解析到最近一个真实存在且可授予的目录，选中目录必须覆盖该请求目录才登记根。目标本身受保护返回 `saf_not_grantable`（换目录）；目标可授予但找不到现有父目录返回 `saf_no_grantable_parent`（建/选子目录后重试），均不弹无效卡片。重复审批由会话范围授权 `ScopeGrants`（工具 + 父目录 `/**`，30 分钟）抑制，`outward` 仍如实记录外向写入。
+- **SAF 授权边界**：当前用户的共享存储公有根（`/storage/emulated/<user>`，多用户下按 `externalRoot` 原样）与 `Download` 根不可通过 SAF 授予；其余已存在目录可经系统目录选择器授予。JIT 授权向上解析到最近一个真实存在且可授予的目录，选中目录必须覆盖该请求目录才登记根；没有可见根且猜测路径无法解析时改用与路径无关的通用授权卡，由系统选择器自选目录（仍拒绝公有根/Download 根），选中后登记本轮/本会话/全局根。SAF 拒绝错误会附带当前可见的已授权根，`file_list(roots=true)` 可只读列出。`file_read` 的 `expr/as` 可对 json/csv/lines/text 做纯有界 AST 查询（无 I/O/变量/函数/递归，节点/深度/步数/集合/字符串/文件大小硬限）；`file_write` 支持 `from/as/expr` 变换写回与 `old/all` 精确替换；每次调用仍走 `FileTools.resolve` 的 SAF/home 边界与既有审批口径。
 
 `CapabilityHub` 是设备能力的唯一入口。它按顺序检查：工具组是否开启 → 无人值守会话的白名单 → 锁屏 → 执行。工具缺权限时抛 `PermissionMissingException`：有人值守的会话在输入框位置显示授权卡片，用户授权后自动重试；无人值守的会话直接返回 `permission_missing`。截图类结果由 `ShotStore` 按会话保存，供界面显示。工具结果可以带一张只给用户看的卡片（`ToolResult.card`，[RESULT-CARDS.md](RESULT-CARDS.md)）：存成 `app/card` 本地事件，从不进入发给引擎的结果；引擎内置工具的卡片由 `CardDerivers` 在投影时推导；Change 卡的撤销由 `UndoLedger` 执行。
 
 | 组 | 工具 |
 |---|---|
-| files | `file_search` `file_read` `file_list` `file_stat`（读）；`file_write` `file_move` `file_mkdir` `archive_extract` `archive_create`（写）；`file_delete`（危险）。`file_read` 能抽取 PDF、docx、xlsx、pptx 的文本。Android 11+ 的 `Android/data`、`Android/obb` 经 Shizuku 的 shell 服务（`ShellFiles`，java.io，不拼命令）访问，没有 Shizuku 时返回 `shizuku_required`；压缩工具不支持这两个目录 |
+| files | `file_search` `file_read` `file_list` `file_stat`（读）；`file_write`（写，含精确替换/AST 变换）`file_move` `file_mkdir` `archive_extract` `archive_create`（写）；`file_delete_probe`（读）`file_delete_confirm`（危险，两段式确认）。`file_read` 能抽取 PDF、docx、xlsx、pptx 的文本；`file_read/file_write` 的 `expr` 支持纯有界 JSON AST。Android 11+ 的 `Android/data`、`Android/obb` 经 Shizuku 的 shell 服务（`ShellFiles`，java.io，不拼命令）访问，没有 Shizuku 时返回 `shizuku_required`；压缩工具不支持这两个目录 |
 | apps | `app_list` `app_info`；`app_launch` `app_open_link` `app_send_intent` `share_to_app`（需解锁） |
 | screen | `screen_read` `screen_capture` `screen_wait` `screen_tap` `screen_swipe` `screen_scroll` `screen_type` `screen_key` `screen_set_wheel`（全部需解锁）；`hand_to_user`（交给用户处理：登录、验证码、付款等）。参数 `screen: agent / main`，有后台屏时默认后台屏（见 `docs/AGENT-SCREEN-V2.md`） |
 | system | `device_status` `setting_get`；`sound_mode` `volume_set` `dnd_set` `brightness_set` `flashlight` `wifi_toggle` `bluetooth_toggle` `mobile_data_toggle` `alarm_set` `alarm_show`；`location_get`（敏感）；`setting_put`（危险，需要 shell 身份）；`adb_shell`（写，需要 shell 身份：Shizuku 或自连 ADB；以 shell 用户运行命令，等同 `adb shell`；engine 的 hardline 同样检查它的命令，不能作为自动化的直接步骤）；`termux_run`（写：在用户自己装的 Termux 里运行命令，见下文；hardline 同样检查，不能作为自动化的直接步骤） |
@@ -117,7 +117,7 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
   - `LocalAdb` 是状态机（未配对 / 已断开 / 连接中 / 就绪（uid） / 连不上：无线调试未开、配对被删除、其他失败），按需连接、空闲 3 分钟断开，避免系统一直显示“已连接无线调试”；用户点「断开」后不再自动连接。首次连上后用 `pm grant` 给自己 `WRITE_SECURE_SETTINGS`，重启后无线调试被关掉时可以自己把 `adb_wifi_enabled` 打开（Shizuku 的开机启动也是这么做的）。
   - `DeviceShell` 把两条通道放在同一个入口：Shizuku 就绪就用 Shizuku，否则用自连 ADB。`adb_shell`、`setting_put`、`setting_get`（列表和隐藏键）、Wi‑Fi/蓝牙/移动数据开关、剪贴板、`input`、`ime`、`am start` 都走它；结果里写明走的是哪条（`via Shizuku` / `via ADB`）。需要 Shizuku 用户服务 binder 的能力（后台屏、`ShellFiles` 访问 Android/data）仍然只走 Shizuku。`ShellGate` 等任意一条就绪即可继续；已配对但连不上时，输入框位置的卡片引导打开无线调试，不再让用户装 Shizuku。
 - 工作目录（`core/platform/Workspace`、`WorkspaceProvider`，#76）：整个 App 只有一个工作目录 `files/home`（引擎的 `HOME`，每个会话的起始目录），不按会话分散到各处，也不整体搬到共享存储（那需要“所有文件访问”权限，FUSE 上也没有 Node 依赖的硬链接和文件锁；单个会话可以，见下）。它通过一个 DocumentsProvider 暴露成存储根“DSH”：系统“文件”App 和任何应用的文件/文件夹选择器都能直接浏览、打开、编辑、新建、移动、删除里面的文件，不用复制，也不需要存储权限；只有系统持有 `MANAGE_DOCUMENTS`，别的应用只能拿到用户选给它的文件。文档 ID 是 `home/<相对路径>`，解析符号链接后仍须在 `home` 之内。设置 → 智能体 →“在文件中打开工作目录”用 `ACTION_VIEW` 打开这个根。会话可以选 `home` 下的子文件夹作工作目录（输入框“/”命令“工作目录”，用系统文件夹选择器选；dsh 0.2.2 的 `session/working-directory/set`，记在会话日志里，智能体的 `working_directory` 工具改的是同一个），还没发过消息的会话在第一次发送前设置。
-  - 共享存储上的工作目录（#92）：不做 Root 模式（引擎是 `:engine` 进程里经 JNI 运行的 Node，不以 root 运行）。会话也可以选手机存储或 SD 卡上的任意文件夹（系统文件夹选择器返回的 `com.android.externalstorage.documents` 树 URI 换算成真实路径：`primary:` → `/storage/emulated/0`，`home:` → 其中的 `Documents`，`<uuid>:` → `/storage/<uuid>`），直接读写原文件；需要“所有文件访问”（Android 10 是旧版存储权限），没有时弹窗说明并跳到授权页，授权后自动应用。只有这个会话的工作目录搬过去，`HOME`、`DSH_HOME`、`TMPDIR` 都还在应用存储里。共享存储（Android 11+ 是 FUSE，Android 10 是 sdcardfs）没有硬链接（dsh-fs-local 新建文件的 link 发布走补丁 05 的复制回退）、符号链接和可执行位（`noexec`，chmod 不报错也不生效），flock 只用在 `DSH_HOME` 的会话日志，不受影响；所以脚本要经解释器运行（`sh x.sh`），Termux 的工具链（git、python、node）通过 `termux_run` 的 `cwd` 访问同一路径，但 Termux 需要自己的存储权限（`termux-setup-storage`），git 需要 `safe.directory`；`adb_shell`（shell 用户）本来就能访问 `/sdcard`。这些写进了 plugin-guard 的 system prompt。每次 `session/prompt` 前 `SessionStore` 检查会话的工作目录：没有权限或目录不在（SD 卡拔出、被删除）时记一条 `app/error`（`kind: workdir`，带“去授权”/重试），不把消息发给引擎，因为 dsh 发现目录不可用会把会话切回 `HOME` 并写进日志，用户选的目录就丢了。在共享存储上写文件仍按权限模式询问（自动放行只限 `HOME`/`TMPDIR`）。
+  - 共享存储不作为工作目录：工作目录始终在应用私有 `files/home` 内（引擎是 Node 进程，需要硬链接/文件锁且不能依赖共享存储的 `noexec`/FUSE 限制）。共享存储只通过 SAF 目录授权供 `file_*`/`archive_*` 访问（见上 SAF 授权边界）；不申请“所有文件访问”权限，不枚举未授权目录。`Android/data`、`Android/obb` 在可用时经 Shizuku 的 shell 服务访问。设置 → 手机权限 → 存储访问可添加/撤销 SAF 根，JIT 授权卡仍按本轮/本会话/全局三档登记并支持过期与撤销。
 - Termux（`core/platform/Termux`，#68）：`termux_run` 和内置 bash 并列，不替代它。App 声明并在首次使用时申请 Termux 定义的运行时权限 `com.termux.permission.RUN_COMMAND`（权限卡片；设置 → 手机权限里只在装了 Termux 时列出），用 Termux 文档里的 RUN_COMMAND Intent 启动 `RunCommandService`：后台任务（不开终端会话），`$PREFIX/bin/timeout -k 5 <t> bash -c <command>`，工作目录默认 Termux 的 home。结果通过一个 PendingIntent 回到 `TermuxResultReceiver`（不导出），带回 stdout、stderr、退出码以及 Termux 截断前的长度。失败原因都有明确的错误码：未安装或服务起不来（`termux_unavailable`）、没开 `allow-external-apps`（`termux_not_allowed`，消息里给出要在 Termux 里执行的那行命令）、没授权（`permission_missing`，走权限卡片）、超时后仍无回复（`termux_no_reply`）。
 - 无障碍（`DshAccessibilityService`）：读界面元素树、手势、截图（Android 14+ 遇到 `FLAG_SECURE` 页面时显示“请你来操作”的接管卡片）。没开无障碍但 Shizuku 可用时，点按和滑动改用 `input` 命令。
 - `screen_type` 逐级回退，每一步都回读字段内容确认：`ACTION_SET_TEXT` → 无障碍输入连接（Android 13+）→ DSH 输入法（当前就是它时）→ Shizuku `input text`（ASCII），或用 `ime set` 临时切到 DSH 输入法再切回 → 剪贴板粘贴。
@@ -143,7 +143,7 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
 ## 入口
 
 都会打开 `QuickActivity`（singleInstance 的半屏面板，和主界面共用输入框和卡片）：
-- 悬浮球 `FloatingBallService`：可在设置中开启，贴边停靠，主界面在前台时隐藏；通过无障碍读取当前屏幕内容作为上下文。
+- 悬浮球 `FloatingBallService`：可在设置中开启，贴边停靠，主界面在前台时隐藏；通过无障碍读取当前屏幕内容作为上下文，并遵循屏幕隐私策略（禁用包不采集，文本/OCR/截图按用户规则脱敏）。
 - 系统助手：`DshVoiceInteractionService` 从 `AssistStructure` 取得当前屏幕内容（长按电源键或手势唤起）。DSH 没有语音识别，`DshRecognitionService` 只是为了能被选为助手。
 - 快捷设置磁贴 `QuickTileService`。
 - 分享：`SEND`/`SEND_MULTIPLE`，文字、图片和文件放进输入框，由用户确认后发送。
@@ -160,7 +160,7 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
 - 输入框工具栏：`+`、权限标签、会话模式标签、上下文环、模型标签、发送。
 - 对话里的图片（#102，`ChatImages.kt` / `core/designsystem/ChatImage.kt`）：回复里的 markdown 图片（https、`data:`、本机路径，相对路径按会话工作目录）从文本中取出、显示成图片；`image` 内容块（用户附件、工具结果如 read_image 或插件发的表情、模型消息）按 dsh 附件存储的固定位置 `$DSH_HOME/attachments/v1/objects/<sha256 前两位>/<sha256>` 直接读取。点开是查看器（缩放、分享、保存到 `Pictures/DSH-Android`）；网络图片走 Coil（应用自己的 HttpURLConnection 客户端，磁盘缓存），GIF/WebP 会动。远程（SSH）会话的附件和本机路径在那台电脑上，显示为说明行。
 - 对话里的数学公式（#104，`ChatMath.kt` / `core/designsystem/Math.kt`）：`$…$`、`\(…\)` 行内，`$$…$$`、`\[…\]` 独立成块；`$` 按 pandoc 规则（开 `$` 后不接空白，闭 `$` 前不接空白、后不接数字），价格与 `$HOME` 不误判，代码与 `\$` 不动，未闭合（流式中）先显示源码。公式在 markdown 解析前换成私用区占位符（LaTeX 不被当 markdown），渲染器关掉 GFM 自带的 `$` 数学（`DshFlavour`）。排版用 RaTeX（Rust 实现的 KaTeX 兼容引擎，Canvas 绘制，不用 WebView），按源码+模式+字号+颜色缓存；行内公式是与文字基线对齐的 inline content，顶层块公式居中、过宽横向滚动，列表/引用里的块公式独占一行；长按复制 LaTeX，解析失败显示源码。
-- 设置 `SettingsScreen`：分为账号、通用、模型服务、能力（工具组开关）、会话模式（列表 + 编辑页）、用量、手机权限（`PermissionCatalog`，各项权限用到时才申请）、关于（自检 `ReliabilityDoctor`、引擎重启、崩溃记录）。
+- 设置 `SettingsScreen`：分为账号、通用、模型服务、能力（工具组开关）、会话模式（列表 + 编辑页）、用量、手机权限、隐私与访问（统一入口：屏幕隐私、通知读取范围、应用经验）、关于（自检 `ReliabilityDoctor`、引擎重启、崩溃记录）。屏幕隐私支持按包名禁用屏幕访问与可编辑正则脱敏（作用于屏幕文本/OCR/截图 OCR 行）。
 - 视觉对齐 dsh Web：颜色、字号、圆角取自 dsh 的 ui-theme，映射到 Material 3，不启用动态取色。见 [design-tokens.md](design-tokens.md) 和 `core/designsystem/`。
 
 ## 账号登录

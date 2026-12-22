@@ -137,6 +137,7 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit) {
             else if (a.risk == Risk.sensitive) Tag(stringResource(R.string.risk_sensitive), Tone.Warn)
         }
         if (!summary.isNullOrBlank()) Text(summary, style = DshType.xs13, color = c.labelSecondary)
+        if (a.untrusted) Text(stringResource(R.string.approval_untrusted_note), style = DshType.xs13, color = c.error)
         ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
         // say what "始终允许" would cover here, so the grant is never a blind whole-tool switch.
         a.scope?.let { scope ->

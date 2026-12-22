@@ -89,6 +89,7 @@ import io.github.jackwener.dsh.feature.conversation.PresetUi
 import io.github.jackwener.dsh.nav.AppNotesRoute
 import io.github.jackwener.dsh.nav.ModeRoute
 import io.github.jackwener.dsh.nav.NotifAppsRoute
+import io.github.jackwener.dsh.nav.ScreenPrivacyRoute
 import io.github.jackwener.dsh.nav.ProviderRoute
 import io.github.jackwener.dsh.nav.Route
 import io.github.jackwener.dsh.nav.SectionRoute
@@ -109,6 +110,7 @@ enum class SettingsSection(val label: Int, val icon: Int) {
     Remote(R.string.set_remote, R.drawable.dsw_workspace_tree_outline),
     Modes(R.string.set_modes, R.drawable.dsw_agent_preset_outline),
     Usage(R.string.set_usage, R.drawable.dsw_gauge_outline), Phone(R.string.set_phone, R.drawable.dsw_shield_outline),
+    Privacy(R.string.set_privacy, R.drawable.dsw_shield_outline),
     About(R.string.set_about, R.drawable.dsw_info_outline);
     companion object {
         /** null (blank / unknown) = the section index. 网页搜索 was folded into 能力. */
@@ -151,12 +153,17 @@ fun SettingsSectionScreen(section: SettingsSection, onBack: () -> Unit, open: (R
             }
             SettingsSection.General -> GeneralSection(vm) { open(ProviderRoute(preset = it)) }
             SettingsSection.Model -> ModelSection(vm) { open(ProviderRoute(it.takeUnless { id -> id == NEW_PROVIDER })) }
-            SettingsSection.Agent -> AgentSection(vm) { open(AppNotesRoute) }
+            SettingsSection.Agent -> AgentSection(vm)
             SettingsSection.Extensions -> io.github.jackwener.dsh.feature.extensions.ExtensionsSection(open, onTop)
             SettingsSection.Remote -> RemoteSection(hiltViewModel()) { open(io.github.jackwener.dsh.nav.RemoteHostRoute(it)) }
             SettingsSection.Modes -> ModesSection(vm) { open(ModeRoute(it.takeUnless { id -> id == NEW_MODE })) }
             SettingsSection.Usage -> UsageSection(vm)
-            SettingsSection.Phone -> PhoneSection(vm) { open(NotifAppsRoute) }
+            SettingsSection.Phone -> PhoneSection(vm)
+            SettingsSection.Privacy -> PrivacySection(
+                onScreenPrivacy = { open(ScreenPrivacyRoute) },
+                onNotificationApps = { open(NotifAppsRoute) },
+                onAppNotes = { open(AppNotesRoute) },
+            )
             SettingsSection.About -> AboutSection(vm)
         }
     }
@@ -375,7 +382,7 @@ private fun ModelSection(vm: SettingsViewModel, onProvider: (String) -> Unit) {
 }
 
 @Composable
-private fun AgentSection(vm: SettingsViewModel, onAppNotes: () -> Unit) {
+private fun AgentSection(vm: SettingsViewModel) {
     val c = Dsh.colors
     val s by vm.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -388,10 +395,8 @@ private fun AgentSection(vm: SettingsViewModel, onAppNotes: () -> Unit) {
         }
     }
     SettingsCard(Modifier.padding(top = 8.dp)) {
-        SettingsRow(stringResource(R.string.app_notes), stringResource(R.string.app_notes_desc), divider = false, onClick = onAppNotes,
-            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
         // The agent's working directory in the system Files app (#76).
-        SettingsRow(stringResource(R.string.workspace_open), stringResource(R.string.workspace_open_desc), onClick = {
+        SettingsRow(stringResource(R.string.workspace_open), stringResource(R.string.workspace_open_desc), divider = false, onClick = {
             if (!io.github.jackwener.dsh.core.platform.Workspace.openInFiles(context))
                 android.widget.Toast.makeText(context, R.string.workspace_no_files_app, android.widget.Toast.LENGTH_LONG).show()
         }, trailing = { DIcon(R.drawable.dsw_folder_open_outline, size = 14.dp, tint = c.labelTertiary) })
@@ -492,7 +497,7 @@ private fun Stat(label: String, value: String) = Column {
 
 /** 手机权限: every Android permission the tools may need, with status and a jump to its system page. */
 @Composable
-private fun PhoneSection(vm: SettingsViewModel, onNotificationApps: () -> Unit) {
+private fun PhoneSection(vm: SettingsViewModel) {
     val c = Dsh.colors
     val context = LocalContext.current
     val zh = isZh()
@@ -527,10 +532,8 @@ private fun PhoneSection(vm: SettingsViewModel, onNotificationApps: () -> Unit) 
     StorageAccessCard()
     SettingsGroupTitle(stringResource(R.string.set_more))
     SettingsCard {
-        SettingsRow(stringResource(R.string.notification_apps), stringResource(R.string.notification_apps_desc), divider = false, onClick = onNotificationApps,
-            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
         val kind = remember { RomKeepAlive.kinds(KeepAliveLauncher.rom.vendor).first() }
-        SettingsRow(stringResource(R.string.keep_alive), keepAliveHint(kind, zh), onClick = { KeepAliveLauncher.open(context, kind) },
+        SettingsRow(stringResource(R.string.keep_alive), keepAliveHint(kind, zh), divider = false, onClick = { KeepAliveLauncher.open(context, kind) },
             trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
     }
     SettingsGroupTitle(stringResource(R.string.shz_group))
@@ -694,6 +697,21 @@ private fun keepAliveHint(kind: RomKeepAlive.Kind, zh: Boolean): String {
     else stringResource(R.string.keep_alive_via_app_info, hint)
 }
 
+/** 隐私与访问: one entry for screen privacy, notification scope and app experience. */
+@Composable
+private fun PrivacySection(onScreenPrivacy: () -> Unit, onNotificationApps: () -> Unit, onAppNotes: () -> Unit) {
+    val c = Dsh.colors
+    SettingsGroupTitle(stringResource(R.string.set_privacy))
+    SettingsCard {
+        SettingsRow(stringResource(R.string.screen_privacy), stringResource(R.string.screen_privacy_desc), divider = false, onClick = onScreenPrivacy,
+            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
+        SettingsRow(stringResource(R.string.notification_apps), stringResource(R.string.notification_apps_desc), divider = true, onClick = onNotificationApps,
+            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
+        SettingsRow(stringResource(R.string.app_notes), stringResource(R.string.app_notes_desc), divider = true, onClick = onAppNotes,
+            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
+    }
+}
+
 /** Notification whitelist: which apps' notifications the agent may read (default none). */
 @Composable
 fun NotificationAppsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
@@ -710,6 +728,53 @@ fun NotificationAppsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewM
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp).navigationBarsPadding()) {
             items(apps.filter { q.isBlank() || it.first.contains(q, true) || it.second.contains(q, true) }, key = { it.second }) { (label, pkg) ->
                 SettingsRow(label, pkg, trailing = { DSwitch(pkg !in s.notificationBlocked, { vm.toggleNotificationApp(pkg) }) })
+            }
+        }
+    }
+}
+
+/** D-1 screen privacy: per-app deny list plus user-editable local redaction rules. */
+@Composable
+fun ScreenPrivacyScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
+    val c = Dsh.colors
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val loaded by vm.installedApps.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.loadInstalledApps() }
+    var q by remember { mutableStateOf("") }
+    var pattern by remember { mutableStateOf("") }
+    var invalid by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().background(c.bgBase).statusBarsPadding().imePadding()) {
+        DTopBar(stringResource(R.string.screen_privacy), onBack)
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp).navigationBarsPadding()) {
+            item { Text(stringResource(R.string.screen_privacy_desc), Modifier.padding(vertical = 8.dp), style = DshType.xs13, color = c.labelTertiary) }
+            item { SettingsGroupTitle(stringResource(R.string.screen_privacy_patterns)) }
+            item {
+                Box(Modifier.padding(vertical = 4.dp)) {
+                    DInput(pattern, { pattern = it; invalid = false }, placeholder = stringResource(R.string.screen_privacy_pattern_hint), minHeight = 34.dp)
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    DButton(stringResource(R.string.save), {
+                        if (io.github.jackwener.dsh.core.capability.ScreenPrivacy.isValidPattern(pattern)) {
+                            vm.addScreenRedaction(pattern); pattern = ""; invalid = false
+                        } else invalid = true
+                    }, variant = BtnVariant.Outline, size = BtnSize.Sm)
+                }
+            }
+            if (invalid) item { Text(stringResource(R.string.screen_privacy_pattern_invalid), style = DshType.xs13, color = c.error) }
+            items(s.screenRedactionPatterns) { p ->
+                SettingsRow(p, "", trailing = {
+                    DButton(stringResource(R.string.screen_privacy_pattern_remove), { vm.removeScreenRedaction(p) }, variant = BtnVariant.Outline, size = BtnSize.Sm)
+                })
+            }
+            item { SettingsGroupTitle(stringResource(R.string.screen_privacy_blocked_apps)) }
+            item { Text(stringResource(R.string.screen_privacy_blocked_apps_desc), Modifier.padding(bottom = 4.dp), style = DshType.xs13, color = c.labelTertiary) }
+            item { Box(Modifier.padding(bottom = 4.dp)) { DInput(q, { q = it }, placeholder = stringResource(R.string.search), minHeight = 34.dp) } }
+            if (loaded == null) item {
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { io.github.jackwener.dsh.core.designsystem.Spinner(20.dp) }
+            } else items(loaded.orEmpty().filter { q.isBlank() || it.first.contains(q, true) || it.second.contains(q, true) }, key = { it.second }) { (label, pkg) ->
+                SettingsRow(label, pkg, trailing = { DSwitch(pkg !in s.screenBlocked, { vm.toggleScreenBlocked(pkg) }) })
             }
         }
     }

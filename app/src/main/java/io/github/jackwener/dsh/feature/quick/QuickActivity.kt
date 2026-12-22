@@ -92,9 +92,9 @@ class QuickActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val fresh = savedInstanceState == null
+        super.onCreate(savedInstanceState)
         // RUN_TASK comes from another app: never attach what is on screen to its task.
         if (fresh) captureContext(intent)
-        super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (fresh) {
             useContext = ScreenContext.text != null
@@ -185,7 +185,10 @@ class QuickActivity : ComponentActivity() {
 
     private fun captureContext(i: Intent) {
         // A double tap on the floating ball captured the screen itself, before the ball was shown again.
-        if (!i.getBooleanExtra(EXTRA_FROM_ASSIST, false) && !i.getBooleanExtra(EXTRA_SCREEN, false) && i.action != ACTION_RUN_TASK) ScreenContext.captureFromAccessibility()
+        if (!i.getBooleanExtra(EXTRA_FROM_ASSIST, false) && !i.getBooleanExtra(EXTRA_SCREEN, false) && i.action != ACTION_RUN_TASK) {
+            val s = settingsRepo.currentCached() ?: kotlinx.coroutines.runBlocking { settingsRepo.current() }
+            ScreenContext.captureFromAccessibility(s.screenBlocked, s.screenRedactionPatterns)
+        }
     }
 
     /**

@@ -692,6 +692,8 @@ SDK channel (§2) with the same client (`JsonRpcPeer`) over a different byte str
 channel running `dsh --profile sdk` (dsh-base + dsh-sdk-app; stdout belongs to JSON-RPC, the process exits when its
 stdin ends). Code: `core/remote/`; `core/engine/SdkEngine` is the interface both runtimes implement.
 
+**Trust domain**: remote mode is a separate trust domain, not a bypass of the local capability gate. The computer's dsh runs its own tools, skills, MCP servers, model route and approval chain against its own files/network; the app exposes no local capability bridge, device tools, screen/notification access, SAF roots or session modes to a remote session. The local app only carries the UI/SSH transport and may pass the local model credential over the SSH stdin channel when enabled. Local approval answers are UI policy for remote requests; audit/screen privacy/source-labeling state remains local. Anything reachable in a remote session is bounded by the remote host's dsh configuration and OS permissions, not by the phone's tools.
+
 **Connection** (`SshConnection`, Apache MINA SSHD 2.20): host / port / user from the host entry, password or private
 key (OpenSSH / PEM; Ed25519 through `net.i2p.crypto:eddsa`, ECDSA, RSA) + passphrase from `SecretStore`. Host keys are
 trust-on-first-use: the entry stores the trusted key as an OpenSSH public key line and its SHA-256 fingerprint

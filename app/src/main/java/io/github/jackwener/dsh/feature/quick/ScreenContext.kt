@@ -1,6 +1,8 @@
 package io.github.jackwener.dsh.feature.quick
 
 import android.graphics.Bitmap
+import io.github.jackwener.dsh.core.capability.ScreenOcr
+import io.github.jackwener.dsh.core.capability.ScreenPrivacy
 import io.github.jackwener.dsh.service.DshAccessibilityService
 import io.github.jackwener.dsh.service.FloatingBallService
 
@@ -17,10 +19,19 @@ object ScreenContext {
     fun fromAssist(text: String?, packageName: String?) { this.text = text; this.packageName = packageName }
 
     /** Floating ball / tile path: read via accessibility, before our panel covers the screen. */
-    fun captureFromAccessibility() {
-        val svc = DshAccessibilityService.instance ?: return run { text = null; packageName = null }
+    fun captureFromAccessibility(blocked: Set<String> = emptySet(), patterns: List<String> = emptyList()) {
+        text = null; packageName = null
+        val svc = DshAccessibilityService.instance ?: return
         runCatching { svc.snapshot() }.getOrNull()?.let {
-            if (it.packageName != null && !it.packageName.startsWith("io.github.jackwener.dsh")) { text = it.text.take(8000); packageName = it.packageName }
+            val pkg = it.packageName
+            if (pkg != null && !pkg.startsWith("io.github.jackwener.dsh")) {
+                if (ScreenPrivacy.isBlocked(pkg, blocked)) {
+                    text = null; packageName = null
+                } else {
+                    text = ScreenPrivacy.redact(it.text.take(8000), ScreenPrivacy.compile(patterns))
+                    packageName = pkg
+                }
+            }
         }
     }
 
@@ -29,11 +40,13 @@ object ScreenContext {
      * overlays, for the panel opened next with [QuickActivity.EXTRA_SCREEN]. False without the accessibility
      * service. Android 10 has no accessibility screenshot, and secure pages refuse one: the text still goes along.
      */
-    suspend fun captureScreen(): Boolean {
+    suspend fun captureScreen(blocked: Set<String> = emptySet(), patterns: List<String> = emptyList()): Boolean {
         val a11y = DshAccessibilityService.instance ?: return false
         FloatingBallService.withoutOverlays {
-            captureFromAccessibility()
-            attachShot(runCatching { a11y.capture().bitmap }.getOrNull())
+            captureFromAccessibility(blocked, patterns)
+            val bmp = if (packageName == null) null else runCatching { a11y.capture().bitmap }.getOrNull()
+            val safe = if (bmp != null && patterns.isNotEmpty()) runCatching { ScreenOcr().redact(bmp, patterns) }.getOrNull() else bmp
+            attachShot(safe)
         }
         return true
     }

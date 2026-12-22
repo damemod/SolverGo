@@ -191,11 +191,15 @@ class CapabilityHub @Inject constructor(
     suspend fun invoke(params: JsonObject, viaEngine: Boolean = false): ToolResult {
         val name = params["tool"]?.jsonPrimitive?.contentOrNull ?: return ToolResult.error("invalid_args", "missing tool")
         if (allTools[name] == null) return ToolResult.error("invalid_args", "unknown tool $name")
-        val result = dispatch(params, viaEngine)
+        val raw = dispatch(params, viaEngine)
+        val untrusted = raw.ok && ToolSources.isUntrusted(name)
+        val result = if (untrusted) raw.prependText(ToolSources.UNTRUSTED_NOTICE) else raw
         // C3：每次真实调用恰好写一条执行点记录，与审批记录共享 callId。工具名未解析出来
         // （缺 tool / 未知工具）不算一次调用，不记。
         val sessionId = params["sessionId"]?.jsonPrimitive?.contentOrNull ?: ""
         if (sessionId.isNotEmpty()) {
+            if (untrusted) runCatching { sessions.get().noteUntrustedContent(sessionId) }
+                .onFailure { if (it is CancellationException) throw it }
             val callId = params["callId"]?.jsonPrimitive?.contentOrNull
             val ruleId = ruleIdOfSession(sessionId)
             val source = when {

@@ -22,6 +22,7 @@ import io.github.jackwener.dsh.core.data.UsageEntity
 import io.github.jackwener.dsh.core.engine.EngineManager
 import io.github.jackwener.dsh.core.engine.EngineState
 import io.github.jackwener.dsh.core.model.ToolGroup
+import io.github.jackwener.dsh.core.capability.ScreenPrivacy
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.diagnostics.DiagnosticsInput
 import io.github.jackwener.dsh.core.diagnostics.DiagnosticsReport
@@ -206,6 +207,20 @@ class SettingsViewModel @Inject constructor(
     fun toggleNotificationApp(pkg: String) = viewModelScope.launch {
         val cur = settings.value.notificationBlocked
         repo.setNotificationBlocked(if (pkg in cur) cur - pkg else cur + pkg)
+    }
+    fun toggleScreenBlocked(pkg: String) = viewModelScope.launch {
+        val cur = settings.value.screenBlocked
+        repo.setScreenBlocked(if (pkg in cur) cur - pkg else cur + pkg)
+    }
+    fun addScreenRedaction(raw: String) {
+        val p = raw.trim()
+        if (!ScreenPrivacy.isValidPattern(p)) return
+        viewModelScope.launch {
+            repo.setScreenRedaction(ScreenPrivacy.normalizePatterns(settings.value.screenRedactionPatterns + p))
+        }
+    }
+    fun removeScreenRedaction(raw: String) = viewModelScope.launch {
+        repo.setScreenRedaction(ScreenPrivacy.normalizePatterns(settings.value.screenRedactionPatterns - raw))
     }
 
     // ── 复制诊断信息 ──

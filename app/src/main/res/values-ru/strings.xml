@@ -570,6 +570,16 @@
     <string name="set_more">Ещё</string>
     <string name="notification_apps">Приложения с доступом к уведомлениям (по умолчанию все)</string>
     <string name="notification_apps_desc">По умолчанию видны уведомления всех App; здесь можно исключить те, что читать не нужно</string>
+    <string name="screen_privacy">Приватность экрана</string>
+    <string name="set_privacy">Приватность и доступ</string>
+    <string name="screen_privacy_desc">Запрет доступа к экрану по приложениям и локальное скрытие данных на экране/снимках</string>
+    <string name="screen_privacy_blocked_apps">Приложения без доступа к экрану</string>
+    <string name="screen_privacy_blocked_apps_desc">Чтение, снимки и управление их экраном запрещены</string>
+    <string name="screen_privacy_patterns">Правила скрытия (регулярные выражения)</string>
+    <string name="screen_privacy_pattern_hint">например \\d{16} или [A-Z]{3}-\\d+</string>
+    <string name="screen_privacy_pattern_invalid">Недопустимое правило: не пустое, до 200 символов и не совпадает с пустой строкой</string>
+    <string name="screen_privacy_pattern_remove">Удалить</string>
+    <string name="approval_untrusted_note">В этом ходе уже читались внешние или инструментальные данные; аргументы могут зависеть от них. Проверьте перед разрешением.</string>
     <string name="keep_alive">Работа в фоне</string>
     <string name="keep_alive_device">Этот телефон: %1$s</string>
     <string name="keep_alive_desc">Многие системы завершают DSH в фоне, и автоматизация с долгими задачами прерывается. Открой по порядку настройки ниже:</string>

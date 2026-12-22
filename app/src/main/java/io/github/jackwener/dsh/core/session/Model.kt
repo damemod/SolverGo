@@ -24,6 +24,8 @@ data class PendingApproval(
     val scope: ScopeKey? = null,
     /** TTL in minutes of the offered grant (display only; the store applies the same default). */
     val scopeTtlMinutes: Int = (ScopeGrants.DEFAULT_TTL_MS / 60_000L).toInt(),
+    /** Q-27: external/tool content was read earlier in this turn; the arguments may be influenced by it. */
+    val untrusted: Boolean = false,
 )
 
 data class PendingQuestion(
@@ -164,6 +166,8 @@ data class SessionLive(
     val hostId: String? = null,
     /** Temporary live assistant deltas for the active model request (never persisted; cleared on settlement). */
     val liveDraft: LiveDraft? = null,
+    /** Q-27: untrusted external/tool content was read since the last user message in this conversation. */
+    val untrustedSinceUser: Boolean = false,
 ) {
     /** The mode can be picked only before the conversation's first message (see [modeChangeable]). */
     val modeChangeable: Boolean get() = io.github.jackwener.dsh.core.model.modeChangeable(exists, running, events.any { it.seq >= 0 })

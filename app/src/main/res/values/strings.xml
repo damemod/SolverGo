@@ -573,6 +573,16 @@
     <string name="set_more">更多</string>
     <string name="notification_apps">允许读取通知的应用（默认全部）</string>
     <string name="notification_apps_desc">默认可以读取所有 App 的通知，可在这里排除不想让它读的 App</string>
+    <string name="screen_privacy">屏幕隐私</string>
+    <string name="set_privacy">隐私与访问</string>
+    <string name="screen_privacy_desc">按应用禁止屏幕读取/操作，并用本地规则脱敏屏幕文本与截图</string>
+    <string name="screen_privacy_blocked_apps">禁止屏幕访问的应用</string>
+    <string name="screen_privacy_blocked_apps_desc">命中后屏幕读取、截图与操作都会拒绝</string>
+    <string name="screen_privacy_patterns">脱敏规则（正则表达式）</string>
+    <string name="screen_privacy_pattern_hint">例如 \\d{16} 或 [A-Z]{3}-\\d+</string>
+    <string name="screen_privacy_pattern_invalid">规则无效：需要非空、不超过 200 字符且不能匹配空串</string>
+    <string name="screen_privacy_pattern_remove">移除</string>
+    <string name="approval_untrusted_note">本轮已读取外部或工具内容，参数可能受其影响，请核对后再批准。</string>
     <string name="keep_alive">后台保活</string>
     <string name="keep_alive_device">本机：%1$s</string>
     <string name="keep_alive_desc">不少手机系统会在后台结束 DSH，导致自动化和长任务中断。逐项打开下面的设置：</string>
