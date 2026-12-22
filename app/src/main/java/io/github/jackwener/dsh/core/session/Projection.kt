@@ -624,7 +624,7 @@ object Projector {
 
     /** O(1) attachment of the transient live preview to an already projected conversation. */
     fun withLive(base: Conversation, live: LiveDraft?): Conversation {
-        val draft = live?.takeIf { it.visible && base.turns.lastOrNull()?.end == null }
+        val draft = live?.takeIf { it.visible && base.turns.lastOrNull()?.endTime == null }
         return if (base.live == draft) base else base.copy(live = draft)
     }
 
