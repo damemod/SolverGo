@@ -27,6 +27,17 @@ class ScopeGrantsTest {
         assertNull(grants.allows("s", sibling))
     }
 
+    @Test fun `an expired narrower grant does not hide a still-valid parent folder grant`() {
+        val root = "/storage/emulated/0"
+        val child = ScopeKey.derive("file_write", """{"path":"$root/Project/sub/a.txt"}""", root)
+        val parent = ScopeKey.derive("file_write", """{"path":"$root/Project/b.txt"}""", root)
+        grants.grant("s", child)
+        now += 30_000L
+        grants.grant("s", parent)
+        now += 30_001L
+        assertNotNull(grants.allows("s", child))
+    }
+
     @Test fun `writeScopes covers the granted folder and its children for write tools only`() {
         val scopes = ScopeKey.writeScopes("/storage/emulated/0/Project", "/storage/emulated/0")
         assertEquals(4, scopes.size)
