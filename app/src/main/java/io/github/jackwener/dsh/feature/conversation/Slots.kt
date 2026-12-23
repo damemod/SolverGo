@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -112,6 +113,50 @@ private fun ApprovalArguments(fullArgs: String?, expanded: Boolean, onToggle: ()
     } else Text(text, style = DshType.mono13, color = c.labelTertiary)
 }
 
+/** Fine-grained structured semantic description; clickable in plain mode to reveal raw arguments. */
+@Composable
+private fun ApprovalIntentRows(
+    intent: io.github.jackwener.dsh.core.session.ApprovalIntent,
+    clickable: Boolean,
+    onToggle: (() -> Unit)?,
+) {
+    val c = Dsh.colors
+    val mod = if (clickable && onToggle != null) Modifier.fillMaxWidth().pressable(onToggle) else Modifier.fillMaxWidth()
+    Column(mod, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        intent.fields.forEach { field ->
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(field.key.labelRes()) + "：", style = DshType.xs13m, color = c.labelSecondary)
+                Text(field.value, style = if (field.key == io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.COMMAND ||
+                    field.key == io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.PATH) DshType.mono13 else DshType.xs13,
+                    color = c.labelPrimary, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+        }
+        if (clickable) Text(stringResource(R.string.intent_expand_hint), style = DshType.tiny10, color = c.labelCaption)
+    }
+}
+
+@androidx.annotation.StringRes
+private fun io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.labelRes(): Int = when (this) {
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.ACTION -> R.string.intent_action
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.TARGET -> R.string.intent_target
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.PATH -> R.string.intent_path
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.DESTINATION -> R.string.intent_destination
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.CONTENT -> R.string.intent_content
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.COMMAND -> R.string.intent_command
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.RECIPIENT -> R.string.intent_recipient
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.PACKAGE -> R.string.intent_package
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.URL -> R.string.intent_url
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.KEY -> R.string.intent_key
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.VALUE -> R.string.intent_value
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.MODE -> R.string.intent_mode
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.QUERY -> R.string.intent_query
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.TEXT -> R.string.intent_text
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.DIRECTION -> R.string.intent_direction
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.WHEN -> R.string.intent_when
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.SCOPE -> R.string.intent_scope
+    io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.NOTE -> R.string.intent_note
+}
+
 /** dsh ApprovalCard — replaces the composer: 拒绝 / 允许一次 / 始终允许. */
 @Composable
 fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain: Boolean = false) {
@@ -127,6 +172,7 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
     val shownArgs = a.arguments?.let(InvisibleText::strip)
     val pseudo = Block.Tool("", a.callId ?: "", a.toolName, shownArgs ?: "", parseArgs(shownArgs), ToolState.Running, null, null, null, 0, null)
     val summary = ToolPresentation.summary(context, pseudo)?.let(InvisibleText::strip)
+    val intent = io.github.jackwener.dsh.core.session.ApprovalIntent.project(a.toolName, shownArgs)
     val fullArgs = remember(shownArgs) { shownArgs?.takeIf { it.isNotBlank() && it != "{}" }?.let(::prettyJson) }
     AttentionCard(stringResource(R.string.waiting_approval), answered, body = {
         Text(shownReason?.takeIf { it.isNotBlank() } ?: stringResource(R.string.approval_headline, stringResource(info.title)),
@@ -136,16 +182,20 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
             if (a.risk == Risk.dangerous) Tag(stringResource(R.string.risk_dangerous), Tone.Error)
             else if (a.risk == Risk.sensitive) Tag(stringResource(R.string.risk_sensitive), Tone.Warn)
         }
-        if (!summary.isNullOrBlank()) Text(summary, style = DshType.xs13, color = c.labelSecondary)
         if (plain) {
-            Text(stringResource(R.string.approval_plain_action, stringResource(info.title), summary.orEmpty()),
-                style = DshType.xs13, color = c.labelPrimary)
+            // 简明模式：结构化语义描述为主，默认折叠原始参数；点描述才展开。
+            if (intent.confidence) ApprovalIntentRows(intent, clickable = true, onToggle = { expanded = !expanded })
+            else Text(stringResource(R.string.intent_unparsed), style = DshType.xs13, color = c.error)
             if (a.outward) Text(stringResource(R.string.approval_plain_outward), style = DshType.xs13, color = c.error)
             if (a.risk == Risk.sensitive) Text(stringResource(R.string.approval_plain_sensitive), style = DshType.xs13, color = c.error)
+            if (expanded || !intent.confidence) ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
+        } else {
+            if (!summary.isNullOrBlank()) Text(summary, style = DshType.xs13, color = c.labelSecondary)
+            if (intent.confidence) ApprovalIntentRows(intent, clickable = false, onToggle = null)
+            ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
         }
         if (a.unrestricted) Text(stringResource(R.string.approval_unrestricted_note), style = DshType.xs13, color = c.error)
         if (a.untrusted) Text(stringResource(R.string.approval_untrusted_note), style = DshType.xs13, color = c.error)
-        ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
         // say what "始终允许" would cover here, so the grant is never a blind whole-tool switch.
         a.scope?.let { scope ->
             val label = if (scope.resource == io.github.jackwener.dsh.core.session.ScopeKey.ANY)

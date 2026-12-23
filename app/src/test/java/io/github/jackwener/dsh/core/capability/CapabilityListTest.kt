@@ -79,8 +79,9 @@ class CapabilityListTest {
          * (Risk.dangerous) as two tools so each phase gets its own approval-risk gating (faithful
          * to D's NEEDS_CONFIRM + one-shot token, richer than a single tool). Measured 42,419 chars
          * ≈ 11k tokens; keep headroom above the old 42,000 for this deliberate, security-driven
-         * addition instead of degrading the model-facing safety descriptions.
+         * addition instead of degrading the model-facing safety descriptions. Recalibrated 2026-12-23
+         * for the finality_sink capability field (same security-driven reason).
          */
-        const val TOTAL = 44_000
+        const val TOTAL = 46_000
     }
 }

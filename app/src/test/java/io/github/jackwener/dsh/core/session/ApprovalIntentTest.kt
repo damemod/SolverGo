@@ -1,0 +1,43 @@
+package io.github.jackwener.dsh.core.session
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 审批卡结构化语义映射：字段丰富度、解析失败标注与展示摘要稳定性。 */
+class ApprovalIntentTest {
+    private fun keys(tool: String, json: String) = ApprovalIntent.project(tool, json).fields.map { it.key }
+
+    @Test fun `sms_send shows recipient and body separately`() {
+        val intent = ApprovalIntent.project("sms_send", """{"to":"+8613800000000","body":"hello"}""")
+        assertTrue(intent.confidence)
+        assertEquals(listOf(ApprovalIntent.FieldKey.RECIPIENT, ApprovalIntent.FieldKey.CONTENT), intent.fields.map { it.key })
+        assertEquals("+8613800000000", intent.fields[0].value)
+    }
+
+    @Test fun `settings and file writes show key value and path content`() {
+        assertEquals(listOf(ApprovalIntent.FieldKey.KEY, ApprovalIntent.FieldKey.VALUE),
+            keys("setting_put", """{"namespace":"system","key":"wifi_on","value":"1"}"""))
+        assertEquals(listOf(ApprovalIntent.FieldKey.PATH, ApprovalIntent.FieldKey.CONTENT),
+            keys("file_write", """{"path":"/sdcard/a.txt","content":"hi"}"""))
+    }
+
+    @Test fun `screen tap shows target and mode`() {
+        assertEquals(listOf(ApprovalIntent.FieldKey.TARGET, ApprovalIntent.FieldKey.MODE),
+            keys("screen_tap", """{"node":"e12","kind":"long"}"""))
+    }
+
+    @Test fun `unknown tool lists all scalar fields instead of only the first`() {
+        val intent = ApprovalIntent.project("mcp__crm__update", """{"id":"42","stage":"won","amount":"999"}""")
+        assertTrue(intent.confidence)
+        assertEquals(3, intent.fields.size)
+    }
+
+    @Test fun `unparsable args are marked unconfident and digest is stable`() {
+        assertFalse(ApprovalIntent.project("file_write", "{broken").confidence)
+        val a = ApprovalIntent.project("sms_send", """{"to":"1","body":"x"}""")
+        val b = ApprovalIntent.project("sms_send", """{"to":"1","body":"x"}""")
+        assertEquals(a.digest(), b.digest())
+    }
+}
