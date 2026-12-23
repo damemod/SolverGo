@@ -93,7 +93,7 @@ class ApprovalAuditTest {
             Regex("""if \(sessionId in deletedIds\) return false""").containsMatchIn(src))
         // 2. AllowSession gates the persistent grant on the audit result.
         assertTrue("session grant must be gated on a successful audit write",
-            Regex("""val recorded = audit\([^\n]*\)\s*\n\s*if \(recorded\) sessionGrants""").containsMatchIn(src))
+            Regex("""val recorded = audit\([\s\S]*?\)\s*\n\s*if \(delegateNow && recorded\) sessionGrants""").containsMatchIn(src))
         // 3. Cancellation is rethrown before the generic write-failure catch logs and returns false.
         assertTrue("audit catch must rethrow CancellationException",
             Regex("""if \(t is kotlinx\.coroutines\.CancellationException\) throw t""").containsMatchIn(src))
@@ -168,6 +168,23 @@ class ApprovalAuditTest {
             callId = "c-d", argsDigest = "0123456789abcdef",
         )
         assertEquals("0123456789abcdef", str(r, "argsDigest"))
+        assertNull(str(r, "arguments"))
+    }
+
+    @Test fun `displayed intent digest and effect contract fields are recorded when present`() {
+        val r = ApprovalAudit.record(
+            tool = "setting_put", scope = ApprovalAudit.SCOPE_CARD,
+            result = ApprovalAudit.RESULT_ALLOWED_ONCE, preset = "danger-full-access",
+            callId = "c-d", argsDigest = "args-digest", displayedIntentDigest = "intent-digest",
+            bindingMethod = "intent-projection+argsDigest", finalitySink = true, channel = "shell",
+            effectCode = "setting_ignored_by_rom",
+        )
+        assertEquals("intent-digest", str(r, "displayedIntentDigest"))
+        assertEquals("args-digest", str(r, "argsDigest"))
+        assertEquals("intent-projection+argsDigest", str(r, "bindingMethod"))
+        assertEquals(true, r["finalitySink"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals("shell", str(r, "channel"))
+        assertEquals("setting_ignored_by_rom", str(r, "effectCode"))
         assertNull(str(r, "arguments"))
     }
 

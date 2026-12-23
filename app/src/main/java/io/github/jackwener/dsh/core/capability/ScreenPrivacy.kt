@@ -28,6 +28,10 @@ object ScreenPrivacy {
 
     fun compile(raw: Collection<String>): List<Regex> = normalizePatterns(raw).map { Regex(it) }
 
+    /** Global rules plus the rules configured for [pkg]; the foreground app is the only app they narrow to. */
+    fun effectivePatterns(global: List<String>, byApp: Map<String, List<String>>, pkg: String?): List<String> =
+        (global + pkg?.let { byApp[it] }.orEmpty()).distinct()
+
     fun isBlocked(pkg: String?, blocked: Set<String>): Boolean =
         !pkg.isNullOrBlank() && pkg in blocked
 
@@ -41,6 +45,7 @@ object ScreenPrivacy {
         fun JsonObject.str(k: String): String? = (this[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
         val named = listOfNotNull(
             args.str("package"),
+            args.str("app"),
             (args["args"] as? JsonObject)?.str("package"),
             foreground,
         )

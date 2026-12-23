@@ -40,6 +40,7 @@ import io.github.jackwener.dsh.core.capability.ScreenTarget
 import io.github.jackwener.dsh.core.capability.StableIds
 import io.github.jackwener.dsh.core.capability.TextInput
 import io.github.jackwener.dsh.core.capability.Tool
+import io.github.jackwener.dsh.core.capability.ToolChannel
 import io.github.jackwener.dsh.core.capability.ToolDescriptor
 import io.github.jackwener.dsh.core.capability.ToolResult
 import io.github.jackwener.dsh.core.capability.ToolSet
@@ -150,7 +151,8 @@ class ScreenTools @Inject constructor(
         if (bmp == null) { v.ocr = emptyList(); return if (force) "\n(text recognition unavailable: no screenshot of this screen)" else "" }
         if (isBlank(bmp)) { v.ocr = emptyList(); return if (force) "\n(text recognition skipped: the page is protected)" else "" }
         val lines = runCatching { ocr.read(bmp) }.getOrElse { v.ocr = emptyList(); return "\n(text recognition failed: ${it.message})" }
-        val safe = ScreenPrivacy.redactLines(lines, settings.current().screenRedactionPatterns)
+        val st = settings.current()
+        val safe = ScreenPrivacy.redactLines(lines, ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, f.packageName))
         v.ocr = safe
         if (safe.isEmpty()) return "\n-- text recognized from the screenshot: none --"
         return "\n-- text recognized from the screenshot (tap with node \"t<n>\") --\n" + ScreenOcr.render(safe)
@@ -365,7 +367,7 @@ class ScreenTools @Inject constructor(
         Tool(name, ToolGroup.Screen, risk, needsUnlock, description, {
             schema()
             screen()
-        }) {
+        }, channel = ToolChannel.SCREEN) {
         abstract suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult
 
         override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
@@ -382,7 +384,7 @@ class ScreenTools @Inject constructor(
             }
             val r = run(args, call, t)
             val result = t.note?.let { r.prependText(it) } ?: r
-            return ScreenPrivacy.redactResult(result, privacy.screenRedactionPatterns)
+            return ScreenPrivacy.redactResult(result, ScreenPrivacy.effectivePatterns(privacy.screenRedactionPatterns, privacy.screenRedactionByApp, pkg))
         }
     }
 
@@ -421,7 +423,8 @@ class ScreenTools @Inject constructor(
                     if (Build.VERSION.SDK_INT < 34 && interactive && isBlank(b)) return protectedScreen(call, t, name)
                     b
                 }
-                val privacyPatterns = settings.current().screenRedactionPatterns
+                val st = settings.current()
+                val privacyPatterns = ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, packageOf(d))
                 val safe = if (privacyPatterns.isEmpty()) bmp else ocr.redact(bmp, privacyPatterns)
                     ?: return ToolResult.error("screen_redaction_failed",
                         "Screenshot text recognition failed, so the user's screen redaction rules could not be applied; nothing was captured.")
@@ -680,13 +683,18 @@ class ScreenTools @Inject constructor(
                 string("reason", "What the user should do, in the user's language (shown to them), e.g. \"请登录你的淘宝账号\"", required = true)
                 string("kind", "Kind of step", required = true, enum = KINDS.split(", "))
                 screen()
-            }, timeoutMs = ToolDescriptor.UNLOCK_TIMEOUT_MS) {
+            }, timeoutMs = ToolDescriptor.UNLOCK_TIMEOUT_MS, channel = ToolChannel.SCREEN) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult =
                 takeover(call, agent.target(call.sessionId, args.str("screen")), name, args.reqStr("reason"), args.str("kind") ?: "other")
         },
     )
 
     private fun JsonObject.only(vararg keys: String) = JsonObject(filter { it.key in keys })
+
+    /** Foreground package of [displayId] for per-app redaction rules; null when unknown. */
+    private suspend fun packageOf(displayId: Int): String? =
+        runCatching { DshAccessibilityService.instance?.snapshot(displayId)?.packageName }.getOrNull()
+            ?: runCatching { agent.tasks().firstOrNull { it.displayId == displayId }?.packageName }.getOrNull()
 
     /** Enter/Search in the focused field: accessibility IME action, DSH keyboard, then Shizuku keyevent. Returns how, or null. */
     private suspend fun pressEnter(search: Boolean, d: Int, r: Read?): String? {

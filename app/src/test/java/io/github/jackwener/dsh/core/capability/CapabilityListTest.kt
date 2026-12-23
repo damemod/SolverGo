@@ -81,7 +81,9 @@ class CapabilityListTest {
          * ≈ 11k tokens; keep headroom above the old 42,000 for this deliberate, security-driven
          * addition instead of degrading the model-facing safety descriptions. Recalibrated 2026-12-23
          * for the finality_sink capability field and the structured adb_op catalog (same security-driven reason).
+         * Recalibrated 2026-12-23 for the C6 execution contract (channel/preflight_verifiable/preflight/postflight);
+         * measured 50,892 chars after the contract fields.
          */
-        const val TOTAL = 48_000
+        const val TOTAL = 52_000
     }
 }

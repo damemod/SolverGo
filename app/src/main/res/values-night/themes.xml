@@ -2,4 +2,10 @@
     <style name="Theme.Dsh" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#FF151517</item>
     </style>
+    <style name="Theme.Dsh.Quick" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
 </resources>

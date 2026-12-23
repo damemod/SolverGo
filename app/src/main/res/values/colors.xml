@@ -1,1 +1,5 @@
-<resources><color name="launcher_bg">#FF4176E6</color></resources>
+<resources>
+    <color name="launcher_bg">#FF4176E6</color>
+    <!-- Splash follows the app's theme; the night variant is dark so launching at night is not a blue flash. -->
+    <color name="splash_bg">#FF4176E6</color>
+</resources>

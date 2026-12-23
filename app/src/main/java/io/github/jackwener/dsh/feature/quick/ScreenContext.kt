@@ -19,7 +19,8 @@ object ScreenContext {
     fun fromAssist(text: String?, packageName: String?) { this.text = text; this.packageName = packageName }
 
     /** Floating ball / tile path: read via accessibility, before our panel covers the screen. */
-    fun captureFromAccessibility(blocked: Set<String> = emptySet(), patterns: List<String> = emptyList()) {
+    fun captureFromAccessibility(blocked: Set<String> = emptySet(), patterns: List<String> = emptyList(),
+                                 patternsByApp: Map<String, List<String>> = emptyMap()) {
         text = null; packageName = null
         val svc = DshAccessibilityService.instance ?: return
         runCatching { svc.snapshot() }.getOrNull()?.let {
@@ -28,7 +29,8 @@ object ScreenContext {
                 if (ScreenPrivacy.isBlocked(pkg, blocked)) {
                     text = null; packageName = null
                 } else {
-                    text = ScreenPrivacy.redact(it.text.take(8000), ScreenPrivacy.compile(patterns))
+                    text = ScreenPrivacy.redact(it.text.take(8000),
+                        ScreenPrivacy.compile(ScreenPrivacy.effectivePatterns(patterns, patternsByApp, pkg)))
                     packageName = pkg
                 }
             }
@@ -40,12 +42,14 @@ object ScreenContext {
      * overlays, for the panel opened next with [QuickActivity.EXTRA_SCREEN]. False without the accessibility
      * service. Android 10 has no accessibility screenshot, and secure pages refuse one: the text still goes along.
      */
-    suspend fun captureScreen(blocked: Set<String> = emptySet(), patterns: List<String> = emptyList()): Boolean {
+    suspend fun captureScreen(blocked: Set<String> = emptySet(), patterns: List<String> = emptyList(),
+                              patternsByApp: Map<String, List<String>> = emptyMap()): Boolean {
         val a11y = DshAccessibilityService.instance ?: return false
         FloatingBallService.withoutOverlays {
-            captureFromAccessibility(blocked, patterns)
+            captureFromAccessibility(blocked, patterns, patternsByApp)
             val bmp = if (packageName == null) null else runCatching { a11y.capture().bitmap }.getOrNull()
-            val safe = if (bmp != null && patterns.isNotEmpty()) runCatching { ScreenOcr().redact(bmp, patterns) }.getOrNull() else bmp
+            val effective = ScreenPrivacy.effectivePatterns(patterns, patternsByApp, packageName)
+            val safe = if (bmp != null && effective.isNotEmpty()) runCatching { ScreenOcr().redact(bmp, effective) }.getOrNull() else bmp
             attachShot(safe)
         }
         return true

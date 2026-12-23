@@ -17,13 +17,38 @@ class ApprovalEligibilityTest {
         assertFalse(ApprovalEligibility.requiresOnce("screen_scroll", """{"direction":"down"}"""))
         assertFalse(ApprovalEligibility.requiresOnce("adb_op", """{"op":"GETPROP","args":{"name":"x"}}"""))
         assertFalse(ApprovalEligibility.requiresOnce("adb_op", """{"op":"SETTINGS_GET","args":{"namespace":"system","key":"wifi_on"}}"""))
-        assertFalse(ApprovalEligibility.requiresOnce("screen_tap", null))
-        assertFalse(ApprovalEligibility.requiresOnce("screen_tap", "not-json"))
+        assertTrue("unparseable screen args must fail closed", ApprovalEligibility.requiresOnce("screen_tap", null))
+        assertTrue("unparseable screen args must fail closed", ApprovalEligibility.requiresOnce("screen_tap", "not-json"))
+        assertTrue("unknown adb_op op must fail closed", ApprovalEligibility.requiresOnce("adb_op", """{"op":"NOPE"}"""))
     }
 
     @Test fun `high impact adb_op operations require once`() {
         assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"SETTINGS_PUT","args":{"namespace":"system","key":"wifi_on","value":"1"}}"""))
         assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"AM_FORCE_STOP","args":{"package":"com.example.app"}}"""))
         assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"APP_OPS_SET","args":{"package":"com.example.app","mode":"ignore"}}"""))
+    }
+
+    @Test fun `adb_op op is normalized case-insensitively like CommandCatalog`() {
+        // CommandCatalog.op uppercases the name, so a lowercase op must not bypass the once-only gate.
+        assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"settings_put","args":{"namespace":"system","key":"k","value":"1"}}"""))
+        assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"am_force_stop","args":{"package":"com.example.app"}}"""))
+    }
+
+    @Test fun `delegation is refused for untrusted turns, bad semantics and unverifiable tools`() {
+        val args = """{"path":"/sdcard/a.txt","content":"hi"}"""
+        assertTrue(ApprovalEligibility.canDelegate("file_write", args, io.github.jackwener.dsh.core.model.Risk.write,
+            finalitySink = true, unrestricted = false, untrusted = false, semanticOk = true, preflightVerifiable = true))
+        assertFalse("untrusted content read this turn must block a persistent grant",
+            ApprovalEligibility.canDelegate("file_write", args, io.github.jackwener.dsh.core.model.Risk.write,
+                finalitySink = true, unrestricted = false, untrusted = true, semanticOk = true, preflightVerifiable = true))
+        assertFalse("an unprojectable card must not become a session grant",
+            ApprovalEligibility.canDelegate("file_write", args, io.github.jackwener.dsh.core.model.Risk.write,
+                finalitySink = true, unrestricted = false, untrusted = false, semanticOk = false, preflightVerifiable = true))
+        assertFalse("a tool without a read interface must not become a session grant",
+            ApprovalEligibility.canDelegate("file_write", args, io.github.jackwener.dsh.core.model.Risk.write,
+                finalitySink = true, unrestricted = false, untrusted = false, semanticOk = true, preflightVerifiable = false))
+        assertFalse("finality_sink=false cannot be delegated",
+            ApprovalEligibility.canDelegate("file_write", args, io.github.jackwener.dsh.core.model.Risk.write,
+                finalitySink = false, unrestricted = false, untrusted = false, semanticOk = true, preflightVerifiable = true))
     }
 }

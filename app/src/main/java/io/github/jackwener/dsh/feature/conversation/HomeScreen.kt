@@ -331,6 +331,8 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
         live.question != null -> QuestionCard(live.question, onSubmit = { vm.answer(live.question, it) }, onSkip = { vm.skipQuestion(live.question) })
         else -> Composer(
             composer, live.running, live.preset, vm::setPreset, model.choice, settings.providers,
+            fullCapability = live.fullCapabilityOverride, defaultFullCapability = settings.defaultFullCapability,
+            onFullCapability = vm::setFullCapability,
             engineProviders = engineProviders, onRefreshModels = vm::refreshEngineModels,
             effort = model.effort, onModel = vm::setModel, onEffort = vm::setEffort, contextTokens = conv.contextTokens,
             onSend = { voice.cancel(); send() },

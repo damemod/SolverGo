@@ -14,6 +14,7 @@ import io.github.jackwener.dsh.core.capability.Card
 import io.github.jackwener.dsh.core.capability.CardAction
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.capability.InvalidArgsException
+import io.github.jackwener.dsh.core.capability.ReadQuery
 import io.github.jackwener.dsh.core.capability.Tool
 import io.github.jackwener.dsh.core.capability.ToolResult
 import io.github.jackwener.dsh.core.capability.ToolSet
@@ -99,7 +100,7 @@ class AppTools @Inject constructor(
             string("package", "Package name", required = true)
             string("activity", "Fully-qualified exported activity (optional)")
             string(SCREEN, SCREEN_DESC, enum = listOf("agent", "main"))
-        }) {
+        }, preflight = listOf(ReadQuery("package_installed", mapOf("package" to "package")))) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
                 val p = args.reqStr("package")
                 val intent = args.str("activity")?.let { a -> Intent().setComponent(ComponentName(p, if (a.startsWith(".")) p + a else a)) }

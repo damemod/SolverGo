@@ -260,6 +260,10 @@ fun Composer(
     model: ModelChoice,
     /** Third-party providers; their enabled models are listed under the provider's name. */
     providers: List<ProviderConfig>,
+    /** Per-conversation full capability override (null = follow [defaultFullCapability]); runtime only. */
+    fullCapability: Boolean? = null,
+    defaultFullCapability: Boolean = false,
+    onFullCapability: (Boolean?) -> Unit = {},
     /**
      * Models the engine's own directory lists and the app has no provider entry for (a plugin's adapters,
      * `android/models/list`): one read-only section each, after the app's providers. The app keeps no list of
@@ -322,6 +326,7 @@ fun Composer(
     androidx.compose.runtime.LaunchedEffect(modelOpen) { if (modelOpen) onRefreshModels() }
     var modeOpen by remember { mutableStateOf(false) }
     var confirmFull by remember { mutableStateOf(false) }
+    var confirmFullCapability by remember { mutableStateOf(false) }
     val settled = rememberSettled()
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -333,7 +338,7 @@ fun Composer(
     androidx.compose.runtime.LaunchedEffect(state.editing) { if (state.editing != null) voice?.cancel() }
     androidx.compose.runtime.DisposableEffect(voice) { onDispose { voice?.cancel() } }
     // A preset change from elsewhere (session switch, approval) drops any half-finished choice.
-    androidx.compose.runtime.LaunchedEffect(preset) { presetOpen = false; confirmFull = false }
+    androidx.compose.runtime.LaunchedEffect(preset) { presetOpen = false; confirmFull = false; confirmFullCapability = false }
 
     val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_IMAGES)) { uris ->
         scope.launch { addImages(context, state, uris) }
@@ -479,7 +484,8 @@ fun Composer(
                 // Full access is marked by the warn tone; on narrow screens every mode is icon-only.
                 val full = preset == PermissionPreset.Full
                 Chip(PresetUi.icon(preset), if (narrow) null else stringResource(PresetUi.label(preset)), { if (settled()) presetOpen = true },
-                    description = stringResource(R.string.permission_chip_desc, stringResource(PresetUi.label(preset))),
+                    description = stringResource(R.string.permission_chip_desc, stringResource(PresetUi.label(preset))) +
+                        if (fullCapability ?: defaultFullCapability) " · " + stringResource(R.string.full_capability) else "",
                     tint = if (full) c.warnLabel else c.labelSecondary, background = if (full) c.warnTertiary else Color.Transparent)
                 DMenu(presetOpen, { presetOpen = false }) {
                     PermissionPreset.entries.forEach { p ->
@@ -488,6 +494,16 @@ fun Composer(
                             if (p == PermissionPreset.Full && preset != PermissionPreset.Full) confirmFull = true else onPreset(p)
                         }, PresetUi.icon(p), stringResource(PresetUi.desc(p)), selected = p == preset)
                     }
+                    MenuDivider()
+                    MenuSectionTitle(stringResource(R.string.full_capability))
+                    MenuItem(stringResource(R.string.full_capability_inherit, stringResource(if (defaultFullCapability) R.string.on else R.string.off)),
+                        { presetOpen = false; onFullCapability(null) }, null, selected = fullCapability == null)
+                    MenuItem(stringResource(R.string.full_capability_on), {
+                        presetOpen = false
+                        if (fullCapability != true) confirmFullCapability = true
+                    }, R.drawable.dsw_perm_full_access, stringResource(R.string.full_capability_desc), selected = fullCapability == true)
+                    MenuItem(stringResource(R.string.full_capability_off), { presetOpen = false; onFullCapability(false) },
+                        null, selected = fullCapability == false)
                 }
             }
             if (showChips && mode != null) ModeChip(mode, modes, modeLocked, narrow, onMode, onManageModes, modeOpen, { modeOpen = it }, settled)
@@ -606,6 +622,12 @@ fun Composer(
         stringResource(R.string.full_confirm_title), stringResource(R.string.full_confirm_body), stringResource(R.string.full_confirm_check),
         stringResource(R.string.full_confirm_ok), stringResource(R.string.cancel),
         onConfirm = { confirmFull = false; onPreset(PermissionPreset.Full) }, onDismiss = { confirmFull = false },
+    )
+    if (confirmFullCapability) RiskConfirmDialog(
+        stringResource(R.string.full_capability_confirm_title), stringResource(R.string.full_capability_confirm_body),
+        stringResource(R.string.full_capability_confirm_check), stringResource(R.string.full_capability_confirm_ok),
+        stringResource(R.string.cancel),
+        onConfirm = { confirmFullCapability = false; onFullCapability(true) }, onDismiss = { confirmFullCapability = false },
     )
 }
 

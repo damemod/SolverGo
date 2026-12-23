@@ -183,7 +183,7 @@ class SettingsViewModel @Inject constructor(
     fun setBusySend(b: BusySend) = viewModelScope.launch { repo.setBusySend(b) }
     fun setPlainApprovals(on: Boolean) = viewModelScope.launch { repo.setPlainApprovals(on) }
     fun setDualLlmIsolation(on: Boolean) = viewModelScope.launch { repo.setDualLlmIsolation(on) }
-    fun setUnrestrictedTools(on: Boolean) = viewModelScope.launch { repo.setUnrestrictedTools(on) }
+    fun setDefaultFullCapability(on: Boolean) = viewModelScope.launch { repo.setDefaultFullCapability(on) }
     fun setQuarantineModel(provider: String?, model: String?) = viewModelScope.launch { repo.setQuarantineModel(provider, model) }
     fun setQuarantineEffort(level: String?) = viewModelScope.launch { repo.setQuarantineEffort(level) }
     fun setDefaultPreset(p: PermissionPreset) = viewModelScope.launch { repo.setDefaultPreset(p) }
@@ -226,6 +226,17 @@ class SettingsViewModel @Inject constructor(
     }
     fun removeScreenRedaction(raw: String) = viewModelScope.launch {
         repo.setScreenRedaction(ScreenPrivacy.normalizePatterns(settings.value.screenRedactionPatterns - raw))
+    }
+    fun addScreenRedactionForApp(pkg: String, raw: String) {
+        val p = raw.trim()
+        if (!ScreenPrivacy.isValidPattern(p)) return
+        viewModelScope.launch {
+            val cur = settings.value.screenRedactionByApp[pkg].orEmpty()
+            repo.setScreenRedactionForApp(pkg, cur + p)
+        }
+    }
+    fun removeScreenRedactionForApp(pkg: String, raw: String) = viewModelScope.launch {
+        repo.setScreenRedactionForApp(pkg, settings.value.screenRedactionByApp[pkg].orEmpty() - raw)
     }
 
     // ── 复制诊断信息 ──

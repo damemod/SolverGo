@@ -66,10 +66,8 @@ sealed interface Route
 @Serializable data object AppNotesRoute : Route
 /** App 经验 → one app's notes. */
 @Serializable data class AppNotesGroupRoute(val pkg: String) : Route
-/** 手机权限 → 通知读取范围. */
-@Serializable data object NotifAppsRoute : Route
-/** 手机权限 → 屏幕隐私（按应用禁用 + 脱敏规则）. */
-@Serializable data object ScreenPrivacyRoute : Route
+/** 分应用隐私 → one app's policy. */
+@Serializable data class AppPrivacyDetailRoute(val pkg: String) : Route
 
 /** 设置 at [section] (a SettingsSection name; blank / unknown = the index). */
 fun settingsRoute(section: String?): Route = SettingsSection.of(section)?.let { SectionRoute(it) } ?: SettingsRoute

@@ -39,4 +39,13 @@ class ApprovalBindingsTest {
         bindings.expect("s", "c2", "file_write", "abc", 1, now)
         assertTrue(bindings.verify("s", "c2", "file_write", "def", 1, now, requireBinding = true) != null)
     }
+
+    @Test fun `consent binding is kept with the one-shot approval`() {
+        val intent = ApprovalIntent.project("sms_send", """{"to":"+8613800000000","body":"hello"}""")
+        val consent = ApprovalIntent.binding(intent, "digest-1", now)
+        bindings.expect("s", "c", "sms_send", "digest-1", 1, now, consent)
+        assertNull(bindings.verify("s", "c", "sms_send", "digest-1", 1, now, requireBinding = true))
+        assertTrue("binding must still be one-shot", bindings.verify("s", "c", "sms_send", "digest-1", 1, now, requireBinding = true) != null)
+        assertTrue(consent.displayedIntentDigest == intent.digest() && consent.dispatchedArgsDigest == "digest-1")
+    }
 }

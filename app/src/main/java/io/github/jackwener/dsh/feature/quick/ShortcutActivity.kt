@@ -7,8 +7,13 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import io.github.jackwener.dsh.MainActivity
 import io.github.jackwener.dsh.R
+import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.platform.ActivityStarts
 import io.github.jackwener.dsh.service.DshAccessibilityService
 import kotlinx.coroutines.launch
@@ -34,7 +39,9 @@ class ShortcutActivity : Activity() {
                 Toast.makeText(app, R.string.ball_screen_needs_a11y, Toast.LENGTH_SHORT).show()
                 startDirect(Intent(this, QuickActivity::class.java))
             } else ProcessLifecycleOwner.get().lifecycleScope.launch {
-                if (ScreenContext.captureScreen()) ActivityStarts.start(app, Intent(app, QuickActivity::class.java).putExtra(QuickActivity.EXTRA_SCREEN, true))
+                val s = EntryPointAccessors.fromApplication(app, ShortcutSettingsEntryPoint::class.java).settingsRepo().current()
+                if (ScreenContext.captureScreen(s.screenBlocked, s.screenRedactionPatterns, s.screenRedactionByApp))
+                    ActivityStarts.start(app, Intent(app, QuickActivity::class.java).putExtra(QuickActivity.EXTRA_SCREEN, true))
                 else {
                     Toast.makeText(app, R.string.ball_screen_needs_a11y, Toast.LENGTH_SHORT).show()
                     ActivityStarts.start(app, Intent(app, QuickActivity::class.java))
@@ -60,4 +67,10 @@ class ShortcutActivity : Activity() {
         /** Action → android:shortcutId in res/xml/shortcuts.xml. */
         val SHORTCUT_IDS = mapOf(ACTION_NEW to "new_session", ACTION_VOICE to "voice_task", ACTION_SCREEN to "send_screen")
     }
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface ShortcutSettingsEntryPoint {
+    fun settingsRepo(): SettingsRepository
 }

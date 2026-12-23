@@ -1,6 +1,7 @@
 package io.github.jackwener.dsh.core.data
 
 import io.github.jackwener.dsh.core.engine.EngineRuntimeEnv
+import io.github.jackwener.dsh.core.capability.ScreenPrivacy
 import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -77,6 +78,8 @@ data class Settings(
     val screenBlocked: Set<String> = emptySet(),
     /** D-1: user-editable local regexes redacted from model-facing screen text and screenshots. */
     val screenRedactionPatterns: List<String> = emptyList(),
+    /** D-1 per-app redaction rules; applied on top of the global [screenRedactionPatterns]. */
+    val screenRedactionByApp: Map<String, List<String>> = emptyMap(),
     /** SAF 白名单根（系统 tree URI + 映射后的规范路径）；空 = 未向任何共享存储目录授权。 */
     val safRoots: List<io.github.jackwener.dsh.core.capability.tools.SafRoot> = emptyList(),
     val floatingBall: Boolean = false,
@@ -93,8 +96,8 @@ data class Settings(
     val autoTranslateThinking: Boolean = false,
     /** Q-27②: optional Dual-LLM isolation of untrusted tool results (default off, user opt-in). */
     val dualLlmIsolation: Boolean = false,
-    /** 知情开启不受限工具（bash/adb_shell/termux_run）：默认关，逐次弹卡；开启后按权限档执行。 */
-    val unrestrictedTools: Boolean = false,
+    /** Global default for the free-form shell/ADB/Termux "full capability" policy; a conversation can override it. */
+    val defaultFullCapability: Boolean = false,
     /** Q-27②: quarantined model route; null/null = the engine's default model. */
     val quarantineProvider: String? = null,
     val quarantineModel: String? = null,
@@ -189,8 +192,12 @@ private val providerList = ListSerializer(ProviderConfig.serializer())
 private val modeList = ListSerializer(SessionMode.serializer())
 private val mcpList = ListSerializer(McpServer.serializer())
 private val choiceMap = MapSerializer(String.serializer(), String.serializer())
+private val patternMap = MapSerializer(String.serializer(), ListSerializer(String.serializer()))
 private val catalogMap = MapSerializer(String.serializer(), ModelReasoning.serializer())
 private val priceMap = MapSerializer(String.serializer(), ModelPrice.serializer())
+
+private fun decodePatternMap(raw: String?): Map<String, List<String>> =
+    raw?.let { runCatching { json.decodeFromString(patternMap, it) }.getOrNull() } ?: emptyMap()
 private val safRootList = ListSerializer(io.github.jackwener.dsh.core.capability.tools.SafRoot.serializer())
 
 @Singleton
@@ -205,6 +212,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val notifBlocked = stringSetPreferencesKey("notif_blocked")
         val screenBlocked = stringSetPreferencesKey("screen_blocked")
         val screenRedact = stringSetPreferencesKey("screen_redact")
+        val screenRedactByApp = stringPreferencesKey("screen_redaction_by_app_json")
         val safRoots = stringPreferencesKey("saf_roots_json")
         val ball = booleanPreferencesKey("floating_ball")
         val ballStatus = booleanPreferencesKey("ball_status")
@@ -216,7 +224,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val plainApprovals = booleanPreferencesKey("plain_approvals")
         val autoTranslateThinking = booleanPreferencesKey("auto_translate_thinking")
         val dualLlmIsolation = booleanPreferencesKey("dual_llm_isolation")
-        val unrestrictedTools = booleanPreferencesKey("unrestricted_tools")
+        val defaultFullCapability = booleanPreferencesKey("default_full_capability")
         val quarantineProvider = stringPreferencesKey("quarantine_provider")
         val quarantineModel = stringPreferencesKey("quarantine_model")
         val quarantineEffort = stringPreferencesKey("quarantine_effort")
@@ -273,6 +281,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         notificationBlocked = this[K.notifBlocked] ?: emptySet(),
         screenBlocked = this[K.screenBlocked] ?: emptySet(),
         screenRedactionPatterns = (this[K.screenRedact] ?: emptySet()).sorted(),
+        screenRedactionByApp = decodePatternMap(this[K.screenRedactByApp]),
         safRoots = this[K.safRoots]?.let { runCatching { json.decodeFromString(safRootList, it) }.getOrNull() } ?: emptyList(),
         floatingBall = this[K.ball] ?: false,
         ballStatus = this[K.ballStatus] ?: true,
@@ -284,7 +293,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         plainApprovals = this[K.plainApprovals] ?: false,
         autoTranslateThinking = this[K.autoTranslateThinking] ?: false,
         dualLlmIsolation = this[K.dualLlmIsolation] ?: false,
-        unrestrictedTools = this[K.unrestrictedTools] ?: false,
+        defaultFullCapability = this[K.defaultFullCapability] ?: false,
         quarantineProvider = this[K.quarantineProvider],
         quarantineModel = this[K.quarantineModel],
         quarantineEffort = this[K.quarantineEffort],
@@ -363,6 +372,13 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setNotificationBlocked(apps: Set<String>) = context.store.edit { it[K.notifBlocked] = apps }
     suspend fun setScreenBlocked(apps: Set<String>) = context.store.edit { it[K.screenBlocked] = apps }
     suspend fun setScreenRedaction(patterns: Collection<String>) = context.store.edit { it[K.screenRedact] = patterns.toSet() }
+    /** Per-app redaction rules; an empty list removes the app's entry. */
+    suspend fun setScreenRedactionForApp(pkg: String, patterns: Collection<String>) = context.store.edit { prefs ->
+        val cur = decodePatternMap(prefs[K.screenRedactByApp]).toMutableMap()
+        val normalized = ScreenPrivacy.normalizePatterns(patterns)
+        if (normalized.isEmpty()) cur.remove(pkg) else cur[pkg] = normalized
+        prefs[K.screenRedactByApp] = json.encodeToString(patternMap, cur)
+    }
     /** SAF 白名单根：整表替换（注册表是唯一写者，见 SafRoots.grant / revoke）。 */
     suspend fun setSafRoots(roots: Collection<io.github.jackwener.dsh.core.capability.tools.SafRoot>) = context.store.edit {
         it[K.safRoots] = json.encodeToString(safRootList, roots.toList())
@@ -378,7 +394,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setPlainApprovals(on: Boolean) = context.store.edit { it[K.plainApprovals] = on }
     suspend fun setAutoTranslateThinking(on: Boolean) = context.store.edit { it[K.autoTranslateThinking] = on }
     suspend fun setDualLlmIsolation(on: Boolean) = context.store.edit { it[K.dualLlmIsolation] = on }
-    suspend fun setUnrestrictedTools(on: Boolean) = context.store.edit { it[K.unrestrictedTools] = on }
+    suspend fun setDefaultFullCapability(on: Boolean) = context.store.edit { it[K.defaultFullCapability] = on }
     suspend fun setQuarantineModel(provider: String?, model: String?) = context.store.edit {
         if (provider == null || model == null) { it.remove(K.quarantineProvider); it.remove(K.quarantineModel); it.remove(K.quarantineEffort) }
         else { it[K.quarantineProvider] = provider; it[K.quarantineModel] = model }

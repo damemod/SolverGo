@@ -642,6 +642,15 @@ interface ToolDescriptor {
   needsUnlock: boolean
   timeoutMs: number       // the tool's time budget (§3.1); default 300000, 900000 for needsUnlock tools
   finality_sink: boolean  // false for free-form shell tools: never backs AllowSession or unattended whitelists
+  channel: "app" | "screen" | "shell" | "file" | "browser" | "network" | "rule"
+  preflight_verifiable: boolean // false when no deterministic read interface can check the call's premise
+  preflight: ReadQuery[]  // declarative reads run by CapabilityHub before the tool body
+  postflight: ReadQuery | null // readback after a successful body; mismatch is recorded, never auto-retried
+}
+interface ReadQuery {
+  probe: "setting" | "package_installed"
+  params: Record<string, string> // probe parameter → call argument name, or "=literal"
+  expect_arg?: string    // call argument key whose value the post-flight readback must equal
 }
 interface ToolResult {
   ok: boolean
@@ -663,6 +672,24 @@ The app is authoritative for: which groups are enabled, runtime permissions, loc
 `ApprovalEligibility.requiresOnce` excludes bare-coordinate `screen_*` calls (`x`, `y`, `x1`, `y1`, `x2`, `y2`)
 and high-impact `adb_op` operations from preset auto-allow, approval-unit merging and `AllowSession` /
 session grants, so each such call is decided once.
+
+Pre/post-flight contract (C6): `CapabilityHub.dispatch` runs `preflight` queries before the tool body and
+`postflight` after a successful body. A probe that cannot run returns `preflight_failed`; a successful probe
+that disproves the premise returns `premise_changed`; both refuse the call without retrying. A post-flight
+readback that differs from the requested value is recorded in the execution audit as `effect_unverified`
+(or `setting_ignored_by_rom` for `setting` probes) and appended to the model-facing result; the app never
+retries it. `preflight_verifiable=false` is shown on the approval card as "cannot pre-verify"; non-read
+tools without a read interface cannot back a session grant. The free-form shell channels keep their
+informed "full capability" policy: a global default plus a per-conversation override (follow default /
+on / off, runtime-only, resets to the global default on restart; the preset decides only while it is
+effectively on), while never being delegable.
+
+Approval display and execution share one semantic projection (`ApprovalIntent`): the card renders the same
+fields whose digest is recorded as `displayedIntentDigest`, paired by `callId` with the engine's
+`argsDigest` (`dispatchedArgsDigest`). Unparseable arguments fail closed to the raw arguments with a
+"could not parse semantics" note; truncated or folded arguments are labelled as not fully shown.
+After untrusted content was read in the current turn (`untrustedSinceUser`), no `AllowSession` / session
+grant or card merge is offered; the call still follows the normal preset/card path.
 
 ### 3.1 Timeouts and cancellation
 

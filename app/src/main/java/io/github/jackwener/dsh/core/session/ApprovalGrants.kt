@@ -11,7 +11,14 @@ import java.util.concurrent.ConcurrentHashMap
  *  - 有绑定而摘要/工具名/generation 不符 → 拒绝（fail-closed），错误码 `approval_mismatch`；
  *    [requireBinding] 为真时**无绑定也拒绝**（非 read 能力调用，零信任：不信任引擎侧自决放行）。
  */
-data class ApprovedCall(val tool: String, val digest: String, val generation: Int, val at: Long)
+data class ApprovedCall(
+    val tool: String,
+    val digest: String,
+    val generation: Int,
+    val at: Long,
+    /** What the card displayed and the args digest the engine will execute (same callId in the audit). */
+    val consent: ApprovalIntent.ConsentBinding? = null,
+)
 
 class ApprovalBindings(private val ttlMs: Long = 10 * 60_000L, private val max: Int = 512) {
     private val map = ConcurrentHashMap<String, ApprovedCall>()
@@ -19,10 +26,11 @@ class ApprovalBindings(private val ttlMs: Long = 10 * 60_000L, private val max: 
     private fun key(sessionId: String, callId: String) = "$sessionId\u0000$callId"
 
     /** 审批 allowed-once 后登记（无摘要的旧引擎调用不登记）。 */
-    fun expect(sessionId: String, callId: String, tool: String, digest: String?, generation: Int, now: Long) {
+    fun expect(sessionId: String, callId: String, tool: String, digest: String?, generation: Int, now: Long,
+               consent: ApprovalIntent.ConsentBinding? = null) {
         if (sessionId.isEmpty() || callId.isEmpty() || digest.isNullOrBlank()) return
         if (map.size >= max) prune(now)
-        map[key(sessionId, callId)] = ApprovedCall(tool, digest, generation, now)
+        map[key(sessionId, callId)] = ApprovedCall(tool, digest, generation, now, consent)
     }
 
     /**

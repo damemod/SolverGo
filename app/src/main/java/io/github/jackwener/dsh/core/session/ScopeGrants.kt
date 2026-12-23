@@ -1,6 +1,7 @@
 package io.github.jackwener.dsh.core.session
 
 import io.github.jackwener.dsh.core.capability.tools.ProtectedPaths
+import io.github.jackwener.dsh.core.capability.CommandCatalog
 import io.github.jackwener.dsh.core.engine.RpcJson
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -76,10 +77,13 @@ data class ScopeKey(val tool: String, val resource: String = ANY) {
                 // Structured uid-2000 ops cover exactly one (op, args) pair: a session grant for a
                 // read op must never authorize a different op or different arguments.
                 "adb_op" -> {
-                    val op = field(obj, "op")
+                    val rawOp = field(obj, "op")
                     val argsObj = obj["args"] as? JsonObject
-                    if (op == null || argsObj == null) ANY
-                    else "op:$op:" + JsonObject(argsObj.entries.sortedBy { it.key }.associate { it.key to it.value }).toString()
+                    if (rawOp == null || argsObj == null) ANY
+                    else {
+                        val op = CommandCatalog.op(rawOp)?.name ?: rawOp
+                        "op:$op:" + JsonObject(argsObj.entries.sortedBy { it.key }.associate { it.key to it.value }).toString()
+                    }
                 }
                 else -> ANY
             }

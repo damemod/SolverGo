@@ -21,6 +21,8 @@ export const name = 'android-device'
 export const inject = ['tools']
 
 const RISKS = new Set(['read', 'write', 'sensitive', 'dangerous'])
+const CHANNELS = new Set(['app', 'screen', 'shell', 'file', 'browser', 'network', 'rule'])
+const PROBES = new Set(['setting', 'package_installed'])
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 const LIST_TIMEOUT_MS = 30_000
@@ -50,7 +52,11 @@ function log(_ctx, level, message) {
 /** Validate one untrusted ToolDescriptor; returns a normalized copy or a reason string. */
 export function normalizeDescriptor(raw) {
   if (raw === null || typeof raw !== 'object') return 'descriptor is not an object'
-  const { name: toolName, group, description, inputSchema, risk, needsUnlock, timeoutMs, finality_sink: finalitySink } = raw
+  const {
+    name: toolName, group, description, inputSchema, risk, needsUnlock, timeoutMs,
+    finality_sink: finalitySink, channel, preflight_verifiable: preflightVerifiable,
+    preflight, postflight,
+  } = raw
   if (typeof toolName !== 'string' || !TOOL_NAME.test(toolName)) return `invalid tool name ${JSON.stringify(toolName)}`
   if (!RISKS.has(risk)) return `tool ${toolName}: invalid risk ${JSON.stringify(risk)}`
   if (typeof description !== 'string' || description.trim() === '') return `tool ${toolName}: missing description`
@@ -70,6 +76,27 @@ export function normalizeDescriptor(raw) {
       ? Math.round(timeoutMs)
       : needsUnlock === true ? UNLOCK_TIMEOUT_MS : DEFAULT_TIMEOUT_MS,
     finality_sink: finalitySink === true,
+    channel: CHANNELS.has(channel) ? channel : 'app',
+    preflight_verifiable: preflightVerifiable === true,
+    preflight: Array.isArray(preflight) ? preflight.map(normalizeReadQuery).filter(q => q !== undefined) : [],
+    postflight: normalizeReadQuery(postflight) ?? null,
+  }
+}
+
+/** Validate one declarative read probe; invalid probes are dropped (never guessed). */
+function normalizeReadQuery(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  if (typeof raw.probe !== 'string' || !PROBES.has(raw.probe)) return undefined
+  const params = {}
+  if (raw.params !== null && typeof raw.params === 'object' && !Array.isArray(raw.params)) {
+    for (const [key, value] of Object.entries(raw.params)) {
+      if (typeof value === 'string') params[key] = value
+    }
+  }
+  return {
+    probe: raw.probe,
+    params,
+    ...(typeof raw.expect_arg === 'string' ? { expect_arg: raw.expect_arg } : {}),
   }
 }
 

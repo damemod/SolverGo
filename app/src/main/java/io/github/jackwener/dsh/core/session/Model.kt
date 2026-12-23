@@ -30,6 +30,10 @@ data class PendingApproval(
     val outward: Boolean = false,
     /** Unrestricted free-form shell tool shown per call until the user opts in knowingly. */
     val unrestricted: Boolean = false,
+    /** Single semantic projection rendered on the card; its digest is the displayed-intent binding. */
+    val intent: ApprovalIntent.Data? = null,
+    /** False when no deterministic read interface exists to verify the call's premise. */
+    val preflightVerifiable: Boolean = true,
 )
 
 data class PendingQuestion(
@@ -151,6 +155,13 @@ data class SessionLive(
     /** Queued messages handed back to the composer after the run ended without sending them (stop / failure). */
     val restoredDraft: String? = null,
     val preset: PermissionPreset = PermissionPreset.Full,
+    /**
+     * Per-conversation override for the free-form shell/ADB/Termux "full capability" policy:
+     * null = follow the global default; true/false = explicit choice. Runtime-only (never persisted),
+     * so an app restart returns to the global default. It only lets those channels follow the
+     * current preset (never a persistent grant).
+     */
+    val fullCapabilityOverride: Boolean? = null,
     /** SessionMode id from the session row (or picked for a new conversation); null = 默认. */
     val modeId: String? = null,
     /** The conversation's own model (#53) from the row (or picked for a new conversation); null = the settings default. */

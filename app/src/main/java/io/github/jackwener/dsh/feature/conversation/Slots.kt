@@ -103,9 +103,11 @@ private fun AttentionCard(strip: String, answered: Boolean, body: @Composable Co
 private fun ApprovalArguments(fullArgs: String?, expanded: Boolean, onToggle: () -> Unit) {
     if (fullArgs.isNullOrBlank()) return
     val c = Dsh.colors
-    if (fullArgs.length > 1500) {
+    val truncated = fullArgs.length > 1500
+    if (truncated) {
         Text(stringResource(if (expanded) R.string.approval_args_collapse else R.string.approval_args_expand),
             style = DshType.xs13m, color = c.labelSecondary, modifier = Modifier.pressable(onToggle))
+        if (!expanded) Text(stringResource(R.string.approval_args_truncated), style = DshType.xxs12, color = c.labelTertiary)
     }
     val text = if (expanded) fullArgs else fullArgs.take(1500)
     if (expanded) Box(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
@@ -132,6 +134,7 @@ private fun ApprovalIntentRows(
             }
         }
         if (clickable) Text(stringResource(R.string.intent_expand_hint), style = DshType.tiny10, color = c.labelCaption)
+        if (intent.truncated) Text(stringResource(R.string.approval_args_truncated), style = DshType.xxs12, color = c.labelTertiary)
     }
 }
 
@@ -170,9 +173,8 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
     // 在眼前重排，零宽字符可把关键字藏成看似无害的一串；展示前按码点表统一剥离，判定用的原文不动。
     val shownReason = a.reason?.let(InvisibleText::strip)
     val shownArgs = a.arguments?.let(InvisibleText::strip)
-    val pseudo = Block.Tool("", a.callId ?: "", a.toolName, shownArgs ?: "", parseArgs(shownArgs), ToolState.Running, null, null, null, 0, null)
-    val summary = ToolPresentation.summary(context, pseudo)?.let(InvisibleText::strip)
-    val intent = io.github.jackwener.dsh.core.session.ApprovalIntent.project(a.toolName, shownArgs)
+    // C5: render the same semantic projection the store bound to displayedIntentDigest.
+    val intent = a.intent ?: io.github.jackwener.dsh.core.session.ApprovalIntent.project(a.toolName, shownArgs)
     val fullArgs = remember(shownArgs) { shownArgs?.takeIf { it.isNotBlank() && it != "{}" }?.let(::prettyJson) }
     AttentionCard(stringResource(R.string.waiting_approval), answered, body = {
         Text(shownReason?.takeIf { it.isNotBlank() } ?: stringResource(R.string.approval_headline, stringResource(info.title)),
@@ -190,10 +192,11 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
             if (a.risk == Risk.sensitive) Text(stringResource(R.string.approval_plain_sensitive), style = DshType.xs13, color = c.error)
             if (expanded || !intent.confidence) ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
         } else {
-            if (!summary.isNullOrBlank()) Text(summary, style = DshType.xs13, color = c.labelSecondary)
             if (intent.confidence) ApprovalIntentRows(intent, clickable = false, onToggle = null)
+            else Text(stringResource(R.string.intent_unparsed), style = DshType.xs13, color = c.error)
             ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
         }
+        if (!a.preflightVerifiable) Text(stringResource(R.string.approval_unverifiable_note), style = DshType.xs13, color = c.error)
         if (a.unrestricted) Text(stringResource(R.string.approval_unrestricted_note), style = DshType.xs13, color = c.error)
         if (a.untrusted) Text(stringResource(R.string.approval_untrusted_note), style = DshType.xs13, color = c.error)
         // say what "始终允许" would cover here, so the grant is never a blind whole-tool switch.

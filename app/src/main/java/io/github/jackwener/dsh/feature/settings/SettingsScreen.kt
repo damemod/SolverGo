@@ -92,8 +92,6 @@ import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.feature.conversation.PresetUi
 import io.github.jackwener.dsh.nav.AppNotesRoute
 import io.github.jackwener.dsh.nav.ModeRoute
-import io.github.jackwener.dsh.nav.NotifAppsRoute
-import io.github.jackwener.dsh.nav.ScreenPrivacyRoute
 import io.github.jackwener.dsh.nav.ProviderRoute
 import io.github.jackwener.dsh.nav.Route
 import io.github.jackwener.dsh.nav.SectionRoute
@@ -164,8 +162,7 @@ fun SettingsSectionScreen(section: SettingsSection, onBack: () -> Unit, open: (R
             SettingsSection.Usage -> UsageSection(vm)
             SettingsSection.Phone -> PhoneSection(vm)
             SettingsSection.Privacy -> PrivacySection(
-                onScreenPrivacy = { open(ScreenPrivacyRoute) },
-                onNotificationApps = { open(NotifAppsRoute) },
+                onOpenApp = { open(io.github.jackwener.dsh.nav.AppPrivacyDetailRoute(it)) },
                 onAppNotes = { open(AppNotesRoute) },
             )
             SettingsSection.About -> AboutSection(vm)
@@ -392,6 +389,7 @@ private fun AgentSection(vm: SettingsViewModel) {
     val c = Dsh.colors
     val s by vm.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var confirmDefaultFullCapability by remember { mutableStateOf(false) }
     SettingsGroupTitle(stringResource(R.string.set_capabilities))
     Text(stringResource(R.string.set_capabilities_desc), Modifier.padding(start = 4.dp, bottom = 8.dp), style = DshType.xs13, color = c.labelTertiary)
     SettingsCard {
@@ -401,12 +399,23 @@ private fun AgentSection(vm: SettingsViewModel) {
         }
     }
     SettingsCard(Modifier.padding(top = 8.dp)) {
+        SettingsRow(stringResource(R.string.default_full_capability), stringResource(R.string.default_full_capability_desc), divider = true,
+            trailing = { DSwitch(s.defaultFullCapability, { if (it) confirmDefaultFullCapability = true else vm.setDefaultFullCapability(false) }) })
         // The agent's working directory in the system Files app (#76).
         SettingsRow(stringResource(R.string.workspace_open), stringResource(R.string.workspace_open_desc), divider = false, onClick = {
             if (!io.github.jackwener.dsh.core.platform.Workspace.openInFiles(context))
                 android.widget.Toast.makeText(context, R.string.workspace_no_files_app, android.widget.Toast.LENGTH_LONG).show()
         }, trailing = { DIcon(R.drawable.dsw_folder_open_outline, size = 14.dp, tint = c.labelTertiary) })
     }
+    if (confirmDefaultFullCapability) io.github.jackwener.dsh.core.designsystem.RiskConfirmDialog(
+        stringResource(R.string.default_full_capability_confirm_title),
+        stringResource(R.string.default_full_capability_confirm_body),
+        stringResource(R.string.default_full_capability_confirm_check),
+        stringResource(R.string.default_full_capability_confirm_ok),
+        stringResource(R.string.cancel),
+        onConfirm = { confirmDefaultFullCapability = false; vm.setDefaultFullCapability(true) },
+        onDismiss = { confirmDefaultFullCapability = false },
+    )
     SettingsGroupTitle(stringResource(R.string.set_agent_loop))
     SettingsCard {
         var daily by remember(s.dailyTokenLimit) { mutableStateOf(if (s.dailyTokenLimit > 0) s.dailyTokenLimit.toString() else "") }
@@ -705,16 +714,13 @@ private fun keepAliveHint(kind: RomKeepAlive.Kind, zh: Boolean): String {
 
 /** 隐私与访问: one entry for screen privacy, notification scope and app experience. */
 @Composable
-private fun PrivacySection(onScreenPrivacy: () -> Unit, onNotificationApps: () -> Unit, onAppNotes: () -> Unit,
+private fun PrivacySection(onOpenApp: (String) -> Unit, onAppNotes: () -> Unit,
                            vm: SettingsViewModel = hiltViewModel()) {
     val c = Dsh.colors
     val s by vm.settings.collectAsStateWithLifecycle()
     var modelMenu by remember { mutableStateOf(false) }
-    var confirmUnrestricted by remember { mutableStateOf(false) }
     SettingsGroupTitle(stringResource(R.string.set_privacy))
     SettingsCard {
-        SettingsRow(stringResource(R.string.unrestricted_tools), stringResource(R.string.unrestricted_tools_desc), divider = true,
-            trailing = { DSwitch(s.unrestrictedTools, { if (it) confirmUnrestricted = true else vm.setUnrestrictedTools(false) }) })
         SettingsRow(stringResource(R.string.dual_llm_isolation), stringResource(R.string.dual_llm_isolation_desc), divider = false,
             trailing = { DSwitch(s.dualLlmIsolation, vm::setDualLlmIsolation) })
         if (s.dualLlmIsolation) {
@@ -769,89 +775,13 @@ private fun PrivacySection(onScreenPrivacy: () -> Unit, onNotificationApps: () -
                     { i -> vm.setQuarantineEffort(if (i == 0) null else levels[i - 1].id) })
             }
         }
-        SettingsRow(stringResource(R.string.screen_privacy), stringResource(R.string.screen_privacy_desc), divider = true, onClick = onScreenPrivacy,
-            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
-        SettingsRow(stringResource(R.string.notification_apps), stringResource(R.string.notification_apps_desc), divider = true, onClick = onNotificationApps,
-            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
-        SettingsRow(stringResource(R.string.app_notes), stringResource(R.string.app_notes_desc), divider = true, onClick = onAppNotes,
-            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
     }
-    if (confirmUnrestricted) io.github.jackwener.dsh.core.designsystem.RiskConfirmDialog(
-        stringResource(R.string.unrestricted_tools_confirm_title),
-        stringResource(R.string.unrestricted_tools_confirm_body),
-        stringResource(R.string.unrestricted_tools_confirm_check),
-        stringResource(R.string.unrestricted_tools_confirm_ok),
-        stringResource(R.string.cancel),
-        onConfirm = { confirmUnrestricted = false; vm.setUnrestrictedTools(true) },
-        onDismiss = { confirmUnrestricted = false },
-    )
-}
-
-/** Notification whitelist: which apps' notifications the agent may read (default none). */
-@Composable
-fun NotificationAppsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
-    val c = Dsh.colors
-    val s by vm.settings.collectAsStateWithLifecycle()
-    val loaded by vm.installedApps.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.loadInstalledApps() }
-    val apps = loaded.orEmpty()
-    var q by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().background(c.bgBase).statusBarsPadding().imePadding()) {
-        DTopBar(stringResource(R.string.notification_apps), onBack)
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { DInput(q, { q = it }, placeholder = stringResource(R.string.search)) }
-        if (loaded == null) Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { io.github.jackwener.dsh.core.designsystem.Spinner(20.dp) }
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp).navigationBarsPadding()) {
-            items(apps.filter { q.isBlank() || it.first.contains(q, true) || it.second.contains(q, true) }, key = { it.second }) { (label, pkg) ->
-                SettingsRow(label, pkg, trailing = { DSwitch(pkg !in s.notificationBlocked, { vm.toggleNotificationApp(pkg) }) })
-            }
-        }
-    }
-}
-
-/** D-1 screen privacy: per-app deny list plus user-editable local redaction rules. */
-@Composable
-fun ScreenPrivacyScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
-    val c = Dsh.colors
-    val s by vm.settings.collectAsStateWithLifecycle()
-    val loaded by vm.installedApps.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.loadInstalledApps() }
-    var q by remember { mutableStateOf("") }
-    var pattern by remember { mutableStateOf("") }
-    var invalid by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(c.bgBase).statusBarsPadding().imePadding()) {
-        DTopBar(stringResource(R.string.screen_privacy), onBack)
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp).navigationBarsPadding()) {
-            item { Text(stringResource(R.string.screen_privacy_desc), Modifier.padding(vertical = 8.dp), style = DshType.xs13, color = c.labelTertiary) }
-            item { SettingsGroupTitle(stringResource(R.string.screen_privacy_patterns)) }
-            item {
-                Box(Modifier.padding(vertical = 4.dp)) {
-                    DInput(pattern, { pattern = it; invalid = false }, placeholder = stringResource(R.string.screen_privacy_pattern_hint), minHeight = 34.dp)
-                }
-            }
-            item {
-                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    DButton(stringResource(R.string.save), {
-                        if (io.github.jackwener.dsh.core.capability.ScreenPrivacy.isValidPattern(pattern)) {
-                            vm.addScreenRedaction(pattern); pattern = ""; invalid = false
-                        } else invalid = true
-                    }, variant = BtnVariant.Outline, size = BtnSize.Sm)
-                }
-            }
-            if (invalid) item { Text(stringResource(R.string.screen_privacy_pattern_invalid), style = DshType.xs13, color = c.error) }
-            items(s.screenRedactionPatterns) { p ->
-                SettingsRow(p, "", trailing = {
-                    DButton(stringResource(R.string.screen_privacy_pattern_remove), { vm.removeScreenRedaction(p) }, variant = BtnVariant.Outline, size = BtnSize.Sm)
-                })
-            }
-            item { SettingsGroupTitle(stringResource(R.string.screen_privacy_blocked_apps)) }
-            item { Text(stringResource(R.string.screen_privacy_blocked_apps_desc), Modifier.padding(bottom = 4.dp), style = DshType.xs13, color = c.labelTertiary) }
-            item { Box(Modifier.padding(bottom = 4.dp)) { DInput(q, { q = it }, placeholder = stringResource(R.string.search), minHeight = 34.dp) } }
-            if (loaded == null) item {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { io.github.jackwener.dsh.core.designsystem.Spinner(20.dp) }
-            } else items(loaded.orEmpty().filter { q.isBlank() || it.first.contains(q, true) || it.second.contains(q, true) }, key = { it.second }) { (label, pkg) ->
-                SettingsRow(label, pkg, trailing = { DSwitch(pkg !in s.screenBlocked, { vm.toggleScreenBlocked(pkg) }) })
-            }
-        }
+    GlobalRedactionRules(vm)
+    AppPrivacyList(vm, onOpenApp)
+    SettingsGroupTitle(stringResource(R.string.app_notes))
+    SettingsCard {
+        SettingsRow(stringResource(R.string.app_notes), stringResource(R.string.app_notes_desc), divider = false, onClick = onAppNotes,
+            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
     }
 }
 

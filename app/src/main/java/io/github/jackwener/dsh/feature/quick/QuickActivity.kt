@@ -188,7 +188,7 @@ class QuickActivity : ComponentActivity() {
         // A double tap on the floating ball captured the screen itself, before the ball was shown again.
         if (!i.getBooleanExtra(EXTRA_FROM_ASSIST, false) && !i.getBooleanExtra(EXTRA_SCREEN, false) && i.action != ACTION_RUN_TASK) {
             val s = settingsRepo.currentCached() ?: kotlinx.coroutines.runBlocking { settingsRepo.current() }
-            ScreenContext.captureFromAccessibility(s.screenBlocked, s.screenRedactionPatterns)
+            ScreenContext.captureFromAccessibility(s.screenBlocked, s.screenRedactionPatterns, s.screenRedactionByApp)
         }
     }
 

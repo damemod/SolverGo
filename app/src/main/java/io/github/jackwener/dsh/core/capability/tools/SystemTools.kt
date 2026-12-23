@@ -28,7 +28,9 @@ import io.github.jackwener.dsh.core.capability.AlarmCheck
 import io.github.jackwener.dsh.core.capability.CallContext
 import io.github.jackwener.dsh.core.capability.InvalidArgsException
 import io.github.jackwener.dsh.core.capability.PermissionMissingException
+import io.github.jackwener.dsh.core.capability.ReadQuery
 import io.github.jackwener.dsh.core.capability.Tool
+import io.github.jackwener.dsh.core.capability.ToolChannel
 import io.github.jackwener.dsh.core.capability.ToolResult
 import io.github.jackwener.dsh.core.capability.ToolSet
 import io.github.jackwener.dsh.core.capability.bool
@@ -492,7 +494,10 @@ class SystemTools @Inject constructor(
             "Write an Android setting via `settings put <namespace> <key> <value>` (needs shell access). For things no dedicated tool covers.", {
                 string("namespace", "", required = true, enum = listOf("system", "secure", "global"))
                 string("key", "", required = true); string("value", "", required = true)
-            }, ShellUse.Required) {
+            }, ShellUse.Required, channel = ToolChannel.SHELL,
+            // The tool reads the old value itself (and may show the Shizuku card); the capability
+            // layer verifies the written value afterwards and records SETTING_IGNORED_BY_ROM.
+            postflight = ReadQuery("setting", mapOf("namespace" to "namespace", "key" to "key"), expectArg = "value")) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
                 val ns = args.reqStr("namespace").takeIf { it in SETTING_NAMESPACES }
                     ?: throw InvalidArgsException("namespace must be one of: system, secure, global")
@@ -517,7 +522,7 @@ class SystemTools @Inject constructor(
                 string("op", "Structured operation from the catalog", required = true, enum = CommandCatalog.Op.entries.map { it.name })
                 obj("args", "Validated parameters for the operation", required = true)
                 int("timeout_s", "Seconds before the command is stopped (default ${AdbShell.DEFAULT_TIMEOUT_S}, max ${AdbShell.MAX_TIMEOUT_S})")
-            }, ShellUse.Required) {
+            }, ShellUse.Required, channel = ToolChannel.SHELL) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
                 if (!call.viaEngine) return ToolResult.error("not_authorized", AdbShell.NOT_FROM_ENGINE)
                 val argv = try {
@@ -534,7 +539,7 @@ class SystemTools @Inject constructor(
         object : Tool(AdbShell.NAME, ToolGroup.System, Risk.write, false, AdbShell.DESCRIPTION, {
                 string("command", "The command line, e.g. \"dumpsys battery\", \"pm list packages -3\", \"ls /sdcard/Android/data\"", required = true)
                 int("timeout_s", "Seconds before the command is stopped (default ${AdbShell.DEFAULT_TIMEOUT_S}, max ${AdbShell.MAX_TIMEOUT_S})")
-            }, ShellUse.Required) {
+            }, ShellUse.Required, channel = ToolChannel.SHELL, preflightVerifiable = false) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
                 // The hardline floor lives in the engine (plugin-guard); a direct rule step would skip it.
                 if (!call.viaEngine) return ToolResult.error("not_authorized", AdbShell.NOT_FROM_ENGINE)
@@ -554,7 +559,7 @@ class SystemTools @Inject constructor(
                 string("command", "The bash command line, e.g. \"pkg list-installed\", \"python3 script.py\", \"git -C ~/proj pull\"", required = true)
                 string("cwd", "Working directory (default: Termux home ${Termux.HOME}; ~/storage/shared is /sdcard once termux-setup-storage ran)")
                 int("timeout_s", "Seconds before the command is stopped (default ${AdbShell.DEFAULT_TIMEOUT_S}, max ${AdbShell.MAX_TIMEOUT_S})")
-            }) {
+            }, channel = ToolChannel.SHELL, preflightVerifiable = false) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
                 // Like adb_shell: the hardline floor lives in the engine (plugin-guard).
                 if (!call.viaEngine) return ToolResult.error("not_authorized", TermuxRun.NOT_FROM_ENGINE)

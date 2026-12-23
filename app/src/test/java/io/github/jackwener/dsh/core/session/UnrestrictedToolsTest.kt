@@ -11,18 +11,31 @@ import java.io.File
 class UnrestrictedToolsTest {
     @Test fun `unrestricted tools cannot get a session grant or preset fast path by default`() {
         val src = File("src/main/java/io/github/jackwener/dsh/core/session/SessionStore.kt").readText()
-        assertTrue("free shell channels must be listed", src.contains("\"adb_shell\", \"termux_run\""))
-        assertTrue("engine shell tools must be listed", src.contains("\"bash\", \"pwsh\", \"terminal_send\", \"terminal_open\""))
+        val eligibility = File("src/main/java/io/github/jackwener/dsh/core/session/ApprovalEligibility.kt").readText()
+        assertTrue("free shell channels must be listed", eligibility.contains("\"adb_shell\", \"termux_run\""))
+        assertTrue("engine shell tools must be listed", eligibility.contains("\"bash\", \"pwsh\", \"terminal_send\", \"terminal_open\""))
         assertTrue("preset auto-allow must respect informed opt-in", src.contains("(!unrestricted || unrestrictedOptIn)"))
-        assertTrue("Full preset must not auto-allow onceOnly calls", src.contains("!outward && !onceOnly && risk != Risk.dangerous"))
-        assertTrue("session grants must require finality_sink and not onceOnly", src.contains("if (finalitySink && !onceOnly && risk != Risk.dangerous && sessionGrants.allows"))
-        assertTrue("AllowSession button must require finality_sink", src.contains("val canAlways = finalitySink &&"))
-        assertTrue("card must show unrestricted warning", src.contains("unrestricted = unrestricted && !unrestrictedOptIn"))
+        assertTrue("Full preset must not auto-allow onceOnly calls", src.contains("!outward && !presetOnce && risk != Risk.dangerous"))
+        assertTrue("session grants must go through the delegation predicate", src.contains("if (canDelegate && sessionGrants.allows"))
+        assertTrue("AllowSession button must require the delegation predicate", src.contains("val canAlways = canDelegate"))
+        assertTrue("card must show unrestricted warning", src.contains("unrestricted = unrestricted,"))
+        assertTrue("untrusted turns must block delegation", src.contains("val untrusted = live.untrustedSinceUser") &&
+            eligibility.contains("if (risk == Risk.dangerous || untrusted || !semanticOk) return false"))
+        assertTrue("AllowSession must re-check delegation at decision time", src.contains("if (delegateNow && recorded) sessionGrants.grant"))
     }
 
     @Test fun `informed opt-in defaults off and carries a warning`() {
+        val model = File("src/main/java/io/github/jackwener/dsh/core/session/Model.kt").readText()
+        assertTrue("per-session full capability must be a tri-state override", model.contains("val fullCapabilityOverride: Boolean? = null"))
         val settings = File("src/main/java/io/github/jackwener/dsh/core/data/SettingsRepository.kt").readText()
-        assertTrue("opt-in must default off", settings.contains("val unrestrictedTools: Boolean = false"))
+        assertTrue("global default full capability must default off", settings.contains("val defaultFullCapability: Boolean = false"))
+        val store = File("src/main/java/io/github/jackwener/dsh/core/session/SessionStore.kt").readText()
+        assertTrue("unset session override follows the global default",
+            store.contains("val fullCapability = live.fullCapabilityOverride ?: settings.current().defaultFullCapability"))
+        assertTrue("full capability only gates the unrestricted preset path",
+            store.contains("val unrestrictedOptIn = unrestricted && fullCapability"))
+        assertTrue("ReadOnly must clear the full-capability switch",
+            store.contains("fullCapabilityOverride = if (preset == PermissionPreset.ReadOnly) false else it.fullCapabilityOverride"))
         val card = File("src/main/java/io/github/jackwener/dsh/feature/conversation/Slots.kt").readText()
         assertTrue("approval card must show the warning", card.contains("R.string.approval_unrestricted_note"))
     }

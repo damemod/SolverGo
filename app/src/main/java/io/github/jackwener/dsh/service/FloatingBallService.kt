@@ -381,7 +381,7 @@ class FloatingBallService : Service() {
         if (view == null) return
         scope.launch {
             val s = settings.current()
-            if (!ScreenContext.captureScreen(s.screenBlocked, s.screenRedactionPatterns)) {
+            if (!ScreenContext.captureScreen(s.screenBlocked, s.screenRedactionPatterns, s.screenRedactionByApp)) {
                 Toast.makeText(this@FloatingBallService, R.string.ball_screen_needs_a11y, Toast.LENGTH_SHORT).show()
                 return@launch open()
             }

@@ -243,6 +243,7 @@ open class ConversationController(
     fun removeQueued(id: String) = store.removeQueued(sessionId.value, id)
     fun sendQueuedNow(id: String) = viewModelScope.launch { store.sendQueuedNow(sessionId.value, id) }
     fun setPreset(p: PermissionPreset) = viewModelScope.launch { store.setPreset(sessionId.value, p) }
+    fun setFullCapability(on: Boolean?) = viewModelScope.launch { store.setFullCapability(sessionId.value, on) }
     /** Only before the conversation's first message; the store refuses it afterwards. */
     fun setMode(modeId: String) = viewModelScope.launch { store.setMode(sessionId.value, modeId) }
     /** This conversation's model ([provider] "" = DeepSeek); the default (设置 → 模型服务) stays as it is. */

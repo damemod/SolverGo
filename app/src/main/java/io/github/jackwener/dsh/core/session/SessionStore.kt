@@ -924,9 +924,21 @@ class SessionStore @Inject constructor(
         // Preset changes are rare and user-initiated; the stack pins down any other caller.
         android.util.Log.i(TAG, "session $sessionId preset -> ${preset.id}", Throwable("setPreset caller"))
         if (dao.get(sessionId) != null) dao.setPreset(sessionId, preset.id)
-        mutate(sessionId) { it.copy(preset = preset) }
+        // Read-only cannot coexist with the per-session full-capability switch: clear it so switching
+        // back to Full later never resurrects a forgotten grant.
+        mutate(sessionId) { it.copy(preset = preset, fullCapabilityOverride = if (preset == PermissionPreset.ReadOnly) false else it.fullCapabilityOverride) }
         // A remote conversation's mode is applied here, in [approve] (#51).
         if (flowOf(sessionId).value.hostId == null) engine.sdkIfReady()?.let { sendPreset(it, sessionId, preset) }
+    }
+
+    /**
+     * Per-conversation full capability for the free-form shell/ADB/Termux channels (runtime only;
+     * resets after an app restart). It only changes whether those channels follow the current
+     * permission preset; they still never get a session grant and dangerous/outward calls still ask.
+     */
+    suspend fun setFullCapability(sessionId: String, on: Boolean?) {
+        if (on == true && flowOf(sessionId).value.preset == PermissionPreset.ReadOnly) return
+        mutate(sessionId) { it.copy(fullCapabilityOverride = on) }
     }
 
     /**
@@ -1356,7 +1368,8 @@ class SessionStore @Inject constructor(
      * 来源、结果；不写参数、不写返回内容。写失败不影响工具结果（账本是最佳努力本地证据）。
      */
     suspend fun auditExecution(sessionId: String, tool: String, callId: String?, result: String,
-                               source: String, ruleId: String?, preset: String, argsDigest: String? = null) {
+                               source: String, ruleId: String?, preset: String, argsDigest: String? = null,
+                               effectCode: String? = null, channel: String? = null) {
         if (sessionId.isEmpty()) return
         try {
             appendLocal(sessionId, ApprovalAudit.TYPE, ApprovalAudit.record(
@@ -1369,6 +1382,8 @@ class SessionStore @Inject constructor(
                 source = source,
                 ruleId = ruleId,
                 argsDigest = argsDigest,
+                channel = channel,
+                effectCode = effectCode,
             ), forcePersist = true)
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
@@ -1385,6 +1400,14 @@ class SessionStore @Inject constructor(
         // is no session to attribute the record to. Every well-formed decision below is recorded.
         val ruleId = ruleIdOfSession(sessionId)
         val callId = p.s("callId")
+        // Arguments recorded by the engine for this call drive the approval card and its semantic
+        // projection. The projection digest is the "what the user saw" half of the C5 double binding;
+        // the engine's argsDigest is the "what will execute" half (paired by callId in the ledger).
+        val args = callArguments(sessionId, p.s("sessionId"), callId)
+        val descriptor = capabilities.descriptor(tool)
+        val risk = descriptor?.risk ?: Risk.write
+        val intent = ApprovalIntent.project(tool, args)
+        val consent = ApprovalIntent.binding(intent, p.s("argsDigest"), System.currentTimeMillis())
         // P1′-SEC 批次2: every decision writes exactly one `app/audit` record (local, append-only,
         // never uploaded). Metadata only — never the call arguments or the model's reason, so a
         // credential or a privacy path cannot leak through the ledger. `scope` says how the call
@@ -1406,6 +1429,10 @@ class SessionStore @Inject constructor(
                 source = source,
                 ruleId = ruleId,
                 argsDigest = p.s("argsDigest"),
+                displayedIntentDigest = consent.displayedIntentDigest,
+                bindingMethod = consent.bindingMethod,
+                finalitySink = descriptor?.finalitySink,
+                channel = descriptor?.channel?.id,
             ), forcePersist = true)
         } catch (t: Throwable) {
             // A cancelled approval (engine exiting mid-write) must propagate cancellation, not be
@@ -1419,7 +1446,7 @@ class SessionStore @Inject constructor(
         suspend fun bindApproved() {
             val cid = callId ?: return
             val gen = engineOf(flowOf(sessionId).value.hostId).generation
-            bindings.expect(sessionId, cid, tool, p.s("argsDigest"), gen, System.currentTimeMillis())
+            bindings.expect(sessionId, cid, tool, p.s("argsDigest"), gen, System.currentTimeMillis(), consent)
         }
         if (ruleId != null) {
             // Unattended: never prompt; allow only what the rule's owner approved.
@@ -1431,20 +1458,36 @@ class SessionStore @Inject constructor(
             return if (allowed) "allowed-once" else "rejected"
         }
         val live = flowOf(sessionId).value
-        val risk = capabilities.descriptor(tool)?.risk ?: Risk.write
         // P0′-SEC T0-3: arguments are needed to classify outward egress (e.g. file_write to shared storage).
-        val args = callArguments(sessionId, p.s("sessionId"), callId)
         val outward = isOutward(tool, args)
         // the scope the user would be granting — tool + resource derived from the call's own arguments.
         val scope = ScopeKey.derive(tool, args, externalRoot)
         // 双通道：受限通道按权限档与会话授权流转；不受限工具（自由 shell/uid2000/Termux）默认
-        // 每次弹卡，只有用户在设置里知情开启后才按权限档执行。finality_sink=false 的工具
+        // 每次弹卡，只有用户在本会话里知情开启「全能力」后才按权限档执行。finality_sink=false 的工具
         // 永不发放 AllowSession，避免永久授权外溢。
-        val unrestricted = tool in UNRESTRICTED_TOOLS
-        val unrestrictedOptIn = unrestricted && settings.current().unrestrictedTools
-        // Bare-coordinate screen actions carry no verifiable target: never merge them or cover them with a session grant.
+        val unrestricted = tool in ApprovalEligibility.UNRESTRICTED_TOOLS
+        val fullCapability = live.fullCapabilityOverride ?: settings.current().defaultFullCapability
+        val unrestrictedOptIn = unrestricted && fullCapability
+        // Bare-coordinate screen actions and high-impact adb_op ops require a per-call decision. A
+        // non-read tool with no deterministic read interface is also per-call, except that a shell
+        // tool's explicit informed opt-in still lets the preset decide (convenience without widening
+        // delegation: such tools never get a session grant).
         val onceOnly = ApprovalEligibility.requiresOnce(tool, args)
-        val finalitySink = capabilities.descriptor(tool)?.finalitySink == true && !unrestricted
+        // Only an explicit descriptor flag tightens the preset fast path. Engine built-ins/MCP tools
+        // have no app descriptor and keep the existing preset semantics; their cards still say that
+        // the app cannot pre-verify them, and they never get a delegated grant (finalitySink=false).
+        val unverifiable = ApprovalEligibility.isUnverifiable(descriptor?.preflightVerifiable ?: true, risk) &&
+            descriptor?.preflightVerifiable == false
+        val presetOnce = onceOnly || (unverifiable && !(unrestricted && unrestrictedOptIn))
+        val finalitySink = descriptor?.finalitySink == true && !unrestricted
+        // C4-min: after untrusted content entered this turn, no persistent grant or card merge is
+        // offered; the call still runs through the normal preset/card path. This tightens only the
+        // delegated-authorization branch, never the default preset semantics.
+        val untrusted = live.untrustedSinceUser
+        val canDelegate = ApprovalEligibility.canDelegate(
+            tool, args, risk, finalitySink, unrestricted, untrusted, intent.confidence,
+            descriptor?.preflightVerifiable ?: false,
+        )
         android.util.Log.i(TAG, "approval $tool (risk $risk, outward $outward, unrestricted $unrestricted) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
         when (live.preset) {
             PermissionPreset.ReadOnly -> {
@@ -1455,13 +1498,13 @@ class SessionStore @Inject constructor(
             // dangerous tool (e.g. file_delete_confirm, whose probe token the model can obtain)
             // must always show its approval card, otherwise two-stage deletion never reaches the
             // user and the risk classification is meaningless.
-            PermissionPreset.Full -> if (!outward && !onceOnly && risk != Risk.dangerous && (!unrestricted || unrestrictedOptIn)) {
+            PermissionPreset.Full -> if (!outward && !presetOnce && risk != Risk.dangerous && (!unrestricted || unrestrictedOptIn)) {
                 audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
                 bindApproved()
                 return "allowed-once"
             }
             // P0′-SEC T0-3: Ask also confirms outward egress; only pure on-device reads auto-pass.
-            PermissionPreset.Ask -> if (!outward && (risk == Risk.sensitive || risk == Risk.read) && (!unrestricted || unrestrictedOptIn)) {
+            PermissionPreset.Ask -> if (!outward && !presetOnce && (risk == Risk.sensitive || risk == Risk.read) && (!unrestricted || unrestrictedOptIn)) {
                 audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
                 bindApproved()
                 return "allowed-once"
@@ -1470,7 +1513,7 @@ class SessionStore @Inject constructor(
         // a grant covers one scope (tool + the resource its arguments name), never a whole tool.
         // A different path / recipient / command asks again. Dangerous tools are never covered
         // (two-stage delete relies on this); outward tools ARE — the user decides that by the grant.
-        if (finalitySink && !onceOnly && risk != Risk.dangerous && sessionGrants.allows(sessionId, scope) != null) {
+        if (canDelegate && sessionGrants.allows(sessionId, scope) != null) {
             audit(ApprovalAudit.SCOPE_SESSION_GRANT, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
             bindApproved()
             return "allowed-once"
@@ -1483,7 +1526,7 @@ class SessionStore @Inject constructor(
         // arguments. Different arguments, dangerous tools, outward calls and missing args each keep
         // their own card — merging by tool name alone would pass a second call the user never saw
         // (fail-open). Each request still owns its deferred; the unit only carries the verdict.
-        val unitEligible = finalitySink && !onceOnly && risk != Risk.dangerous && !outward && args != null
+        val unitEligible = canDelegate && !outward
         val scopeKey = if (unitEligible) "$tool\n$args" else key
         val arrival = approvalUnits.arrive(sessionId, scopeKey, key, unitEligible)
 
@@ -1497,11 +1540,23 @@ class SessionStore @Inject constructor(
                     "allowed-once"
                 }
                 ApprovalOutcome.AllowSession -> {
+                    // The card may have been shown before untrusted content entered the turn (or a
+                    // projection/finality state changed): re-check the delegation predicate at the
+                    // decision point, and never persist a grant the predicate no longer allows.
+                    val delegateNow = ApprovalEligibility.canDelegate(
+                        tool, args, risk, finalitySink, unrestricted,
+                        flowOf(sessionId).value.untrustedSinceUser, intent.confidence,
+                        descriptor?.preflightVerifiable ?: false,
+                    )
                     // A persistent grant must have its ledger entry: if the audit write failed, degrade
                     // to a one-off allow instead of leaving an untraceable "always allow" grant. The
                     // current call is still allowed (no -32603); only the grant is withheld.
-                    val recorded = audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOW_SESSION, risk, outward, flowOf(sessionId).value.preset.id)
-                    if (recorded) sessionGrants.grant(sessionId, scope).also { _grantsRevision.update { it + 1 } }
+                    val recorded = audit(
+                        ApprovalAudit.SCOPE_CARD,
+                        if (delegateNow) ApprovalAudit.RESULT_ALLOW_SESSION else ApprovalAudit.RESULT_ALLOWED_ONCE,
+                        risk, outward, flowOf(sessionId).value.preset.id,
+                    )
+                    if (delegateNow && recorded) sessionGrants.grant(sessionId, scope).also { _grantsRevision.update { it + 1 } }
                     bindApproved()
                     "allowed-once"
                 }
@@ -1521,10 +1576,11 @@ class SessionStore @Inject constructor(
                 // exactly the mistake the card exists to prevent.
                 val quickAnswer = if (NotificationApproval.allowsQuickAnswer(risk, outward)) key else null
                 try {
-                    val canAlways = finalitySink && !onceOnly && risk != Risk.dangerous && args != null
+                    val canAlways = canDelegate
                     val shownScope = if (canAlways) scope else null
                     val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, canAlways, shownScope,
-                        untrusted = live.untrustedSinceUser, outward = outward, unrestricted = unrestricted && !unrestrictedOptIn), key, approvals, deferred) {
+                        untrusted = untrusted, outward = outward, unrestricted = unrestricted,
+                        intent = intent, preflightVerifiable = descriptor?.preflightVerifiable ?: false), key, approvals, deferred) {
                         if (!AppVisibility.isForeground) announceWaiting(
                             sessionId, context.getString(R.string.notif_approval_title),
                             context.getString(R.string.notif_approval_text, tool), requestKey = quickAnswer)
@@ -1967,15 +2023,6 @@ class SessionStore @Inject constructor(
         )
         /** Tools whose writes can land in shared storage (other apps can read): classify by arguments. */
         val SHARED_STORAGE_WRITE_TOOLS = ScopeKey.WRITE_TOOLS
-        /**
-         * 不受限工具（自由命令字符串）：默认每次弹卡，用户在设置里知情开启后才按权限档执行；
-         * 永不发放 AllowSession（finality_sink=false），也不进入无人值守白名单。
-         */
-        val UNRESTRICTED_TOOLS = setOf(
-            "bash", "pwsh", "terminal_send", "terminal_open",
-            "adb_shell", "termux_run",
-        )
-
         /** Model-facing continuation after an engine crash (the interrupted tool calls were closed by session/resume). */
         const val CONTINUE_AFTER_CRASH = APP_PROMPT_PREFIX + "The agent engine stopped unexpectedly and was restarted, so your previous turn was " +
             "interrupted. Every tool call above that has a successful result already took effect: do NOT call any tool to repeat or " +

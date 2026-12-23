@@ -31,8 +31,6 @@ import io.github.jackwener.dsh.feature.extensions.extensionsPageTitle
 import io.github.jackwener.dsh.feature.settings.AppNotesScreen
 import io.github.jackwener.dsh.feature.settings.EnhanceStep
 import io.github.jackwener.dsh.feature.settings.ModeScreen
-import io.github.jackwener.dsh.feature.settings.NotificationAppsScreen
-import io.github.jackwener.dsh.feature.settings.ScreenPrivacyScreen
 import io.github.jackwener.dsh.feature.settings.Onboarding
 import io.github.jackwener.dsh.feature.settings.ProviderScreen
 import io.github.jackwener.dsh.feature.settings.SettingsIndexScreen
@@ -85,8 +83,9 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
         composable<McpRoute> { e -> ExtensionsPage(nav, e, e.toRoute<McpRoute>()) }
         composable<AppNotesRoute> { e -> InSettings(nav, e) { AppNotesScreen(null, onBack = { nav.up(e) }, onOpen = { open(AppNotesGroupRoute(it)) }) } }
         composable<AppNotesGroupRoute> { e -> InSettings(nav, e) { AppNotesScreen(e.toRoute<AppNotesGroupRoute>().pkg, onBack = { nav.up(e) }) } }
-        composable<NotifAppsRoute> { e -> InSettings(nav, e) { NotificationAppsScreen(onBack = { nav.up(e) }) } }
-        composable<ScreenPrivacyRoute> { e -> InSettings(nav, e) { ScreenPrivacyScreen(onBack = { nav.up(e) }) } }
+        composable<AppPrivacyDetailRoute> { e -> InSettings(nav, e) {
+            io.github.jackwener.dsh.feature.settings.AppPrivacyDetailScreen(e.toRoute<AppPrivacyDetailRoute>().pkg, onBack = { nav.up(e) }, onOpenNotes = { open(AppNotesGroupRoute(it)) })
+        } }
     }
 }
 

@@ -1,5 +1,7 @@
 package io.github.jackwener.dsh.core.session
 
+import io.github.jackwener.dsh.core.capability.CommandCatalog
+import io.github.jackwener.dsh.core.engine.RpcJson
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -7,10 +9,11 @@ import kotlinx.serialization.json.contentOrNull
 
 /**
  * RFC 9396 风格的结构化授权细节投影：把一次能力调用的参数映射为「动作 + 多字段语义」，
- * 供审批卡展示与审计摘要使用。纯函数、无 Android 依赖，JVM 可测。
+ * 供审批卡展示、工具行摘要与审计摘要共用。纯函数、无 Android 依赖，JVM 可测。
  *
- * 只做确定性映射：无法解析或字段缺失时 [confidence] = false，绝不猜测语义。
- * 展示前由调用方先过 [InvisibleText.strip]。
+ * 单一投影（C5）：审批卡、工具行摘要与 `displayedIntentDigest` 都从 [project] 来，避免
+ * `ToolPresentation.summary` 与卡片各写一套映射而漂移。只做确定性映射：无法解析或字段缺失时
+ * [Data.confidence] = false，绝不猜测语义；展示前统一过 [InvisibleText.strip]。
  */
 object ApprovalIntent {
     enum class FieldKey {
@@ -20,32 +23,73 @@ object ApprovalIntent {
 
     data class Field(val key: FieldKey, val value: String)
 
-    data class Data(val fields: List<Field>, val confidence: Boolean) {
-        /** 展示内容的确定性摘要（FNV-1a 64-bit），用于绑定用户所见语义与执行参数。 */
+    data class Data(
+        val fields: List<Field>,
+        val confidence: Boolean,
+        /** True when a field value was cut or some arguments were not projected (long args). */
+        val truncated: Boolean = false,
+    ) {
+        /** Deterministic digest of exactly the semantics shown to the user. */
         fun digest(): String {
-            val payload = fields.joinToString("\n") { it.key.name + "=" + it.value }
+            val payload = buildString {
+                append(if (confidence) "confident" else "unparsed")
+                append('\n')
+                append(if (truncated) "truncated" else "complete")
+                fields.forEach { append('\n').append(it.key.name).append('=').append(it.value) }
+            }
             var h = -3750763034362895579L
             for (b in payload.toByteArray(Charsets.UTF_8)) h = (h xor (b.toLong() and 0xff)) * 1099511628211L
             return java.lang.Long.toHexString(h)
         }
+
+        /** One-line summary for tool rows; null when there is nothing meaningful to show. */
+        fun summary(): String? = fields.joinToString(" · ") { it.value }.takeIf { it.isNotBlank() }
     }
+
+    /**
+     * Double binding: what the card displayed (semantic projection) and what the engine will execute
+     * (the canonical args digest from `approval/request`). Recorded in the approval ledger and kept
+     * with the one-shot binding, so a later audit can pair the two with the same callId.
+     */
+    data class ConsentBinding(
+        val displayedIntentDigest: String,
+        val dispatchedArgsDigest: String?,
+        val bindingTimestamp: Long,
+        val bindingMethod: String = METHOD,
+    ) {
+        companion object { const val METHOD = "intent-projection+argsDigest" }
+    }
+
+    fun binding(data: Data, dispatchedArgsDigest: String?, now: Long): ConsentBinding =
+        ConsentBinding(data.digest(), dispatchedArgsDigest, now)
 
     private fun JsonObject.s(k: String): String? = (this[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
     private fun JsonObject.b(k: String): Boolean? = (this[k] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
     private fun JsonObject.arr(k: String): List<String> = (this[k] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
     private fun String.cut(max: Int = 160) = if (length <= max) this else take(max) + "…"
-    private fun List<Field>.distinctValues(): List<Field> = distinctBy { it.key to it.value }
 
     fun project(tool: String, argsJson: String?): Data {
-        val a = parseArgs(argsJson) ?: return Data(emptyList(), confidence = false)
+        if (argsJson.isNullOrBlank()) return Data(emptyList(), confidence = false)
+        val a = runCatching { RpcJson.parseToJsonElement(argsJson) as? JsonObject }.getOrNull()
+            ?: return Data(emptyList(), confidence = false)
         val f = mutableListOf<Field>()
-        fun add(key: FieldKey, value: String?) { if (!value.isNullOrBlank()) f += Field(key, value.cut()) }
+        var truncated = false
+        fun add(key: FieldKey, value: String?) {
+            if (value.isNullOrBlank()) return
+            val clean = InvisibleText.strip(value)
+            if (clean.length > 160) truncated = true
+            f += Field(key, clean.cut())
+        }
         fun addAll(vararg pairs: Pair<FieldKey, String?>) = pairs.forEach { (k, v) -> add(k, v) }
+        fun limited(entries: Collection<*>, max: Int) { if (entries.size > max) truncated = true }
 
         when {
             tool == "adb_op" -> {
-                add(FieldKey.COMMAND, a.s("op"))
-                (a["args"] as? JsonObject)?.entries?.take(6)?.forEach { (k, v) ->
+                val rawOp = a.s("op")
+                add(FieldKey.COMMAND, rawOp?.let { CommandCatalog.op(it)?.name ?: it })
+                val args = (a["args"] as? JsonObject)?.entries.orEmpty()
+                limited(args, 6)
+                args.take(6).forEach { (k, v) ->
                     add(FieldKey.NOTE, k + ": " + ((v as? JsonPrimitive)?.contentOrNull ?: v.toString().cut(80)))
                 }
             }
@@ -56,15 +100,32 @@ object ApprovalIntent {
             tool in setOf("file_write", "write", "edit", "str_replace_editor", "file_edit") -> {
                 add(FieldKey.PATH, a.s("path") ?: a.s("file_path"))
                 add(FieldKey.DESTINATION, a.s("from"))
-                add(FieldKey.CONTENT, a.s("content") ?: a.s("old_string")?.let { "old: " + it })
-                add(FieldKey.MODE, a.s("mode"))
+                add(FieldKey.CONTENT, a.s("content") ?: a.s("old_string") ?: a.s("old"))
+                add(FieldKey.MODE, listOfNotNull(a.s("mode"), a.b("all")?.let { if (it) "all" else null }, a.b("append")?.let { if (it) "append" else null }).joinToString(" · "))
+                add(FieldKey.NOTE, a.s("expr")?.let { "expr: $it" })
+                add(FieldKey.NOTE, a.s("as")?.let { "as: $it" })
             }
             tool in setOf("file_delete", "file_delete_probe", "file_delete_confirm", "file_mkdir", "file_list", "file_stat", "file_read", "read", "read_image", "grep", "glob", "file_search") -> {
                 add(FieldKey.PATH, a.s("path") ?: a.s("file_path") ?: a.s("paths")?.let { "[" + it + "]" })
                 add(FieldKey.QUERY, a.s("pattern") ?: a.s("query"))
                 add(FieldKey.MODE, a.s("recursive")?.let { if (it == "true") "recursive" else null })
             }
-            tool == "file_move" || tool == "archive_create" || tool == "archive_extract" -> {
+            tool == "file_move" -> {
+                val items = a["items"] as? JsonArray
+                if (items != null) {
+                    limited(items, 4)
+                    items.take(4).forEach { el ->
+                        val o = el as? JsonObject ?: return@forEach
+                        add(FieldKey.PATH, o.s("from"))
+                        add(FieldKey.DESTINATION, o.s("to"))
+                    }
+                } else {
+                    add(FieldKey.PATH, a.s("path") ?: a.s("paths")?.let { "[" + it + "]" })
+                    add(FieldKey.DESTINATION, a.s("to") ?: a.s("dest"))
+                }
+                add(FieldKey.MODE, a.b("copy")?.let { if (it) "copy" else null })
+            }
+            tool == "archive_create" || tool == "archive_extract" -> {
                 add(FieldKey.PATH, a.s("path") ?: a.s("archive") ?: a.s("paths")?.let { "[" + it + "]" })
                 add(FieldKey.DESTINATION, a.s("to") ?: a.s("dest") ?: a.s("output"))
             }
@@ -91,11 +152,26 @@ object ApprovalIntent {
                 add(FieldKey.RECIPIENT, a.s("to") ?: a.s("package") ?: a.s("key"))
                 add(FieldKey.CONTENT, a.s("body") ?: a.s("text"))
             }
-            tool == "clipboard_set" || tool == "app_note" -> add(FieldKey.CONTENT, a.s("text"))
+            tool == "notification_list" || tool == "notification_dismiss" || tool == "notification_open" -> {
+                add(FieldKey.PACKAGE, a.s("package"))
+                add(FieldKey.TARGET, a.s("key"))
+                add(FieldKey.ACTION, a.s("action"))
+            }
+            tool == "clipboard_set" || tool == "app_note" -> {
+                add(FieldKey.CONTENT, a.s("text"))
+                add(FieldKey.ACTION, a.s("action"))
+                add(FieldKey.PACKAGE, a.s("app"))
+                add(FieldKey.TARGET, a.s("id"))
+            }
+            tool == "app_info" || tool == "app_guide" -> {
+                add(FieldKey.PACKAGE, a.s("package") ?: a.s("app"))
+            }
             tool in setOf("app_launch", "app_open_link", "app_send_intent", "share_to_app") -> {
                 add(FieldKey.PACKAGE, a.s("package"))
                 add(FieldKey.ACTION, a.s("action") ?: a.s("uri"))
                 add(FieldKey.CONTENT, a.s("text"))
+                add(FieldKey.PATH, a.s("paths")?.let { "[" + it + "]" })
+                if (a["extras"] is JsonObject) truncated = true
             }
             tool in setOf("browser_open", "web_fetch", "browser_click") -> {
                 add(FieldKey.URL, a.s("url"))
@@ -106,6 +182,10 @@ object ApprovalIntent {
                 add(FieldKey.KEY, listOfNotNull(a.s("namespace"), a.s("key")).joinToString("."))
                 add(FieldKey.VALUE, a.s("value"))
             }
+            tool == "setting_get" -> {
+                add(FieldKey.KEY, listOfNotNull(a.s("namespace"), a.s("key")).joinToString("."))
+                add(FieldKey.QUERY, a.s("filter"))
+            }
             tool in setOf("volume_set", "brightness_set", "wifi_toggle", "bluetooth_toggle", "mobile_data_toggle", "flashlight", "dnd_set", "sound_mode") -> {
                 add(FieldKey.VALUE, a.s("percent")?.let { it + "%" } ?: a.s("on")?.let { if (it == "true") "on" else "off" } ?: a.s("mode"))
                 add(FieldKey.SCOPE, a.s("stream"))
@@ -114,13 +194,21 @@ object ApprovalIntent {
             tool in setOf("rule_create", "rule_update", "rule_delete") -> {
                 add(FieldKey.TARGET, (a["rule"] as? JsonObject)?.s("name") ?: a.s("id"))
                 add(FieldKey.SCOPE, a.arr("allowedTools").takeIf { it.isNotEmpty() }?.joinToString(", "))
+                if (a["rule"] is JsonObject) truncated = true
             }
             tool == "media_control" -> add(FieldKey.ACTION, a.s("action"))
+            tool == "hand_to_user" -> {
+                add(FieldKey.CONTENT, a.s("reason"))
+                add(FieldKey.MODE, a.s("kind"))
+            }
             tool == "calendar_add" || tool == "calendar_new_event" -> addAll(FieldKey.TEXT to a.s("title"), FieldKey.WHEN to (a.s("start") ?: a.s("time")))
             else -> {
-                // 非内置工具（插件/MCP）：逐项列出全部标量字段，而不是只取第一个。
-                a.entries.take(8).forEach { (k, v) ->
-                    val value = (v as? JsonPrimitive)?.contentOrNull ?: v.toString().cut(80)
+                // 非内置工具（插件/MCP）：逐项列出标量字段，而不是只取第一个；超出 8 项标为未展开。
+                val entries = a.entries
+                limited(entries, 8)
+                entries.take(8).forEach { (k, v) ->
+                    val primitive = v as? JsonPrimitive
+                    val value = primitive?.contentOrNull ?: v.toString().cut(80)
                     val key = when (k.lowercase()) {
                         "url", "uri" -> FieldKey.URL
                         "path", "file_path" -> FieldKey.PATH
@@ -132,11 +220,13 @@ object ApprovalIntent {
                         "mode", "action" -> FieldKey.MODE
                         else -> FieldKey.NOTE
                     }
-                    add(key, k + ": " + value)
+                    add(key, if (key == FieldKey.NOTE) "$k: $value" else value)
                 }
             }
         }
-        val unique = f.distinctValues()
-        return Data(unique, confidence = unique.isNotEmpty())
+        val unique = f.distinctBy { it.key to it.value }
+        // "{}" is a successfully parsed no-argument call; non-empty args that produced no field are unparsed.
+        val confidence = unique.isNotEmpty() || a.isEmpty()
+        return Data(unique, confidence, truncated)
     }
 }

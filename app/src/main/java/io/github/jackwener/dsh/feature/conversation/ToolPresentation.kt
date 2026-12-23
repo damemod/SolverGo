@@ -5,9 +5,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.session.Block
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
+import io.github.jackwener.dsh.core.session.ApprovalIntent
 
 /**
  * Step-group activities (dsh ChatGroupSeat titles) plus phone activities. [counted] titles take
@@ -145,52 +143,19 @@ object ToolPresentation {
         else -> R.string.tool_generic
     }
 
-    private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-
-    /** One-line row summary built from the call arguments (path, command, query, target...). */
+    /**
+     * One-line row summary derived from the same [ApprovalIntent] projection as the approval card
+     * (C5 single projection), so history rows and the card can never describe one call differently.
+     */
     fun summary(context: Context, t: Block.Tool): String? {
-        val a = t.args ?: return t.arguments.take(80).ifBlank { null }
-        return when (t.name) {
-            "adb_op" -> a.str("op")?.let { op -> (a["args"] as? JsonObject)?.entries?.joinToString(", ") { (k, v) -> "$k=$v" }?.let { "$op($it)" } ?: op }
-            "bash", "pwsh", "shell", "adb_shell", "termux_run" -> a.str("command")?.lineSequence()?.firstOrNull()
-            "read", "write", "edit", "str_replace_editor", "read_image" -> a.str("path") ?: a.str("file_path")
-            "grep", "glob" -> a.str("pattern") ?: a.str("query")
-            "web_search" -> a.str("query")
-            "web_fetch" -> a.str("url")
-            "todo_write" -> null
-            "load_tools" -> (a["names"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.joinToString(", ")
-            "screen_tap" -> a.str("text")?.let { "“$it”" } ?: a.str("node")?.let { "#$it" }
-                ?: if (a.str("x") != null) "(${a.str("x")}, ${a.str("y")})" else null
-            "screen_swipe" -> "(${a.str("x1")}, ${a.str("y1")}) → (${a.str("x2")}, ${a.str("y2")})"
-            "screen_scroll", "browser_scroll" -> a.str("direction")
-            "screen_type", "browser_type" -> a.str("text")?.let { "“${it.take(60)}”" }
-            "screen_key" -> a.str("key")
-            "screen_set_wheel" -> a.str("value")?.let { "→ “$it”" }
-            "calendar_new_event" -> a.str("title")
-            "app_launch", "app_info", "share_to_app" -> a.str("package")
-            "app_open_link" -> a.str("uri")
-            "hand_to_user" -> a.str("reason")
-            "app_guide" -> a.str("app")
-            "app_note" -> a.str("text")?.let { "“${it.take(60)}”" } ?: a.str("id") ?: a.str("app")
-            "app_send_intent" -> a.str("action")
-            "browser_open" -> a.str("url")
-            "browser_click" -> a.str("id")?.let { "[$it]" }
-            "sms_send" -> a.str("to")
-            "volume_set", "brightness_set" -> a.str("percent")?.let { "$it%" } ?: a.str("stream")
-            "wifi_toggle", "bluetooth_toggle", "mobile_data_toggle", "flashlight", "dnd_set" ->
-                a.str("on")?.let { if (it == "true") context.getString(R.string.on) else context.getString(R.string.off) } ?: a.str("mode")
-            "alarm_set" -> a.str("hour")?.let { h -> "%02d:%02d".format(h.toIntOrNull() ?: 0, a.str("minute")?.toIntOrNull() ?: 0) }
-            "sound_mode" -> a.str("mode")
-            "media_control" -> a.str("action")
-            "contacts_search", "app_list", "file_search" -> a.str("query")
-            "file_write" -> listOfNotNull(a.str("from"), a.str("path")).joinToString(" → ")
-            "file_list", "file_stat", "file_read", "file_mkdir", "file_delete", "file_delete_probe", "file_delete_confirm" -> a.str("path") ?: a.str("paths")
-            "file_move" -> listOfNotNull(a.str("path") ?: a["paths"]?.toString(), a.str("dest")).joinToString(" → ")
-            "rule_create", "rule_update" -> (a["rule"] as? JsonObject)?.str("name") ?: a.str("id")
-            "setting_put" -> listOfNotNull(a.str("namespace"), a.str("key")).joinToString(".")
-            "clipboard_set" -> a.str("text")?.take(60)
-            else -> a.entries.firstOrNull { it.value is JsonPrimitive }?.let { (it.value as JsonPrimitive).contentOrNull }?.take(80)
+        val intent = ApprovalIntent.project(t.name, t.arguments)
+        val parts = intent.fields.map { field ->
+            if (field.key == ApprovalIntent.FieldKey.VALUE && (field.value == "on" || field.value == "off")) {
+                context.getString(if (field.value == "on") R.string.on else R.string.off)
+            } else field.value
         }
+        return parts.joinToString(" · ").takeIf { it.isNotBlank() }
+            ?: t.arguments.takeIf { it.isNotBlank() && it != "{}" }?.take(80)
     }
 
     /** Step-group title: the top two activities joined with 并, overflow gets 等. Counted activities show their count. */

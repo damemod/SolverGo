@@ -77,6 +77,12 @@ object ApprovalAudit {
      * @param source 谁提出的调用，见 [SOURCE_ENGINE] / [SOURCE_RULE_AGENT] / [SOURCE_RULE_STEPS]；缺省时省略
      * @param ruleId 无人值守调用的规则 id；缺省时省略（旧事件的 preset 只有字面量 "rule"）
      * @param argsDigest 引擎审批请求携带的参数摘要（仅摘要，不记参数原文）；缺省时省略
+     * @param displayedIntentDigest 审批卡实际展示的语义投影摘要（C5 双绑定）；缺省时省略
+     * @param bindingMethod 双绑定的生成方式（如 intent-projection+argsDigest）；缺省时省略
+     * @param finalitySink 判定时工具描述符的 finality_sink 快照；缺省时省略
+     * @param channel 执行通道（app/screen/shell/file/browser/network/rule）；缺省时省略
+     * @param effectCode 执行点效果验证码（preflight_failed / premise_changed / effect_unverified /
+     *                   setting_ignored_by_rom）；缺省时省略
      */
     fun record(
         tool: String,
@@ -90,6 +96,11 @@ object ApprovalAudit {
         source: String? = null,
         ruleId: String? = null,
         argsDigest: String? = null,
+        displayedIntentDigest: String? = null,
+        bindingMethod: String? = null,
+        finalitySink: Boolean? = null,
+        channel: String? = null,
+        effectCode: String? = null,
     ): JsonObject = buildJsonObject {
         put("tool", tool)
         put("scope", scope)
@@ -102,5 +113,10 @@ object ApprovalAudit {
         if (source != null) put("source", source)
         if (ruleId != null) put("ruleId", ruleId)
         if (argsDigest != null) put("argsDigest", argsDigest)
+        if (displayedIntentDigest != null) put("displayedIntentDigest", displayedIntentDigest)
+        if (bindingMethod != null) put("bindingMethod", bindingMethod)
+        if (finalitySink != null) put("finalitySink", finalitySink)
+        if (channel != null) put("channel", channel)
+        if (effectCode != null) put("effectCode", effectCode)
     }
 }

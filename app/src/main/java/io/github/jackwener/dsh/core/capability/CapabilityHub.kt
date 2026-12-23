@@ -198,7 +198,8 @@ class CapabilityHub @Inject constructor(
     suspend fun invoke(params: JsonObject, viaEngine: Boolean = false): ToolResult {
         val name = params["tool"]?.jsonPrimitive?.contentOrNull ?: return ToolResult.error("invalid_args", "missing tool")
         if (allTools[name] == null) return ToolResult.error("invalid_args", "unknown tool $name")
-        val raw = dispatch(params, viaEngine)
+        val outcome = dispatch(params, viaEngine)
+        val raw = outcome.result
         val untrusted = raw.ok && ToolSources.isUntrusted(name)
         val st = settings.current()
         val isolated = if (untrusted && st.dualLlmIsolation) quarantine(name, raw, st) else raw
@@ -224,7 +225,8 @@ class CapabilityHub @Inject constructor(
                 else -> io.github.jackwener.dsh.core.session.ApprovalAudit.EXEC_ERROR
             }
             runCatching { sessions.get().auditExecution(sessionId, name, callId, verdict, source, ruleId?.toString(), preset,
-                params["argsDigest"]?.jsonPrimitive?.contentOrNull) }
+                params["argsDigest"]?.jsonPrimitive?.contentOrNull, outcome.effectCode,
+                allTools[name]?.descriptor?.channel?.id) }
                 .onFailure { if (it is CancellationException) throw it }
         }
         return result
@@ -271,37 +273,44 @@ class CapabilityHub @Inject constructor(
         }
     }
 
-    private suspend fun dispatch(params: JsonObject, viaEngine: Boolean): ToolResult {
-        val name = params["tool"]?.jsonPrimitive?.contentOrNull ?: return ToolResult.error("invalid_args", "missing tool")
+    private data class DispatchOutcome(val result: ToolResult, val effectCode: String? = null)
+
+    private suspend fun dispatch(params: JsonObject, viaEngine: Boolean): DispatchOutcome {
+        val name = params["tool"]?.jsonPrimitive?.contentOrNull ?: return DispatchOutcome(ToolResult.error("invalid_args", "missing tool"))
         val sessionId = params["sessionId"]?.jsonPrimitive?.contentOrNull ?: ""
         val callId = params["callId"]?.jsonPrimitive?.contentOrNull ?: ""
         val args = (params["args"] as? JsonObject) ?: JsonObject(emptyMap())
-        val tool = allTools[name] ?: return ToolResult.error("invalid_args", "unknown tool $name")
+        val tool = allTools[name] ?: return DispatchOutcome(ToolResult.error("invalid_args", "unknown tool $name"))
         val group = ToolGroup.of(tool.descriptor.group)
-        if (group !in settings.current().enabledGroups) return ToolResult.error("not_authorized",
-            "The '${tool.descriptor.group}' capability is turned off. Ask the user to enable it in DSH → Settings → Agent.")
+        if (group !in settings.current().enabledGroups) return DispatchOutcome(ToolResult.error("not_authorized",
+            "The '${tool.descriptor.group}' capability is turned off. Ask the user to enable it in DSH → Settings → Agent."))
         // Backstop for session modes (plugin-mode already hides these tools from the conversation).
-        if (group != null && !sessions.get().modeAllowsGroup(sessionId, group)) return ToolResult.error("not_authorized",
-            "The '${tool.descriptor.group}' tools are not available in this conversation's mode; nothing was done. Tell the user it needs a conversation in another mode.")
+        if (group != null && !sessions.get().modeAllowsGroup(sessionId, group)) return DispatchOutcome(ToolResult.error("not_authorized",
+            "The '${tool.descriptor.group}' tools are not available in this conversation's mode; nothing was done. Tell the user it needs a conversation in another mode."))
         val ruleId = ruleIdOfSession(sessionId)
         if (ruleId != null) {
             val spec = rules.get(ruleId)?.let { e -> runCatching { RpcJson.decodeFromString(RuleSpec.serializer(), e.specJson) }.getOrNull() }
-            if (spec == null || name !in spec.allowedTools) return ToolResult.error("not_authorized",
-                "tool_not_authorized: '$name' is not in this automation's approved tool list.")
+            if (spec == null || name !in spec.allowedTools) return DispatchOutcome(ToolResult.error("not_authorized",
+                "tool_not_authorized: '$name' is not in this automation's approved tool list."))
         }
         // Screen privacy is a bridge-wide gate: no tool may read or operate a blocked package,
         // whether it names one in its arguments (adb_op/app_*) or acts on the current screen.
         val privacy = settings.current()
         if (privacy.screenBlocked.isNotEmpty()) {
             val foreground = if (name.startsWith("screen_")) {
+                // The screen call may target the conversation's agent display, not the user's main
+                // screen: resolve the package of the display the call actually acts on.
+                val displayId = if (args.str("screen") == "main") Display.DEFAULT_DISPLAY
+                    else agentScreen.current(sessionId) ?: Display.DEFAULT_DISPLAY
                 val a11y = DshAccessibilityService.instance
-                runCatching { a11y?.snapshot(Display.DEFAULT_DISPLAY)?.packageName }.getOrNull()
-                    ?: a11y?.let { DshAccessibilityService.foregroundPackage.value }
-                    ?: deviceShell.foregroundPackage()
+                runCatching { a11y?.snapshot(displayId)?.packageName }.getOrNull()
+                    ?: if (displayId == Display.DEFAULT_DISPLAY) {
+                        a11y?.let { DshAccessibilityService.foregroundPackage.value } ?: deviceShell.foregroundPackage()
+                    } else runCatching { agentScreen.tasks().firstOrNull { it.displayId == displayId }?.packageName }.getOrNull()
             } else null
             ScreenPrivacy.firstBlocked(args, foreground, privacy.screenBlocked)?.let { pkg ->
-                return ToolResult.error("screen_blocked",
-                    "The user's screen privacy policy blocks reading or operating '$pkg'. Ask the user to handle this app themselves, or use another app.")
+                return DispatchOutcome(ToolResult.error("screen_blocked",
+                    "The user's screen privacy policy blocks reading or operating '$pkg'. Ask the user to handle this app themselves, or use another app."))
             }
         }
         val unattended = ruleId != null
@@ -313,9 +322,13 @@ class CapabilityHub @Inject constructor(
             // binding is refused; read-only tools and rule steps legitimately have no binding.
             val requireBinding = tool.descriptor.risk != Risk.read
             sessions.get().verifyApproval(sessionId, callId, name, digest, requireBinding)?.let { reason ->
-                return ToolResult.error("approval_mismatch", reason)
+                return DispatchOutcome(ToolResult.error("approval_mismatch", reason))
             }
         }
+        // C6: declared pre-flight reads run before any side effect. A failed read is
+        // PREFLIGHT_FAILED (nothing done); a successful read that disproves the premise is
+        // PREMISE_CHANGED (nothing done, ask again). Both stop the call; neither is retried here.
+        runPreflight(tool.descriptor.preflight, args)?.let { return it }
         val requested = params["timeoutMs"]?.jsonPrimitive?.longOrNull?.takeIf { it > 0 }
         // Bridge calls carry the engine's timeout; rule steps (no engine) may wait longer for an unlock.
         val budget = requested ?: if (sessionId.isEmpty() || unattended && tool.needsUnlock) UNATTENDED_UNLOCK_WAIT_MS else tool.descriptor.timeoutMs
@@ -326,21 +339,32 @@ class CapabilityHub @Inject constructor(
         // A screen call without an agent screen to act on works on the user's own screen (AgentScreen.target).
         val mainScreen = name.startsWith("screen_") && (args.str("screen") == "main" || agentScreen.current(sessionId) == null)
         _live.update { it + (liveKey to LiveCall(sessionId, name, mainScreen, acts = tool.descriptor.risk != Risk.read)) }
-        val result = try {
+        val raw = try {
             withTimeoutOrNull(budgetMs) { run(tool, name, args, call) }?.also { experience.observe(sessionId, name, args, it) }
         } finally {
             _live.update { it - liveKey }
         }
-        // The user's card stays on the phone (docs/RESULT-CARDS.md §1): an app/card record, never in the bridge reply.
-        result?.card?.let { card -> if (sessionId.isNotEmpty() && callId.isNotEmpty()) runCatching { sessions.get().recordCard(sessionId, callId, name, card) }
-            .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "card of $name not recorded", it) } }
-        return result ?: call.waitingFor.let { waiting ->
+        var result = raw ?: call.waitingFor.let { waiting ->
             if (waiting != null) ToolResult.error("waiting_for_user",
                 "Still waiting for the user to $waiting after ${budgetMs / 1000}s, so the call was cancelled and nothing was done. " +
                     "Call the tool again when the user is ready, or tell them what is needed.")
             else ToolResult.error("timeout", "The step did not finish within ${budgetMs / 1000}s and was cancelled. " +
                 "Check the current state (e.g. screen_read / device_status) before retrying.")
         }
+        var effectCode: String? = null
+        if (raw != null && raw.ok) {
+            tool.descriptor.postflight?.let { query ->
+                val verified = verifyPostflight(query, args)
+                if (verified.code != null) {
+                    effectCode = verified.code
+                    result = result.appendText(verified.note)
+                }
+            }
+        }
+        // The user's card stays on the phone (docs/RESULT-CARDS.md §1): an app/card record, never in the bridge reply.
+        result.card?.let { card -> if (sessionId.isNotEmpty() && callId.isNotEmpty()) runCatching { sessions.get().recordCard(sessionId, callId, name, card) }
+            .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "card of $name not recorded", it) } }
+        return DispatchOutcome(result, effectCode)
     }
 
     /**
@@ -470,6 +494,96 @@ class CapabilityHub @Inject constructor(
         return if (roots.isEmpty()) "" else " Currently granted folders: ${roots.joinToString(", ")}."
     }
 
+    private data class VerifiedEffect(val code: String?, val note: String)
+
+    /**
+     * Runs declarative pre-flight probes. A probe failure and a disproved premise are different
+     * outcomes: the first means "could not check", the second "checked and it no longer holds".
+     * Both refuse the action without retrying; the model sees which one happened.
+     */
+    private suspend fun runPreflight(queries: List<ReadQuery>, args: JsonObject): DispatchOutcome? {
+        for (query in queries) {
+            when (val probe = probe(query, args)) {
+                is ProbeResult.Ok -> Unit
+                is ProbeResult.Failed -> return DispatchOutcome(
+                    ToolResult.error(EffectCode.PREFLIGHT_FAILED,
+                        "Pre-flight check failed (${query.probe}): ${probe.reason}. Nothing was done; do not retry blindly, check the device state first."),
+                    EffectCode.PREFLIGHT_FAILED,
+                )
+                is ProbeResult.PremiseChanged -> return DispatchOutcome(
+                    ToolResult.error(EffectCode.PREMISE_CHANGED,
+                        "The premise changed (${query.probe}): ${probe.reason}. Nothing was done; check the current state and ask again."),
+                    EffectCode.PREMISE_CHANGED,
+                )
+            }
+        }
+        return null
+    }
+
+    /**
+     * Post-flight effect verification: a mismatch or an unreadable value is recorded (never retried
+     * automatically), and the model is told so it can check the real state before relying on it.
+     */
+    private suspend fun verifyPostflight(query: ReadQuery, args: JsonObject): VerifiedEffect {
+        return when (val read = probe(query, args)) {
+            is ProbeResult.Failed -> VerifiedEffect(EffectCode.EFFECT_UNVERIFIED,
+                "Effect verification failed (${read.reason}); the action may not have taken effect. Check the current state before relying on it; do not retry automatically.")
+            is ProbeResult.PremiseChanged -> VerifiedEffect(EffectCode.EFFECT_UNVERIFIED,
+                "Effect verification could not confirm the result (${read.reason}). Check the current state before relying on it; do not retry automatically.")
+            is ProbeResult.Ok -> {
+                val expected = query.expectArg?.let { args.str(it) }
+                if (expected != null && read.value != expected) {
+                    if (query.probe == "setting") {
+                        VerifiedEffect(EffectCode.SETTING_IGNORED_BY_ROM,
+                            "The system did not store the requested setting (the ROM may ignore or override it). Check the current value; do not retry automatically.")
+                    } else {
+                        VerifiedEffect(EffectCode.EFFECT_UNVERIFIED,
+                            "The read-back did not match the requested value. Check the current state; do not retry automatically.")
+                    }
+                } else VerifiedEffect(null, "")
+            }
+        }
+    }
+
+    /** Structured, deterministic read probes; free text/OCR never enters an authorization decision. */
+    private suspend fun probe(query: ReadQuery, args: JsonObject): ProbeResult = when (query.probe) {
+        "setting" -> {
+            val ns = ReadQueries.value(query, "namespace", args)
+            val key = ReadQueries.value(query, "key", args)
+            if (ns !in setOf("system", "secure", "global") || key == null || !SETTING_KEY.matches(key)) {
+                ProbeResult.Failed("invalid setting probe arguments")
+            } else {
+                val cr = context.contentResolver
+                val direct = runCatching {
+                    when (ns) {
+                        "system" -> android.provider.Settings.System.getString(cr, key)
+                        "secure" -> android.provider.Settings.Secure.getString(cr, key)
+                        else -> android.provider.Settings.Global.getString(cr, key)
+                    }
+                }
+                if (direct.isSuccess) {
+                    ProbeResult.Ok(direct.getOrNull())
+                } else if (deviceShell.available()) {
+                    val r = runCatching { deviceShell.exec("settings get $ns $key") }.getOrNull()
+                    if (r != null && r.code == 0) ProbeResult.Ok(r.output.trim().takeUnless { it == "null" })
+                    else ProbeResult.Failed("cannot read $ns/$key")
+                } else {
+                    ProbeResult.Failed("cannot read $ns/$key (no shell access)")
+                }
+            }
+        }
+        "package_installed" -> {
+            val pkg = ReadQueries.value(query, "package", args)
+            if (pkg.isNullOrBlank()) {
+                ProbeResult.Failed("missing package")
+            } else {
+                val installed = runCatching { context.packageManager.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
+                if (installed) ProbeResult.Ok(pkg) else ProbeResult.PremiseChanged("package $pkg is not installed")
+            }
+        }
+        else -> ProbeResult.Failed("unknown read probe ${query.probe}")
+    }
+
     private fun mediaCard(sessionId: String, file: String): Card.Media {
         val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         ShotStore.file(context, sessionId, file)?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it.path, o) } }
@@ -481,6 +595,7 @@ class CapabilityHub @Inject constructor(
         private const val QUARANTINE_METHOD = "android/quarantine/sanitize"
         private const val QUARANTINE_MAX_CHARS = 12_000
         private const val QUARANTINE_TIMEOUT_MS = 35_000L
+        private val SETTING_KEY = Regex("^[A-Za-z0-9_.]+$")
         /** Tools whose image result is shown as a Media card. */
         private val MEDIA_TOOLS = setOf("screen_capture", "browser_screenshot")
 

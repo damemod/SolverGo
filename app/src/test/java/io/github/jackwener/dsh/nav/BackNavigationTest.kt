@@ -42,7 +42,7 @@ class BackNavigationTest {
 
     private val routeClasses = listOf(HomeRoute::class, OnboardingRoute::class, OnboardingKeyRoute::class, EnhanceRoute::class, PlatformWebRoute::class,
         AutomationRoute::class, RuleRoute::class, SettingsRoute::class, SectionRoute::class, ProviderRoute::class, ModeRoute::class, PluginRoute::class,
-        MarketEntryRoute::class, IndexesRoute::class, McpRoute::class, AppNotesRoute::class, AppNotesGroupRoute::class, NotifAppsRoute::class)
+        MarketEntryRoute::class, IndexesRoute::class, McpRoute::class, AppNotesRoute::class, AppNotesGroupRoute::class, AppPrivacyDetailRoute::class)
 
     private fun routeOf(e: NavBackStackEntry): Any = e.toRoute(routeClasses.first { e.destination.hasRoute(it) })
     private fun pages(): List<Any> = nav.currentBackStack.value.filter { it.destination !is NavGraph }.map(::routeOf)
@@ -70,7 +70,7 @@ class BackNavigationTest {
         add(ext + McpRoute("s1")); add(ext + McpRoute()); add(ext + McpRoute(npm = true))
         val agent = settings + section(SettingsSection.Agent)
         add(agent + AppNotesRoute); add(agent + AppNotesRoute + AppNotesGroupRoute("com.example"))
-        add(settings + section(SettingsSection.Phone) + NotifAppsRoute)
+        add(settings + section(SettingsSection.Privacy) + AppPrivacyDetailRoute("com.example"))
     }
 
     @Test fun startsAtHomeAndHomeIsTheRoot() {

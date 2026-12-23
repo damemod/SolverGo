@@ -40,4 +40,25 @@ class ApprovalIntentTest {
         val b = ApprovalIntent.project("sms_send", """{"to":"1","body":"x"}""")
         assertEquals(a.digest(), b.digest())
     }
+
+    @Test fun `no-argument call is confidently parsed and long content is marked truncated`() {
+        val empty = ApprovalIntent.project("device_status", "{}")
+        assertTrue("an empty object is a valid no-argument call", empty.confidence)
+        assertTrue(empty.fields.isEmpty())
+        val long = ApprovalIntent.project("file_write", """{"path":"/sdcard/a.txt","content":"${"x".repeat(300)}"}""")
+        assertTrue(long.confidence)
+        assertTrue("long projected content must be marked as not fully shown", long.truncated)
+        assertFalse(ApprovalIntent.project("file_write", """{"path":"/sdcard/a.txt","content":"hi"}""").truncated)
+    }
+
+    @Test fun `single projection drives summary and digest changes with displayed semantics`() {
+        val a = ApprovalIntent.project("sms_send", """{"to":"+8613800000000","body":"hello"}""")
+        val b = ApprovalIntent.project("sms_send", """{"to":"+8613800000000","body":"bye"}""")
+        assertEquals("+8613800000000 · hello", a.summary())
+        assertFalse(a.digest() == b.digest())
+        val binding = ApprovalIntent.binding(a, "args-digest", 123L)
+        assertEquals(a.digest(), binding.displayedIntentDigest)
+        assertEquals("args-digest", binding.dispatchedArgsDigest)
+        assertEquals(123L, binding.bindingTimestamp)
+    }
 }

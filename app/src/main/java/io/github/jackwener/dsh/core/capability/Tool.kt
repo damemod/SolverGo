@@ -38,6 +38,18 @@ data class ToolDescriptor(
     val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     /** Whether this capability can back a delegated session grant (free-form shell cannot). */
     @SerialName("finality_sink") val finalitySink: Boolean = true,
+    /** Execution channel: app API/Intent, screen, shell, file, browser, network or rule. */
+    val channel: ToolChannel = ToolChannel.APP,
+    /**
+     * Whether the premise can be checked through a deterministic read interface (declarative
+     * [preflight]/[postflight] probes, or the tool's own structured readback such as screen locate).
+     * False forces a per-call decision and is shown on the approval card as "cannot pre-verify".
+     */
+    @SerialName("preflight_verifiable") val preflightVerifiable: Boolean = true,
+    /** Declarative read probes run before the tool body; a failure stops the call. */
+    val preflight: List<ReadQuery> = emptyList(),
+    /** Declarative read probe run after a successful tool body; a mismatch is recorded, never auto-retried. */
+    val postflight: ReadQuery? = null,
 ) {
     companion object {
         const val DEFAULT_TIMEOUT_MS = 5 * 60_000L
@@ -130,8 +142,26 @@ abstract class Tool(
     /** See [ToolDescriptor.timeoutMs]. */
     timeoutMs: Long = if (needsUnlock) ToolDescriptor.UNLOCK_TIMEOUT_MS else ToolDescriptor.DEFAULT_TIMEOUT_MS,
     finalitySink: Boolean = true,
+    /** Null = derive from [group]; shell tools that cross the uid-2000 boundary declare [ToolChannel.SHELL]. */
+    channel: ToolChannel? = null,
+    preflightVerifiable: Boolean = true,
+    preflight: List<ReadQuery> = emptyList(),
+    postflight: ReadQuery? = null,
 ) {
-    val descriptor = ToolDescriptor(name, group.id, description, SchemaBuilder().apply(schema).build(), risk, needsUnlock, timeoutMs, finalitySink)
+    val descriptor = ToolDescriptor(
+        name = name,
+        group = group.id,
+        description = description,
+        inputSchema = SchemaBuilder().apply(schema).build(),
+        risk = risk,
+        needsUnlock = needsUnlock,
+        timeoutMs = timeoutMs,
+        finalitySink = finalitySink,
+        channel = channel ?: ToolChannel.forGroup(group),
+        preflightVerifiable = preflightVerifiable,
+        preflight = preflight,
+        postflight = postflight,
+    )
     abstract suspend fun invoke(args: JsonObject, call: CallContext): ToolResult
 }
 
