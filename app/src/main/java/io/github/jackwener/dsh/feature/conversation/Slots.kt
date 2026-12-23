@@ -116,7 +116,7 @@ private fun ApprovalArguments(fullArgs: String?, expanded: Boolean, onToggle: ()
 /** Fine-grained structured semantic description; clickable in plain mode to reveal raw arguments. */
 @Composable
 private fun ApprovalIntentRows(
-    intent: io.github.jackwener.dsh.core.session.ApprovalIntent,
+    intent: io.github.jackwener.dsh.core.session.ApprovalIntent.Data,
     clickable: Boolean,
     onToggle: (() -> Unit)?,
 ) {

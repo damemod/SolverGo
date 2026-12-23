@@ -20,7 +20,7 @@ object ApprovalIntent {
 
     data class Field(val key: FieldKey, val value: String)
 
-    data class Intent(val fields: List<Field>, val confidence: Boolean) {
+    data class Data(val fields: List<Field>, val confidence: Boolean) {
         /** 展示内容的确定性摘要（FNV-1a 64-bit），用于绑定用户所见语义与执行参数。 */
         fun digest(): String {
             val payload = fields.joinToString("\n") { it.key.name + "=" + it.value }
@@ -36,8 +36,8 @@ object ApprovalIntent {
     private fun String.cut(max: Int = 160) = if (length <= max) this else take(max) + "…"
     private fun List<Field>.distinctValues(): List<Field> = distinctBy { it.key to it.value }
 
-    fun project(tool: String, argsJson: String?): Intent {
-        val a = parseArgs(argsJson) ?: return Intent(emptyList(), confidence = false)
+    fun project(tool: String, argsJson: String?): Data {
+        val a = parseArgs(argsJson) ?: return Data(emptyList(), confidence = false)
         val f = mutableListOf<Field>()
         fun add(key: FieldKey, value: String?) { if (!value.isNullOrBlank()) f += Field(key, value.cut()) }
         fun addAll(vararg pairs: Pair<FieldKey, String?>) = pairs.forEach { (k, v) -> add(k, v) }
@@ -131,6 +131,6 @@ object ApprovalIntent {
             }
         }
         val unique = f.distinctValues()
-        return Intent(unique, confidence = unique.isNotEmpty())
+        return Data(unique, confidence = unique.isNotEmpty())
     }
 }
