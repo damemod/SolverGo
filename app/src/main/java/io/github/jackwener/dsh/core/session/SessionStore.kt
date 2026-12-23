@@ -508,6 +508,13 @@ class SessionStore @Inject constructor(
         hostId == null
 
     /**
+     * 超出 [LongTextAttachment.MIN_CHARS] 的用户输入先脱敏、再写成一次性文件，返回送模型的短引用。
+     * 本地会话才有引擎可读的 home/attachments；自动化与远程会话保持原样。
+     */
+    private fun longTextAsFile(text: String, hostId: String?): String? =
+        if (hostId != null || ruleIdOfSession(sessionId) != null) null else LongTextAttachment.create(context, text)
+
+    /**
      * Sends [text] into the running turn (`session/prompt` `mode: 'steer'`, ENGINE-CONTRACT §2): dsh
      * claims it at the turn's next step boundary, so the model sees it before its next request. It
      * shows at once as a pending bubble ([SessionLive.steers]) that the logged `user/message`
@@ -521,7 +528,7 @@ class SessionStore @Inject constructor(
         // The user spoke: the capability guards start again, as for a prompt (steering stays the same task).
         capabilities.onUserPrompt(sessionId, text)
         // 发送前脱敏，与 prompt() 同一套规则：插话同样会把凭据送进模型。
-        val sentText = InputRedactor.redact(text)
+        val sentText = longTextAsFile(text, flowOf(sessionId).value.hostId) ?: InputRedactor.redact(text)
         try {
             // Use this conversation's own model route, exactly as prompt() does (#53). The default route
             // can demand DeepSeek credentials even when the session runs on a third-party/plugin model,
@@ -568,7 +575,8 @@ class SessionStore @Inject constructor(
         // 发送前脱敏：用户贴进聊天框的凭据（sk-… / ghp_… / Bearer … / 私钥块 / api_key=…）不送进模型。
         // 在这里（prompt 入口）一次处理，后面的会话标题、retryText、送引擎都自然用脱敏后的值；
         // 若只在送引擎那一步做，标题会把密钥明文存进会话列表，重试又会把原文再送一次。
-        val sentText = if (appPrompt) text else InputRedactor.redact(text)
+        // 长文本先脱敏再落成一次性文件，只送短引用；短文本与内部/自动化消息仍走原来的脱敏路径。
+        val sentText = if (appPrompt) text else longTextAsFile(text, live.hostId) ?: InputRedactor.redact(text)
         // Steering a running turn (also a queued message sent now) stays part of the same task.
         if (!appPrompt && (!live.running || live.waitingForNetwork)) autoContinued.remove(sessionId)
         if (!appPrompt) capabilities.onUserPrompt(sessionId, text)
