@@ -220,7 +220,8 @@ class CapabilityHub @Inject constructor(
                     io.github.jackwener.dsh.core.session.ApprovalAudit.EXEC_DENIED
                 else -> io.github.jackwener.dsh.core.session.ApprovalAudit.EXEC_ERROR
             }
-            runCatching { sessions.get().auditExecution(sessionId, name, callId, verdict, source, ruleId?.toString(), preset) }
+            runCatching { sessions.get().auditExecution(sessionId, name, callId, verdict, source, ruleId?.toString(), preset,
+                params["argsDigest"]?.jsonPrimitive?.contentOrNull) }
                 .onFailure { if (it is CancellationException) throw it }
         }
         return result
@@ -290,7 +291,10 @@ class CapabilityHub @Inject constructor(
         // Checked before any tool body runs; rule steps (no approval chain) have no binding and pass.
         if (viaEngine && ruleId == null) {
             val digest = params["argsDigest"]?.jsonPrimitive?.contentOrNull
-            sessions.get().verifyApproval(sessionId, callId, name, digest)?.let { reason ->
+            // Zero trust at the last executable boundary: a non-read bridge call without an approval
+            // binding is refused; read-only tools and rule steps legitimately have no binding.
+            val requireBinding = tool.descriptor.risk != Risk.read
+            sessions.get().verifyApproval(sessionId, callId, name, digest, requireBinding)?.let { reason ->
                 return ToolResult.error("approval_mismatch", reason)
             }
         }

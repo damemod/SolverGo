@@ -50,7 +50,7 @@ function log(_ctx, level, message) {
 /** Validate one untrusted ToolDescriptor; returns a normalized copy or a reason string. */
 export function normalizeDescriptor(raw) {
   if (raw === null || typeof raw !== 'object') return 'descriptor is not an object'
-  const { name: toolName, group, description, inputSchema, risk, needsUnlock, timeoutMs } = raw
+  const { name: toolName, group, description, inputSchema, risk, needsUnlock, timeoutMs, finality_sink: finalitySink } = raw
   if (typeof toolName !== 'string' || !TOOL_NAME.test(toolName)) return `invalid tool name ${JSON.stringify(toolName)}`
   if (!RISKS.has(risk)) return `tool ${toolName}: invalid risk ${JSON.stringify(risk)}`
   if (typeof description !== 'string' || description.trim() === '') return `tool ${toolName}: missing description`
@@ -69,6 +69,7 @@ export function normalizeDescriptor(raw) {
     timeoutMs: typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
       ? Math.round(timeoutMs)
       : needsUnlock === true ? UNLOCK_TIMEOUT_MS : DEFAULT_TIMEOUT_MS,
+    finality_sink: finalitySink === true,
   }
 }
 

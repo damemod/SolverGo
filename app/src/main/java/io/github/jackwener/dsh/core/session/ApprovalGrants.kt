@@ -8,7 +8,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  *  - 只有经过 App [SessionStore.approve] 的允许判定才登记绑定；规则 steps 直调（无审批链）不登记 → 未覆盖，照常放行。
  *  - 绑定一次即消费（one-shot）；过期（[ttlMs]）或超量时按最旧淘汰。
- *  - 有绑定而摘要/工具名/generation 不符 → 拒绝（fail-closed），错误码 `approval_mismatch`。
+ *  - 有绑定而摘要/工具名/generation 不符 → 拒绝（fail-closed），错误码 `approval_mismatch`；
+ *    [requireBinding] 为真时**无绑定也拒绝**（非 read 能力调用，零信任：不信任引擎侧自决放行）。
  */
 data class ApprovedCall(val tool: String, val digest: String, val generation: Int, val at: Long)
 
@@ -25,11 +26,14 @@ class ApprovalBindings(private val ttlMs: Long = 10 * 60_000L, private val max: 
     }
 
     /**
-     * 执行前核对：无绑定 → null（放行，非审批链路径）；匹配 → null（放行并消费）；
-     * 不匹配 → 模型可读的拒绝原因（调用方返回 `approval_mismatch`）。
+     * 执行前核对：匹配 → null（放行并消费）；不匹配 → 模型可读的拒绝原因（`approval_mismatch`）。
+     * 无绑定时 [requireBinding] 为真则拒绝（非 read 设备工具的零信任底线），否则放行
+     * （read 工具与无审批链的规则 steps 不经 `approval.request`，无绑定属预期）。
      */
-    fun verify(sessionId: String, callId: String, tool: String, digest: String?, generation: Int, now: Long): String? {
-        val bound = map.remove(key(sessionId, callId)) ?: return null
+    fun verify(sessionId: String, callId: String, tool: String, digest: String?, generation: Int, now: Long,
+               requireBinding: Boolean = false): String? {
+        val bound = map.remove(key(sessionId, callId))
+            ?: return if (requireBinding) "this capability has no approval binding; ask again." else null
         return when {
             bound.generation != generation -> "the approval belongs to an earlier engine run, so it no longer covers this call; ask again."
             bound.tool != tool -> "the approved tool was \"${bound.tool}\" but this call is \"$tool\"; the approved action is not what was requested to run."

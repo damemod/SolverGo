@@ -710,8 +710,11 @@ private fun PrivacySection(onScreenPrivacy: () -> Unit, onNotificationApps: () -
     val c = Dsh.colors
     val s by vm.settings.collectAsStateWithLifecycle()
     var modelMenu by remember { mutableStateOf(false) }
+    var confirmUnrestricted by remember { mutableStateOf(false) }
     SettingsGroupTitle(stringResource(R.string.set_privacy))
     SettingsCard {
+        SettingsRow(stringResource(R.string.unrestricted_tools), stringResource(R.string.unrestricted_tools_desc), divider = true,
+            trailing = { DSwitch(s.unrestrictedTools, { if (it) confirmUnrestricted = true else vm.setUnrestrictedTools(false) }) })
         SettingsRow(stringResource(R.string.dual_llm_isolation), stringResource(R.string.dual_llm_isolation_desc), divider = false,
             trailing = { DSwitch(s.dualLlmIsolation, vm::setDualLlmIsolation) })
         if (s.dualLlmIsolation) {
@@ -773,6 +776,15 @@ private fun PrivacySection(onScreenPrivacy: () -> Unit, onNotificationApps: () -
         SettingsRow(stringResource(R.string.app_notes), stringResource(R.string.app_notes_desc), divider = true, onClick = onAppNotes,
             trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
     }
+    if (confirmUnrestricted) io.github.jackwener.dsh.core.designsystem.RiskConfirmDialog(
+        stringResource(R.string.unrestricted_tools_confirm_title),
+        stringResource(R.string.unrestricted_tools_confirm_body),
+        stringResource(R.string.unrestricted_tools_confirm_check),
+        stringResource(R.string.unrestricted_tools_confirm_ok),
+        stringResource(R.string.cancel),
+        onConfirm = { confirmUnrestricted = false; vm.setUnrestrictedTools(true) },
+        onDismiss = { confirmUnrestricted = false },
+    )
 }
 
 /** Notification whitelist: which apps' notifications the agent may read (default none). */

@@ -76,6 +76,7 @@ object ApprovalAudit {
      * @param stage [STAGE_APPROVE] 或 [STAGE_EXECUTE]；旧事件没有该字段，投影按审批处理
      * @param source 谁提出的调用，见 [SOURCE_ENGINE] / [SOURCE_RULE_AGENT] / [SOURCE_RULE_STEPS]；缺省时省略
      * @param ruleId 无人值守调用的规则 id；缺省时省略（旧事件的 preset 只有字面量 "rule"）
+     * @param argsDigest 引擎审批请求携带的参数摘要（仅摘要，不记参数原文）；缺省时省略
      */
     fun record(
         tool: String,
@@ -88,6 +89,7 @@ object ApprovalAudit {
         stage: String = STAGE_APPROVE,
         source: String? = null,
         ruleId: String? = null,
+        argsDigest: String? = null,
     ): JsonObject = buildJsonObject {
         put("tool", tool)
         put("scope", scope)
@@ -99,5 +101,6 @@ object ApprovalAudit {
         if (callId != null) put("callId", callId)
         if (source != null) put("source", source)
         if (ruleId != null) put("ruleId", ruleId)
+        if (argsDigest != null) put("argsDigest", argsDigest)
     }
 }

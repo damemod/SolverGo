@@ -161,6 +161,16 @@ class ApprovalAuditTest {
             src.contains("else -> io.github.jackwener.dsh.core.session.ApprovalAudit.SOURCE_RULE_STEPS"))
     }
 
+    @Test fun `argsDigest is recorded without argument text`() {
+        val r = ApprovalAudit.record(
+            tool = "adb_shell", scope = ApprovalAudit.SCOPE_CARD,
+            result = ApprovalAudit.RESULT_ALLOWED_ONCE, preset = "danger-full-access",
+            callId = "c-d", argsDigest = "0123456789abcdef",
+        )
+        assertEquals("0123456789abcdef", str(r, "argsDigest"))
+        assertNull(str(r, "arguments"))
+    }
+
     @Test fun `approval audit source has balanced block comments`() {
         // Kotlin 块注释可嵌套：KDoc 里的字面量 app + 星号 会开启一个永不闭合的嵌套注释，
         // 使文件在 EOF 报 "Unclosed comment" —— 正是 CI 在 ApprovalAudit.kt:76 遇到的。

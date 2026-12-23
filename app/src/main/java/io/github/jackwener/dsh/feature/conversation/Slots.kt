@@ -143,6 +143,7 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
             if (a.outward) Text(stringResource(R.string.approval_plain_outward), style = DshType.xs13, color = c.error)
             if (a.risk == Risk.sensitive) Text(stringResource(R.string.approval_plain_sensitive), style = DshType.xs13, color = c.error)
         }
+        if (a.unrestricted) Text(stringResource(R.string.approval_unrestricted_note), style = DshType.xs13, color = c.error)
         if (a.untrusted) Text(stringResource(R.string.approval_untrusted_note), style = DshType.xs13, color = c.error)
         ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
         // say what "始终允许" would cover here, so the grant is never a blind whole-tool switch.

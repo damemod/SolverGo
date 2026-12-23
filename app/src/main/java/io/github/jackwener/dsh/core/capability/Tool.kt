@@ -3,6 +3,7 @@ package io.github.jackwener.dsh.core.capability
 import io.github.jackwener.dsh.core.model.Risk
 import io.github.jackwener.dsh.core.model.ToolGroup
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -35,6 +36,8 @@ data class ToolDescriptor(
      * (or gives up waiting for the user) before it runs out, so a timed-out call never acts later.
      */
     val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    /** Whether this capability can back a delegated session grant (free-form shell cannot). */
+    @SerialName("finality_sink") val finalitySink: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_TIMEOUT_MS = 5 * 60_000L
@@ -126,8 +129,9 @@ abstract class Tool(
     val shellFallback: String? = null,
     /** See [ToolDescriptor.timeoutMs]. */
     timeoutMs: Long = if (needsUnlock) ToolDescriptor.UNLOCK_TIMEOUT_MS else ToolDescriptor.DEFAULT_TIMEOUT_MS,
+    finalitySink: Boolean = true,
 ) {
-    val descriptor = ToolDescriptor(name, group.id, description, SchemaBuilder().apply(schema).build(), risk, needsUnlock, timeoutMs)
+    val descriptor = ToolDescriptor(name, group.id, description, SchemaBuilder().apply(schema).build(), risk, needsUnlock, timeoutMs, finalitySink)
     abstract suspend fun invoke(args: JsonObject, call: CallContext): ToolResult
 }
 

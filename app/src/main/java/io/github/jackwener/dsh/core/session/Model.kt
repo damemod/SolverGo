@@ -28,6 +28,8 @@ data class PendingApproval(
     val untrusted: Boolean = false,
     /** Outward egress (sent/shared outside the app): explained in plain language on the card. */
     val outward: Boolean = false,
+    /** Unrestricted free-form shell tool shown per call until the user opts in knowingly. */
+    val unrestricted: Boolean = false,
 )
 
 data class PendingQuestion(

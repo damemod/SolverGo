@@ -93,6 +93,8 @@ data class Settings(
     val autoTranslateThinking: Boolean = false,
     /** Q-27②: optional Dual-LLM isolation of untrusted tool results (default off, user opt-in). */
     val dualLlmIsolation: Boolean = false,
+    /** 知情开启不受限工具（bash/adb_shell/termux_run）：默认关，逐次弹卡；开启后按权限档执行。 */
+    val unrestrictedTools: Boolean = false,
     /** Q-27②: quarantined model route; null/null = the engine's default model. */
     val quarantineProvider: String? = null,
     val quarantineModel: String? = null,
@@ -214,6 +216,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val plainApprovals = booleanPreferencesKey("plain_approvals")
         val autoTranslateThinking = booleanPreferencesKey("auto_translate_thinking")
         val dualLlmIsolation = booleanPreferencesKey("dual_llm_isolation")
+        val unrestrictedTools = booleanPreferencesKey("unrestricted_tools")
         val quarantineProvider = stringPreferencesKey("quarantine_provider")
         val quarantineModel = stringPreferencesKey("quarantine_model")
         val quarantineEffort = stringPreferencesKey("quarantine_effort")
@@ -281,6 +284,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         plainApprovals = this[K.plainApprovals] ?: false,
         autoTranslateThinking = this[K.autoTranslateThinking] ?: false,
         dualLlmIsolation = this[K.dualLlmIsolation] ?: false,
+        unrestrictedTools = this[K.unrestrictedTools] ?: false,
         quarantineProvider = this[K.quarantineProvider],
         quarantineModel = this[K.quarantineModel],
         quarantineEffort = this[K.quarantineEffort],
@@ -374,6 +378,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setPlainApprovals(on: Boolean) = context.store.edit { it[K.plainApprovals] = on }
     suspend fun setAutoTranslateThinking(on: Boolean) = context.store.edit { it[K.autoTranslateThinking] = on }
     suspend fun setDualLlmIsolation(on: Boolean) = context.store.edit { it[K.dualLlmIsolation] = on }
+    suspend fun setUnrestrictedTools(on: Boolean) = context.store.edit { it[K.unrestrictedTools] = on }
     suspend fun setQuarantineModel(provider: String?, model: String?) = context.store.edit {
         if (provider == null || model == null) { it.remove(K.quarantineProvider); it.remove(K.quarantineModel); it.remove(K.quarantineEffort) }
         else { it[K.quarantineProvider] = provider; it[K.quarantineModel] = model }

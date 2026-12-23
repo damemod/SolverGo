@@ -286,8 +286,10 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   the App keeps it in an isolated `SessionStore.liveDraft(sessionId)` StateFlow only, never writes it to Room or `SessionLive`, and clears it on the durable
   `assistant/message` / `assistant/attempt` or turn-end. plugin-guard adds `argsDigest` (canonical-JSON SHA-256 of the call's arguments) and patch 27
   forwards it; the app binds `(sessionId, callId) → (tool, digest, engine generation)` on every allowed decision and
-  `capability/invoke` must carry the same digest or it is refused with `approval_mismatch`. Direct rule steps (no
-  approval chain) carry no binding and pass. Both requests come from a conversation's root Agent only: dsh pins a
+  `capability/invoke` must carry the same digest or it is refused with `approval_mismatch`. A non-read bridge call
+  with no binding or empty digest is refused (zero trust); read-only device tools and direct rule steps (no
+  approval chain) carry no binding and pass. `argsDigest` is also recorded in the local `app/audit` ledger
+  (metadata only, never argument text). Both requests come from a conversation's root Agent only: dsh pins a
   subagent's approval policy to
   `never` (a call that needs approval is refused in the engine and the subagent reports it to its parent) and refuses
   its questions (js/test/sdk-requests.test.mjs).
@@ -619,6 +621,7 @@ interface ToolDescriptor {
   risk: "read" | "write" | "sensitive" | "dangerous"
   needsUnlock: boolean
   timeoutMs: number       // the tool's time budget (§3.1); default 300000, 900000 for needsUnlock tools
+  finality_sink: boolean  // false for free-form shell tools: never backs AllowSession or unattended whitelists
 }
 interface ToolResult {
   ok: boolean

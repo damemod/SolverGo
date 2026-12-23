@@ -183,6 +183,7 @@ class SettingsViewModel @Inject constructor(
     fun setBusySend(b: BusySend) = viewModelScope.launch { repo.setBusySend(b) }
     fun setPlainApprovals(on: Boolean) = viewModelScope.launch { repo.setPlainApprovals(on) }
     fun setDualLlmIsolation(on: Boolean) = viewModelScope.launch { repo.setDualLlmIsolation(on) }
+    fun setUnrestrictedTools(on: Boolean) = viewModelScope.launch { repo.setUnrestrictedTools(on) }
     fun setQuarantineModel(provider: String?, model: String?) = viewModelScope.launch { repo.setQuarantineModel(provider, model) }
     fun setQuarantineEffort(level: String?) = viewModelScope.launch { repo.setQuarantineEffort(level) }
     fun setDefaultPreset(p: PermissionPreset) = viewModelScope.launch { repo.setDefaultPreset(p) }

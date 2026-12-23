@@ -129,6 +129,13 @@
     <string name="full_confirm_body">With full access the agent skips most confirmations and taps, changes settings and files directly; dangerous actions such as deleting files or sending SMS still ask. Only use it when you trust the current task.</string>
     <string name="full_confirm_check">I understand the risk and want to continue</string>
     <string name="full_confirm_ok">Enable full access</string>
+    <string name="unrestricted_tools">Enable unrestricted tools (informed)</string>
+    <string name="unrestricted_tools_desc">When off, every bash / adb_shell / termux_run call asks for confirmation; when on, they follow the current permission preset and can bypass screen privacy and protected paths. "Always allow" stays disabled.</string>
+    <string name="unrestricted_tools_confirm_title">Enable unrestricted tools?</string>
+    <string name="unrestricted_tools_confirm_body">When enabled, free-form shell commands (including input injection and system settings) follow the current permission preset and may bypass screen privacy and protected paths. Enable only when you need full programming or toolchain access; you can turn it off anytime.</string>
+    <string name="unrestricted_tools_confirm_check">I understand the risk and want to enable this</string>
+    <string name="unrestricted_tools_confirm_ok">Enable unrestricted tools</string>
+    <string name="approval_unrestricted_note">Unrestricted tool: can run arbitrary commands and may bypass screen privacy and protected paths. Review the full command before approving.</string>
     <string name="context_used">Context used</string>
     <string name="queued_n">%1$d queued messages</string>
     <string name="queue_edit">Edit queued message</string>
