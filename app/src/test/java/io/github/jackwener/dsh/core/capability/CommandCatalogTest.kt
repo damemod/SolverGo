@@ -41,6 +41,8 @@ class CommandCatalogTest {
     }
 
     @Test fun `optional dumpsys and logcat parameters are whitelisted`() {
+        assertEquals(listOf("dumpsys", "window"), CommandCatalog.build("DUMPSYS_WINDOW", buildJsonObject {}))
+        assertEquals(listOf("logcat", "-d"), CommandCatalog.build("LOGCAT_D", buildJsonObject {}))
         assertEquals(listOf("dumpsys", "window", "-a"),
             CommandCatalog.build("DUMPSYS_WINDOW", buildJsonObject { put("arg", "-a") }))
         assertEquals(listOf("logcat", "-d", "-s", "ActivityManager:V"),
@@ -50,6 +52,20 @@ class CommandCatalogTest {
         }
         assertThrows(InvalidArgsException::class.java) {
             CommandCatalog.build("LOGCAT_D", buildJsonObject { put("filter", "*:E") })
+        }
+        assertThrows("logcat option injection must be rejected", InvalidArgsException::class.java) {
+            CommandCatalog.build("LOGCAT_D", buildJsonObject { put("filter", "-c") })
+        }
+    }
+
+    @Test fun `settings get key and package start are validated`() {
+        assertEquals(listOf("settings", "get", "system", "wifi_on"),
+            CommandCatalog.build("SETTINGS_GET", buildJsonObject { put("namespace", "system"); put("key", "wifi_on") }))
+        assertThrows(InvalidArgsException::class.java) {
+            CommandCatalog.build("SETTINGS_GET", buildJsonObject { put("namespace", "system"); put("key", "wifi_on=1") })
+        }
+        assertThrows(InvalidArgsException::class.java) {
+            CommandCatalog.build("AM_START", buildJsonObject { put("package", "..") })
         }
     }
 

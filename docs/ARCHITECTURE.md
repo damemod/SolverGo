@@ -84,7 +84,7 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
 
 `CapabilityHub` 是设备能力的唯一入口。它按顺序检查：工具组是否开启 → 无人值守会话的白名单 → 审批→执行绑定 → 屏幕隐私门 → 锁屏 → 执行。屏幕隐私按包名禁屏（`ScreenPrivacy.isBlocked`）在 `CapabilityHub.dispatch` 对所有桥调用生效，返回 `screen_blocked`；屏幕文本与 OCR 结果另按用户正则脱敏。工具缺权限时抛 `PermissionMissingException`：有人值守的会话在输入框位置显示授权卡片，用户授权后自动重试；无人值守的会话直接返回 `permission_missing`。截图类结果由 `ShotStore` 按会话保存，供界面显示。工具结果可以带一张只给用户看的卡片（`ToolResult.card`，[RESULT-CARDS.md](RESULT-CARDS.md)）：存成 `app/card` 本地事件，从不进入发给引擎的结果；引擎内置工具的卡片由 `CardDerivers` 在投影时推导；Change 卡的撤销由 `UndoLedger` 执行。
 
-审批→执行双通道：`capability/invoke` 的所有非 read 桥调用必须携带与 `approval/request` 一致的 `argsDigest`（否则 `approval_mismatch`）；`adb_shell`/`bash`/`pwsh`/`termux_run`/`terminal_*` 默认逐次弹卡，只有用户在设置里知情开启后才按权限档执行，且 `finality_sink=false` 永不发放 `AllowSession` 或进入无人值守白名单。裸坐标的 `screen_*` 调用（`x/y/x1/y1/x2/y2`）与 `adb_op` 的会话授权分别受 `ApprovalEligibility.requiresOnce`（强制 Once、不合并弹卡）和 `ScopeKey.derive` 的 `(op, args)` 精确范围约束。
+审批→执行双通道：`capability/invoke` 的所有非 read 桥调用必须携带与 `approval/request` 一致的 `argsDigest`（否则 `approval_mismatch`）；`adb_shell`/`bash`/`pwsh`/`termux_run`/`terminal_*` 默认逐次弹卡，只有用户在设置里知情开启后才按权限档执行，且 `finality_sink=false` 永不发放 `AllowSession` 或进入无人值守白名单。裸坐标的 `screen_*` 调用（`x/y/x1/y1/x2/y2`）与高后果 `adb_op` 操作（`SETTINGS_PUT`/`PM_ENABLE`/`PM_DISABLE`/`AM_START`/`AM_FORCE_STOP`/`APP_OPS_SET`）受 `ApprovalEligibility.requiresOnce`（强制 Once、不合并弹卡、不进默认档免审与会话授权）；其余 `adb_op` 的会话授权受 `ScopeKey.derive` 的 `(op, args)` 精确范围约束。
 
 | 组 | 工具 |
 |---|---|
@@ -105,7 +105,7 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
 - App 侧 `SessionStore.approve`：按会话的权限模式处理。三种模式对应 dsh 的预设：仅可查看（`read-only`，审批类操作一律拒绝）、询问（`workspace-write`，读取类直接执行，其余弹审批卡片，可选“允许一次 / 本会话允许 / 拒绝”；`dangerous` 每次都要确认）、完全访问（`danger-full-access`，**默认**，只有给别人发消息的 `sms_send` / `notification_reply` 还要确认，其余都自动允许）。没有生物识别确认。每次 `session/prompt` 之前把模式通过 `android/session/permission` 发给引擎。
 - 预算：会话和每日 token 上限在设置里配置，通过 `budget/update` 下发，由 `plugin-guard` 在每一步之前检查；超限时发 `budget/exceeded`，会话里显示提示。
 
-**执行路径**：工具优先用系统 API 或 Intent，其次是 Shizuku，最后是无障碍。这条规则也写进了 `plugin-guard` 的 system prompt。
+**执行路径**：特权执行按系统 API 或 Intent › Shizuku/自连 ADB › 无障碍降级；无障碍在屏幕域保留为结构化读与效果回读的观察层，不因 ADB 可用而整体替换（ADB 坐标路径无结构目标与效果回读，强制 Once，`ApprovalEligibility.requiresOnce`）。这条规则也写进了 `plugin-guard` 的 system prompt。
 
 ## 会话模式（issue #3）
 

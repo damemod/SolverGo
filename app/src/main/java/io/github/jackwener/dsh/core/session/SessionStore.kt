@@ -1455,7 +1455,7 @@ class SessionStore @Inject constructor(
             // dangerous tool (e.g. file_delete_confirm, whose probe token the model can obtain)
             // must always show its approval card, otherwise two-stage deletion never reaches the
             // user and the risk classification is meaningless.
-            PermissionPreset.Full -> if (!outward && risk != Risk.dangerous && (!unrestricted || unrestrictedOptIn)) {
+            PermissionPreset.Full -> if (!outward && !onceOnly && risk != Risk.dangerous && (!unrestricted || unrestrictedOptIn)) {
                 audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
                 bindApproved()
                 return "allowed-once"

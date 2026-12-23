@@ -16,7 +16,14 @@ class ApprovalEligibilityTest {
         assertFalse(ApprovalEligibility.requiresOnce("screen_tap", """{"node":"e12"}"""))
         assertFalse(ApprovalEligibility.requiresOnce("screen_scroll", """{"direction":"down"}"""))
         assertFalse(ApprovalEligibility.requiresOnce("adb_op", """{"op":"GETPROP","args":{"name":"x"}}"""))
+        assertFalse(ApprovalEligibility.requiresOnce("adb_op", """{"op":"SETTINGS_GET","args":{"namespace":"system","key":"wifi_on"}}"""))
         assertFalse(ApprovalEligibility.requiresOnce("screen_tap", null))
         assertFalse(ApprovalEligibility.requiresOnce("screen_tap", "not-json"))
+    }
+
+    @Test fun `high impact adb_op operations require once`() {
+        assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"SETTINGS_PUT","args":{"namespace":"system","key":"wifi_on","value":"1"}}"""))
+        assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"AM_FORCE_STOP","args":{"package":"com.example.app"}}"""))
+        assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"APP_OPS_SET","args":{"package":"com.example.app","mode":"ignore"}}"""))
     }
 }

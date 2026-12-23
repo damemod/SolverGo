@@ -29,12 +29,15 @@ object CommandCatalog {
 
     private val NAMESPACE = Regex("^(system|secure|global)$")
     private val KEY = Regex("^[A-Za-z0-9_./-]{1,128}$")
-    private val PACKAGE = Regex("^[A-Za-z0-9_.:-]{1,128}$")
+    private val PACKAGE = Regex("^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$")
     private val PM_WHAT = Regex("^(packages|permissions|features|users)$")
     private val VALUE = Regex("^[A-Za-z0-9_./:@=+-]{1,256}$")
     private val APP_OPS_MODE = Regex("^(allow|deny|ignore|default)$")
     private val DUMPSYS_ARG = Regex("^[A-Za-z0-9_.,:=/-]{1,64}$")
-    private val LOGCAT_FILTER = Regex("^[A-Za-z0-9_.:-]{1,64}$")
+    private val LOGCAT_FILTER = Regex("^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,63}$")
+
+    /** Parameters that may be omitted; all other [Op.params] are required. */
+    private val OPTIONAL = setOf("arg", "filter")
 
     fun op(name: String): Op? = runCatching { Op.valueOf(name.uppercase()) }.getOrNull()
 
@@ -43,8 +46,9 @@ object CommandCatalog {
         val op = op(opName) ?: throw InvalidArgsException("unknown op $opName")
         val values = op.params.associateWith { k ->
             (args[k] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
-                ?: throw InvalidArgsException("missing '$k' for op ${op.name}")
-        }
+                ?: if (k in OPTIONAL) null
+                else throw InvalidArgsException("missing '$k' for op ${op.name}")
+        }.filterValues { it != null }.mapValues { it.value!! }
         // No shell metacharacters, control characters or whitespace in any argument.
         values.forEach { (k, v) ->
             if (v.any { it.isISOControl() || it.isWhitespace() || it in "'\"`$\\|;&<>()*?[]{}" })
@@ -56,7 +60,8 @@ object CommandCatalog {
         }
         when (op) {
             Op.GETPROP -> check("name", KEY)
-            Op.SETTINGS_GET, Op.SETTINGS_LIST -> check("namespace", NAMESPACE)
+            Op.SETTINGS_GET -> { check("namespace", NAMESPACE); check("key", KEY) }
+            Op.SETTINGS_LIST -> check("namespace", NAMESPACE)
             Op.SETTINGS_PUT -> { check("namespace", NAMESPACE); check("key", KEY); check("value", VALUE) }
             Op.PM_LIST -> check("what", PM_WHAT)
             Op.PM_PATH, Op.PM_ENABLE, Op.PM_DISABLE, Op.AM_START, Op.AM_FORCE_STOP, Op.APP_OPS_GET -> check("package", PACKAGE)

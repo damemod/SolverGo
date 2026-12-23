@@ -616,10 +616,14 @@ A `socketpair(AF_UNIX, SOCK_STREAM)`; Node opens it with `new net.Socket({ fd })
 
 `adb_op` is the catalog-backed counterpart to `adb_shell` (`{ op: string, args: object, timeout_s?: integer }`).
 `op` is one of the 14 `CommandCatalog.Op` names (`GETPROP`, `DUMPSYS_WINDOW`, `SETTINGS_GET/LIST/PUT`,
-`PM_LIST/PATH/ENABLE/DISABLE`, `AM_START/FORCE_STOP`, `APP_OPS_GET/SET`, `LOGCAT_D`); every argument is
-checked against a per-parameter regex whitelist and rejected on shell metacharacters, control characters or
-whitespace. `input`, `screencap` and `uiautomator` are deliberately absent — screen actions stay in the
-`screen_*` domain. The app builds a fixed `List<String>` argv and calls `DeviceShell.execArgv`:
+`PM_LIST/PATH/ENABLE/DISABLE`, `AM_START/FORCE_STOP`, `APP_OPS_GET/SET`, `LOGCAT_D`); `DUMPSYS_WINDOW.arg`
+and `LOGCAT_D.filter` are optional, every other parameter is required. Every argument is checked against a
+per-parameter regex whitelist and rejected on shell metacharacters, control characters or whitespace
+(`LOGCAT_D.filter` also rejects a leading `-` to prevent option injection). `input`, `screencap` and
+`uiautomator` are deliberately absent — screen actions stay in the `screen_*` domain. High-impact ops
+(`SETTINGS_PUT`, `PM_ENABLE/DISABLE`, `AM_START/FORCE_STOP`, `APP_OPS_SET`) require a per-call decision
+via `ApprovalEligibility.requiresOnce` — no preset auto-allow, approval-unit merging or session grant.
+The app builds a fixed `List<String>` argv and calls `DeviceShell.execArgv`:
 - Shizuku: `IShellService.execArgv(in String[] argv, long timeoutMs) = 21` → `ProcessBuilder(*argv)`
   in the uid-2000 shell user service, directly `execve`, no `sh -c`;
 - self-connected ADB: `CommandCatalog.quoteArgv` single-quote escapes each argument before `shell,v2,raw:`.
@@ -656,9 +660,9 @@ user changes which tool groups are enabled.
 
 The app is authoritative for: which groups are enabled, runtime permissions, lock-state waiting (a `needsUnlock` call while locked is held by the app, which posts a "continue after unlock" notification; the request resolves after unlock, or with `waiting_for_user` when the budget runs out), screen-privacy blocking (`ScreenPrivacy.isBlocked` in `CapabilityHub.dispatch` for every bridge call, error `screen_blocked`), and unattended whitelists.
 
-Screen calls whose arguments contain bare coordinates (`x`, `y`, `x1`, `y1`, `x2`, `y2`) have no verifiable
-target at approval time: `ApprovalEligibility.requiresOnce` excludes them from approval-unit merging and from
-`AllowSession` / session grants, so each such call is decided once.
+`ApprovalEligibility.requiresOnce` excludes bare-coordinate `screen_*` calls (`x`, `y`, `x1`, `y1`, `x2`, `y2`)
+and high-impact `adb_op` operations from preset auto-allow, approval-unit merging and `AllowSession` /
+session grants, so each such call is decided once.
 
 ### 3.1 Timeouts and cancellation
 
