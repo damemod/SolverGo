@@ -179,9 +179,12 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   `models: []`). Includes the DeepSeek routes and the app's own providers; the app shows only the others (routes a
   plugin registered with `registerAdapter` / `registerModelDiscovery`) as read-only sections after its own providers.
   Asked after every engine start (not awaited) and whenever the model menu opens; the last answer is stored
-  (`Settings.engineCatalog`). For a route with no app provider entry the directory decides availability: listed =
-  available, route listed without the model = gone (the conversation falls back), no answer / `models: []` = unknown,
-  kept. Such a model is routed by `android/session/model` with no effort; it gets images unless its `inputModalities` omit `image`.
+  (`Settings.engineCatalog`). The first answer after an engine start carries over providers/models from the stored
+  directory that the answer does not mention yet (a plugin adapter can register after `initialize`); a menu-open refresh
+  is authoritative and may drop them. Reasoning levels keep their stored entries across an unresolved route for the same
+  reason. For a route with no app provider entry the directory decides availability: listed = available, route listed
+  without the model = gone (the conversation falls back), no answer / `models: []` = unknown, kept. Such a model is
+  routed by `android/session/model` with no effort; it gets images unless its `inputModalities` omit `image`.
 - `session/prompt`, `session/resume`, `shutdown`. There is no per-session cancel: stopping a run stops the engine.
   `session/prompt` creates a session the process does not have open; one stored by an earlier engine process must be
   `session/resume`d first (the app does that once per generation for a conversation with logged engine events),
@@ -279,7 +282,7 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   rejected | cancelled`) and `user-question/ask` `{ requestId, sessionId, questions }` (`ask_user_question` tool, plan
   mode; `user-question.cancelled { requestId }` withdraws one); consumes `session.event` / `session.status`
   notifications. Also consumes `assistant/live-chunk { sessionId, frame }` (plugin-guard bridges dsh's
-  `agent/assistant-stream`; `frame` is `start` / `chunk` / `end` with 80 ms coalescing of consecutive text/reasoning deltas):
+  `agent/assistant-stream`; `frame` is `start` / `chunk` / `end` with 40 ms coalescing (about 25 fps) of consecutive text/reasoning deltas):
   the App keeps it in an isolated `SessionStore.liveDraft(sessionId)` StateFlow only, never writes it to Room or `SessionLive`, and clears it on the durable
   `assistant/message` / `assistant/attempt` or turn-end. plugin-guard adds `argsDigest` (canonical-JSON SHA-256 of the call's arguments) and patch 27
   forwards it; the app binds `(sessionId, callId) → (tool, digest, engine generation)` on every allowed decision and
@@ -441,10 +444,14 @@ entries with a `Config` schema or a plain patch config, excluding rows already r
 app renders them with the same `ConfigForm` as installed plugins; no separate config channel or native dependency.
 
 **Q-27② optional Dual-LLM isolation** (`@dsh-android/plugin-guard`, `quarantine.js`): `android/quarantine/sanitize
-{text, provider?, model?, reasoningEffort?}` → `{summary, route}`. When the user enables 双模型隔离处理 in 设置 → 隐私与访问,
-`CapabilityHub` sends untrusted tool-result text here instead of to the main model; a tool-less LLM call over the
-existing `llm` service rewrites it into a bounded neutral JSON summary (12,000 input chars, 512 output tokens, 20 s
-deadline, lowest reasoning effort unless the user selects a model/level), and any invalid response fails closed
+{text, provider, model, reasoningEffort?}` → `{summary, route}`. Provider and model are required engine route ids:
+with no configured isolation model the app sends the running engine default (DeepSeek `deepseek-account` when signed in
+without an API key, else `deepseek-official`), and an explicit DeepSeek selection `provider == ""` resolves to the same
+credential route before sending. When the user enables 双模型隔离处理 in 设置 → 隐私与访问, `CapabilityHub` sends untrusted
+tool-result text here instead of to the main model; a tool-less LLM call over the existing `llm` service rewrites it
+into a bounded neutral JSON summary (12,000 input chars, 1,024 output tokens, 30 s engine deadline, 35 s app wait,
+lowest reasoning effort unless the user selects a model/level). JSON (fenced or wrapped), prose answers and one empty
+retry are accepted; empty/oversized output, a failed/aborted finish or any other invalid response fails closed
 (`quarantine_failed`) so nothing enters the main model. No new network surface, credentials or process.
 
 ### 2.7 Turn ends and continuation — `@dsh-android/plugin-guard` (`continuation.js`, #37)

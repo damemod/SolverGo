@@ -4,15 +4,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,18 +53,24 @@ fun AssistantText(b: Block.Text, selectable: Boolean) {
  * isolated draft flow here so a delta recomposes only this preview, never the conversation list.
  * Plain text on purpose: markdown splitting over the whole growing prefix on every delta is
  * quadratic; the settled reply renders through [AssistantText].
+ *
+ * Thinking stays a single stable line so the preview's height does not collapse when the answer
+ * starts; the settled thinking row is collapsed to one line too, so settlement barely shifts the
+ * viewport. Layout changes are reported by the turn's own onSizeChanged, not twice from here.
  */
 @Composable
-fun LiveAssistantPreview(draftFlow: StateFlow<LiveDraft?>, onContentRevision: () -> Unit) {
+fun LiveAssistantPreview(draftFlow: StateFlow<LiveDraft?>) {
     val draft by draftFlow.collectAsStateWithLifecycle()
-    LaunchedEffect(draft?.chunks) { if (draft != null) onContentRevision() }
+    val reasoning = remember(draft?.reasoning) {
+        draft?.reasoning?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() } ?: ""
+    }
     val visible = draft?.text?.ifBlank { null }
+    if (reasoning.isNotEmpty()) {
+        Text(reasoning, style = DshType.xs13, color = Dsh.colors.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
     if (visible != null) {
-        Text(visible, Modifier.onSizeChanged { onContentRevision() },
-            style = DshType.s14m.copy(lineHeight = DshType.base16.lineHeight), color = Dsh.colors.labelPrimary)
-    } else if (!draft?.reasoning.isNullOrBlank()) {
-        Text(draft!!.reasoning.trim(), Modifier.onSizeChanged { onContentRevision() },
-            style = DshType.xs13, color = Dsh.colors.labelTertiary)
+        if (reasoning.isNotEmpty()) Spacer(Modifier.height(6.dp))
+        Text(visible, style = DshType.s14m.copy(lineHeight = DshType.base16.lineHeight), color = Dsh.colors.labelPrimary)
     }
 }
 

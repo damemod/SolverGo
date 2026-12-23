@@ -28,12 +28,12 @@ import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.core.model.ruleIdOfSession
 import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.session.SessionStore
-import io.github.jackwener.dsh.core.session.SessionModels
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -235,12 +235,16 @@ class CapabilityHub @Inject constructor(
             .take(QUARANTINE_MAX_CHARS)
         val payload = text.ifBlank { "[no text content; ${raw.content.size} non-text item(s)]" }
         return try {
-            val defaultRoute = SessionModels.route(SessionModels.default(st), st, st.reasoningCatalog, "deepseek-official")
+            val active = engine.get().route.value
+            val needsDeepSeek = st.quarantineProvider == "" || (st.quarantineProvider == null && active == null && st.provider.isEmpty())
+            val deepSeek = active?.takeIf { it.isDeepSeek }?.provider
+                ?: if (needsDeepSeek) engine.get().deepSeekProvider() else "deepseek-official"
+            val route = quarantineRoute(st, active?.provider, active?.model, deepSeek)
             val res = withTimeout(QUARANTINE_TIMEOUT_MS) {
                 engine.get().control().request(QUARANTINE_METHOD, buildJsonObject {
                     put("text", payload)
-                    put("provider", st.quarantineProvider ?: defaultRoute.provider)
-                    put("model", st.quarantineModel ?: defaultRoute.model)
+                    put("provider", route.provider)
+                    put("model", route.model)
                     st.quarantineEffort?.let { put("reasoningEffort", it) }
                 })
             } as? JsonObject
@@ -250,9 +254,14 @@ class CapabilityHub @Inject constructor(
             val note = if (raw.content.any { it is Content.Image }) "\n[image omitted by isolation policy]" else ""
             ToolResult(raw.ok, listOf(Content.Text("[Quarantined summary ($name) — untrusted]\n$summary$note")),
                 raw.errorCode, raw.errorMessage, raw.outcome, raw.screen, raw.card)
+        } catch (e: TimeoutCancellationException) {
+            Log.w(TAG, "quarantine timed out for $name", e)
+            ToolResult.error("quarantine_failed",
+                "Dual-LLM isolation timed out for $name; nothing was sent to the model.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.w(TAG, "quarantine failed for $name", e)
             ToolResult.error("quarantine_failed",
                 "Dual-LLM isolation could not process $name; nothing was sent to the model: ${e.message?.take(160)}")
         }
@@ -449,7 +458,7 @@ class CapabilityHub @Inject constructor(
         private const val TAG = "CapabilityHub"
         private const val QUARANTINE_METHOD = "android/quarantine/sanitize"
         private const val QUARANTINE_MAX_CHARS = 12_000
-        private const val QUARANTINE_TIMEOUT_MS = 25_000L
+        private const val QUARANTINE_TIMEOUT_MS = 35_000L
         /** Tools whose image result is shown as a Media card. */
         private val MEDIA_TOOLS = setOf("screen_capture", "browser_screenshot")
 

@@ -107,7 +107,7 @@ fun TrajectoryView(vm: ConversationController) {
     val offset = if (hasMore) 1 else 0
     val follow = remember { TailFollow() }
     val atBottom by remember { derivedStateOf { !list.canScrollForward } }
-    LaunchedEffect(atBottom) { if (atBottom) follow.onAtBottom() }
+    LaunchedEffect(atBottom) { if (atBottom) follow.resumeFollowing() }
     // Same content-driven pin as ChatStream; no scroll-state feedback loop.
     LaunchedEffect(follow.following, rows.size, offset, focus, list) {
         if (follow.following && focus == null && rows.isNotEmpty()) {
@@ -144,7 +144,7 @@ fun TrajectoryView(vm: ConversationController) {
         }
         HDivider(Modifier.padding(top = 6.dp))
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
-            LazyColumn(Modifier.weight(1f).tailFollowGuard(follow), state = list, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp)) {
+            LazyColumn(Modifier.weight(1f).tailFollowGuard(follow, list), state = list, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp)) {
                 if (hasMore) item(key = "more") {
                     Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
                         DButton(stringResource(R.string.traj_load_earlier), { shownTurns += PAGE_TURNS }, variant = BtnVariant.Outline, size = BtnSize.Sm)

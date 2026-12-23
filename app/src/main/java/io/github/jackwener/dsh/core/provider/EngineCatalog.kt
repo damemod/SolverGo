@@ -80,6 +80,31 @@ data class EngineCatalog(
         fun effective(live: EngineCatalog, stored: EngineCatalog): EngineCatalog = if (live.isEmpty) stored else live
 
         /**
+         * Combine a fresh engine answer with the last stored one. A provider that cannot list
+         * ([EngineProvider.models] empty) keeps its known models. With [keepMissing] the merge also
+         * carries over providers/models absent from [live], for the first answer after an engine
+         * start: a plugin's adapter can register after the app asks, and the saved model must not
+         * disappear and come back (composer fallback notice, model chip and picker flicker). A later
+         * refresh (model menu open) passes `keepMissing = false` and is authoritative.
+         */
+        fun merge(live: EngineCatalog, stored: EngineCatalog, keepMissing: Boolean = false): EngineCatalog {
+            if (live.isEmpty) return stored
+            if (stored.isEmpty) return live
+            val seen = HashSet<String>(live.providers.size)
+            val providers = live.providers.map { p ->
+                seen += p.id
+                val old = stored.provider(p.id) ?: return@map p
+                val models = when {
+                    p.models.isEmpty() -> old.models
+                    keepMissing -> p.models + old.models.filter { m -> p.models.none { it.id == m.id } }
+                    else -> p.models
+                }
+                p.copy(models = models)
+            } + if (keepMissing) stored.providers.filter { it.id !in seen } else emptyList()
+            return EngineCatalog(providers)
+        }
+
+        /**
          * Parse an `android/models/list` answer. Null when it is not a directory at all (`providers` absent):
          * the caller then keeps what it has. A provider or model without an id is dropped and repeated ids keep
          * the first, like the engine drops a malformed listing.

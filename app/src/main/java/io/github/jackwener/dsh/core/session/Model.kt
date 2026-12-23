@@ -96,34 +96,24 @@ data class LiveDraft(
     val attemptId: String,
     val text: String = "",
     val reasoning: String = "",
-    val toolName: String? = null,
-    val toolArgs: String = "",
-    val chunks: Int = 0,
     val lastIndex: Int = -1,
-    val updatedAt: Long = 0L,
-    val ended: Boolean = false,
 ) {
-    val visible: Boolean get() = text.isNotBlank() || reasoning.isNotBlank()
-
     /**
      * Append one stream chunk in attempt order. dsh numbers every frame (including block-start /
      * block-end / usage); ordered by [index] so a coalesced text-delta that inherited the last
      * frame's index is not dropped as a duplicate.
      */
-    fun append(chunk: JsonObject, index: Int, time: Long): LiveDraft {
+    fun append(chunk: JsonObject, index: Int): LiveDraft {
         // Every raw attempt frame has a strictly increasing index; within a coalesced group the
         // bridge keeps the first frame's index and appends the text, so only a repeated frame
         // with the SAME index is a duplicate — a gap is fine and must not drop the delta.
         if (index < 0 || (lastIndex >= 0 && index <= lastIndex)) return this
         return when (chunk.s("type")) {
-            "text-delta" -> copy(text = text + (chunk.s("text") ?: ""), chunks = chunks + 1, lastIndex = index, updatedAt = time)
-            "reasoning-delta" -> copy(reasoning = reasoning + (chunk.s("text") ?: ""), chunks = chunks + 1, lastIndex = index, updatedAt = time)
-            "tool-call-delta" -> copy(toolName = toolName ?: chunk.s("name"), toolArgs = toolArgs + (chunk.s("argumentsDelta") ?: ""), chunks = chunks + 1, lastIndex = index, updatedAt = time)
-            else -> copy(chunks = chunks + 1, lastIndex = index, updatedAt = time)
+            "text-delta" -> copy(text = text + (chunk.s("text") ?: ""), lastIndex = index)
+            "reasoning-delta" -> copy(reasoning = reasoning + (chunk.s("text") ?: ""), lastIndex = index)
+            else -> copy(lastIndex = index)
         }
     }
-
-    fun markEnded(): LiveDraft = copy(ended = true)
 }
 
 /** Live state of one session: the persisted log plus everything that only exists while the app runs. */

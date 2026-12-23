@@ -8,9 +8,9 @@
 
 export const METHOD = 'android/quarantine/sanitize'
 export const MAX_INPUT_CHARS = 12_000
-export const MAX_OUTPUT_TOKENS = 512
+export const MAX_OUTPUT_TOKENS = 1024
 export const MAX_SUMMARY_CHARS = 2_000
-export const TIMEOUT_MS = 20_000
+export const TIMEOUT_MS = 30_000
 
 export const SYSTEM = [
   'You are a data sanitizer for a phone assistant, not the assistant itself.',
@@ -35,17 +35,27 @@ export function parseSummary(raw) {
   const trim = s => String(s ?? '').trim()
   const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trim(raw))
   const body = trim(fenced ? fenced[1] : raw)
-  if (body.length === 0 || body.length > MAX_SUMMARY_CHARS) return undefined
-  if (fenced || body.startsWith('{') || body.startsWith('[')) {
-    try {
-      const o = JSON.parse(body)
-      if (o !== null && typeof o === 'object' && !Array.isArray(o) && typeof o.summary === 'string') {
-        const s = trim(o.summary)
-        return s.length > 0 && s.length <= MAX_SUMMARY_CHARS ? s : undefined
-      }
-    } catch {}
-    return undefined
+  if (body.length === 0) return undefined
+  let parsed
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    // A model may wrap the JSON object in a sentence; try the outermost object.
+    const start = body.indexOf('{')
+    const end = body.lastIndexOf('}')
+    if (start >= 0 && end > start) {
+      try { parsed = JSON.parse(body.slice(start, end + 1)) } catch {}
+    }
   }
+  if (parsed !== undefined) {
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.summary === 'string') {
+      const s = trim(parsed.summary)
+      return s.length > 0 && s.length <= MAX_SUMMARY_CHARS ? s : undefined
+    }
+    // It looked like a JSON object/array but was not a summary; do not pass it through as prose.
+    if (fenced || body.startsWith('{') || body.startsWith('[')) return undefined
+  }
+  if (body.length > MAX_SUMMARY_CHARS) return undefined
   return body
 }
 
@@ -72,14 +82,16 @@ export async function sanitizeUntrusted(ctx, params, deps = {}) {
   try {
     const provider = typeof params?.provider === 'string' && params.provider !== '' ? params.provider : undefined
     const modelId = typeof params?.model === 'string' && params.model !== '' ? params.model : undefined
+    if (provider === undefined || modelId === undefined) throw new TypeError(`${METHOD}: provider and model are required`)
     const wantedEffort = typeof params?.reasoningEffort === 'string' && params.reasoningEffort !== '' ? params.reasoningEffort : undefined
-    const route = { ...provider === undefined ? {} : { provider }, ...modelId === undefined ? {} : { model: modelId }, maxTokens: MAX_OUTPUT_TOKENS }
+    const route = { provider, model: modelId, maxTokens: MAX_OUTPUT_TOKENS }
     const messages = [createUserMessage({ content: [{ type: 'text', text: frameInput(text) }], source: { kind: 'dsh-quarantine' } })]
     // Some providers return an empty first attempt on a tiny sanitization prompt; one retry
     // avoids turning a silent empty response into a hard failure while keeping fail-closed.
     // Each attempt needs its own prepared call: a prepared LLM call is single-dispatch.
     let summary
     let routeUsed
+    let failure
     for (let attempt = 0; attempt < 2 && summary === undefined; attempt += 1) {
       callDeadline.signal.throwIfAborted()
       const call = await llm.prepareCall(route, callDeadline.signal, (controls, model) => {
@@ -93,11 +105,18 @@ export async function sanitizeUntrusted(ctx, params, deps = {}) {
         callDeadline.signal.throwIfAborted()
         assembler.push(chunk)
       }
+      const finish = assembler.finish
+      if (finish?.kind === 'error' || finish?.kind === 'aborted') {
+        const detail = finish.failure?.message ?? finish.failure?.code ?? finish.kind
+        failure = `finish ${finish.kind}: ${detail}`
+        continue
+      }
       const raw = assembler.blocks().filter(b => b?.type === 'text').map(b => b.text).join('\n')
       summary = parseSummary(raw)
       routeUsed = { provider: call.config.provider, model: call.config.model }
+      if (summary === undefined) failure = finish?.kind === 'max-tokens' ? 'output limit before a complete summary' : 'no usable summary text'
     }
-    if (summary === undefined) throw new Error(`${METHOD}: the quarantined model returned no valid summary`)
+    if (summary === undefined) throw new Error(`${METHOD}: the quarantined model returned no valid summary${failure === undefined ? '' : ` (${failure})`}`)
     return { summary, route: routeUsed }
   } finally {
     callDeadline[Symbol.dispose]?.()

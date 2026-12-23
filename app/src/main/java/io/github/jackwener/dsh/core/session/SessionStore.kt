@@ -1270,11 +1270,7 @@ class SessionStore @Inject constructor(
                         val chunk = frame.o("chunk") ?: return
                         val d = draftOf(sessionId)
                         d.value = (d.value?.takeIf { it.attemptId == attemptId } ?: LiveDraft(attemptId))
-                            .append(chunk, frame.i("index") ?: 0, frame.l("time") ?: System.currentTimeMillis())
-                    }
-                    "end" -> {
-                        val d = draftOf(sessionId)
-                        d.value = d.value?.takeIf { it.attemptId == attemptId }?.markEnded()
+                            .append(chunk, frame.i("index") ?: 0)
                     }
                 }
             }
