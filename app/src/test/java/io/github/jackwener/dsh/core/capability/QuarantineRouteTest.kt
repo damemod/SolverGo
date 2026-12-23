@@ -17,7 +17,8 @@ class QuarantineRouteTest {
     }
 
     @Test fun withoutAnEngineAnswerTheSettingsDefaultIsUsed() {
-        assertEquals(QuarantineRoute("deepseek-official", "deepseek-v4"), quarantineRoute(Settings(), null, null, "deepseek-official"))
+        val defaults = Settings()
+        assertEquals(QuarantineRoute("deepseek-official", defaults.model), quarantineRoute(defaults, null, null, "deepseek-official"))
         val kimi = Settings(provider = "kimi", model = "kimi-k3")
         assertEquals(QuarantineRoute("kimi", "kimi-k3"), quarantineRoute(kimi, null, null, "deepseek-official"))
     }
