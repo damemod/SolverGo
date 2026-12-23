@@ -1,5 +1,9 @@
 package io.github.jackwener.dsh.core.capability
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
 /**
  * D-1 screen privacy (pure, JVM-testable):
  * - per-package deny list: the screen tools refuse to read/capture/operate a blocked package;
@@ -26,6 +30,34 @@ object ScreenPrivacy {
 
     fun isBlocked(pkg: String?, blocked: Set<String>): Boolean =
         !pkg.isNullOrBlank() && pkg in blocked
+
+    /**
+     * Same privacy policy for every bridge call: checks packages named in the call's arguments
+     * (including `adb_op`'s nested `args.package`) and the foreground package of a screen call.
+     * Pure and JVM-testable; returns the first blocked package or null.
+     */
+    fun firstBlocked(args: JsonObject, foreground: String?, blocked: Set<String>): String? {
+        if (blocked.isEmpty()) return null
+        fun JsonObject.str(k: String): String? = (this[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        val named = listOfNotNull(
+            args.str("package"),
+            (args["args"] as? JsonObject)?.str("package"),
+            foreground,
+        )
+        return named.firstOrNull { it in blocked }
+    }
+
+    /**
+     * Foreground package from `dumpsys window` / `dumpsys activity activities` (uid-2000 shell fallback
+     * when no accessibility tree is available). Best-effort: unknown output returns null rather than
+     * guessing a package name.
+     */
+    fun foregroundFromDumpsys(output: String): String? {
+        val focus = Regex("mCurrentFocus=Window\\{[^}]*?(?:u\\d+ )?([A-Za-z0-9_.:-]+)/").find(output)
+            ?: Regex("mFocusedApp=.*?\\s([A-Za-z0-9_.:-]+)/[A-Za-z0-9_.$]+").find(output)
+            ?: Regex("topResumedActivity=ActivityRecord\\{[^}]*?\\s([A-Za-z0-9_.:-]+)/").find(output)
+        return focus?.groupValues?.get(1)?.takeIf { '.' in it }
+    }
 
     fun redact(text: String?, regexes: List<Regex>): String? {
         val source = text ?: return null

@@ -43,6 +43,12 @@ object ApprovalIntent {
         fun addAll(vararg pairs: Pair<FieldKey, String?>) = pairs.forEach { (k, v) -> add(k, v) }
 
         when {
+            tool == "adb_op" -> {
+                add(FieldKey.COMMAND, a.s("op"))
+                (a["args"] as? JsonObject)?.entries?.take(6)?.forEach { (k, v) ->
+                    add(FieldKey.NOTE, k + ": " + ((v as? JsonPrimitive)?.contentOrNull ?: v.toString().cut(80)))
+                }
+            }
             tool in setOf("bash", "pwsh", "shell", "adb_shell", "termux_run") -> {
                 add(FieldKey.COMMAND, a.s("command"))
                 add(FieldKey.SCOPE, listOfNotNull(a.s("cwd") ?: a.s("workdir"), a.s("timeoutMs")?.let { it + "ms" }).joinToString(" · "))

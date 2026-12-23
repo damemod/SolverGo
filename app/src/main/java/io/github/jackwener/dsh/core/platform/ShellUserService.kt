@@ -57,7 +57,16 @@ class ShellUserService : IShellService.Stub() {
             Log.i("HardlineProbe", "load=ok rule=${v?.rule} hash=${cmd.hashCode()}")
         }.onFailure { Log.e("HardlineProbe", "load=FAIL ${it.javaClass.name}: ${it.message}") }
         // Run from "/" like `adb shell`, so relative paths mean what the engine's hardline check assumed.
-        val p = ProcessBuilder("sh", "-c", cmd).directory(File("/")).redirectErrorStream(true).start()
+        return runProcess(ProcessBuilder("sh", "-c", cmd).directory(File("/")), timeoutMs)
+    }
+
+    override fun execArgv(argv: Array<String>, timeoutMs: Long): String {
+        if (argv.isEmpty()) return "1\nempty argv"
+        return runProcess(ProcessBuilder(*argv).directory(File("/")), timeoutMs)
+    }
+
+    private fun runProcess(builder: ProcessBuilder, timeoutMs: Long): String {
+        val p = builder.redirectErrorStream(true).start()
         // Read on a separate thread: readText() blocks until stdout closes, so a hung command would
         // never reach waitFor/destroy and would hold a Shizuku binder thread for ever.
         val out = StringBuilder()

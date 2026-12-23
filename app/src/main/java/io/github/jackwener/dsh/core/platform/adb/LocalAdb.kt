@@ -286,6 +286,13 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
         return connect(userInitiated = force, autoEnable = true) != null
     }
 
+    /**
+     * Structured argv on the ADB channel. adbd invokes its own shell for `shell,v2,raw:`, so argv
+     * is single-quote escaped (no argument can expand shell syntax); Shizuku runs execArgv directly.
+     */
+    suspend fun execArgv(argv: List<String>, timeoutMs: Long): ShellResult =
+        exec(io.github.jackwener.dsh.core.capability.CommandCatalog.quoteArgv(argv), timeoutMs)
+
     /** Runs [command] as the shell user; throws [IOException] when the channel is not usable. */
     suspend fun exec(command: String, timeoutMs: Long): ShellResult {
         // Fork bookkeeping: real adb activity only (never a session's declared running state).

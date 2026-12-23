@@ -612,6 +612,22 @@ A `socketpair(AF_UNIX, SOCK_STREAM)`; Node opens it with `new net.Socket({ fd })
   tools ended (`ok`: `turn/end` reason `completed`). The app records the turn's tap route (App 经验库) and says whether
   the plugin should reflect on it (successful, in an app, setting 任务结束后自动总结经验 on).
 
+### `adb_op`: structured uid-2000 operations
+
+`adb_op` is the catalog-backed counterpart to `adb_shell` (`{ op: string, args: object, timeout_s?: integer }`).
+`op` is one of the 14 `CommandCatalog.Op` names (`GETPROP`, `DUMPSYS_WINDOW`, `SETTINGS_GET/LIST/PUT`,
+`PM_LIST/PATH/ENABLE/DISABLE`, `AM_START/FORCE_STOP`, `APP_OPS_GET/SET`, `LOGCAT_D`); every argument is
+checked against a per-parameter regex whitelist and rejected on shell metacharacters, control characters or
+whitespace. `input`, `screencap` and `uiautomator` are deliberately absent — screen actions stay in the
+`screen_*` domain. The app builds a fixed `List<String>` argv and calls `DeviceShell.execArgv`:
+- Shizuku: `IShellService.execArgv(in String[] argv, long timeoutMs) = 21` → `ProcessBuilder(*argv)`
+  in the uid-2000 shell user service, directly `execve`, no `sh -c`;
+- self-connected ADB: `CommandCatalog.quoteArgv` single-quote escapes each argument before `shell,v2,raw:`.
+
+Approval UI and auditing use `ApprovalIntent` (`COMMAND` = op, `NOTE` = up to 6 args) and
+`ToolPresentation.summary` (`op(k=v, …)`). A session grant for `adb_op` is scoped to the exact canonical
+`(op, args)` pair, never to the whole tool.
+
 ```ts
 interface ToolDescriptor {
   name: string            // e.g. "file_search"
@@ -638,7 +654,11 @@ change re-lists the tools and re-bills the cached prompt. Availability is report
 ADB channel, #71) or error (`shizuku_unavailable` = neither shell channel is usable, `permission_missing`). `capability/changed` is only sent when the
 user changes which tool groups are enabled.
 
-The app is authoritative for: which groups are enabled, runtime permissions, lock-state waiting (a `needsUnlock` call while locked is held by the app, which posts a "continue after unlock" notification; the request resolves after unlock, or with `waiting_for_user` when the budget runs out), and unattended whitelists.
+The app is authoritative for: which groups are enabled, runtime permissions, lock-state waiting (a `needsUnlock` call while locked is held by the app, which posts a "continue after unlock" notification; the request resolves after unlock, or with `waiting_for_user` when the budget runs out), screen-privacy blocking (`ScreenPrivacy.isBlocked` in `CapabilityHub.dispatch` for every bridge call, error `screen_blocked`), and unattended whitelists.
+
+Screen calls whose arguments contain bare coordinates (`x`, `y`, `x1`, `y1`, `x2`, `y2`) have no verifiable
+target at approval time: `ApprovalEligibility.requiresOnce` excludes them from approval-unit merging and from
+`AllowSession` / session grants, so each such call is decided once.
 
 ### 3.1 Timeouts and cancellation
 

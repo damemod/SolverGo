@@ -378,6 +378,7 @@
     <string name="tool_bluetooth">Bluetooth</string>
     <string name="tool_mobile_data">Mobile data</string>
     <string name="tool_setting_put">Change system setting</string>
+    <string name="tool_adb_op">Run structured shell operation</string>
     <string name="tool_adb_shell">Run as shell user</string>
     <string name="tool_termux_run">Run in Termux</string>
     <string name="tool_notif_list">Read notifications</string>

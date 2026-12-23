@@ -5,6 +5,8 @@ interface IShellService {
     void destroy() = 16777114;
     /** Runs `sh -c cmd`; returns "<exitCode>\n<combined output>". */
     String exec(String cmd, long timeoutMs) = 1;
+    /** Runs argv directly (no `sh -c`); returns "<exitCode>\n<combined output>". */
+    String execArgv(in String[] argv, long timeoutMs) = 21;
     /** Creates the agent's virtual display (flags by Android version, keyboard kept on it; an untrusted one when TRUSTED is refused); returns displayId or -1 (see lastDisplayError). */
     int createDisplay(int width, int height, int dpi) = 2;
     void releaseDisplay(int displayId) = 3;

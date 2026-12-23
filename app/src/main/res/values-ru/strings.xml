@@ -375,6 +375,7 @@
     <string name="tool_bluetooth">Bluetooth</string>
     <string name="tool_mobile_data">Мобильные данные</string>
     <string name="tool_setting_put">Изменить настройки системы</string>
+    <string name="tool_adb_op">Выполнить структурированную операцию оболочки</string>
     <string name="tool_adb_shell">Команда от имени Shell</string>
     <string name="tool_termux_run">Команда в Termux</string>
     <string name="tool_notif_list">Чтение уведомлений</string>

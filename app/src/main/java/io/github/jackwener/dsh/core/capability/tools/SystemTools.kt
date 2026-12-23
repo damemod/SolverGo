@@ -21,6 +21,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.capability.ActivityLauncher
 import io.github.jackwener.dsh.core.capability.Card
 import io.github.jackwener.dsh.core.capability.CardAction
+import io.github.jackwener.dsh.core.capability.CommandCatalog
 import io.github.jackwener.dsh.core.capability.UndoLedger
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.capability.AlarmCheck
@@ -512,6 +513,24 @@ class SystemTools @Inject constructor(
                 }))
             }
         },
+        object : Tool(AdbOp.NAME, ToolGroup.System, Risk.write, false, AdbOp.DESCRIPTION, {
+                string("op", "Structured operation from the catalog", required = true, enum = CommandCatalog.Op.entries.map { it.name })
+                obj("args", "Validated parameters for the operation", required = true)
+                int("timeout_s", "Seconds before the command is stopped (default ${AdbShell.DEFAULT_TIMEOUT_S}, max ${AdbShell.MAX_TIMEOUT_S})")
+            }, ShellUse.Required) {
+            override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
+                if (!call.viaEngine) return ToolResult.error("not_authorized", AdbShell.NOT_FROM_ENGINE)
+                val argv = try {
+                    CommandCatalog.build(args.reqStr("op"), args["args"] as? JsonObject ?: JsonObject(emptyMap()))
+                } catch (e: InvalidArgsException) {
+                    return ToolResult.error("invalid_args", e.message ?: "invalid op arguments")
+                }
+                if (!deviceShell.available()) throw ShellUnavailableException(gate.access.state.value)
+                val timeoutS = AdbShell.timeoutS(args.int("timeout_s"))
+                val r = deviceShell.execArgv(argv, timeoutS * 1000L)
+                return ToolResult.text(AdbShell.format(r.code, r.output, timeoutS))
+            }
+        },
         object : Tool(AdbShell.NAME, ToolGroup.System, Risk.write, false, AdbShell.DESCRIPTION, {
                 string("command", "The command line, e.g. \"dumpsys battery\", \"pm list packages -3\", \"ls /sdcard/Android/data\"", required = true)
                 int("timeout_s", "Seconds before the command is stopped (default ${AdbShell.DEFAULT_TIMEOUT_S}, max ${AdbShell.MAX_TIMEOUT_S})")
@@ -565,6 +584,15 @@ internal object TermuxRun {
         "permission_missing (the user declined DSH's Termux permission). The same hard blocks as bash apply."
     const val NOT_FROM_ENGINE = "termux_run runs only from a conversation or an automation's agent run (where DSH's command safety checks see it), " +
         "not as a direct automation step. Make the automation an agent action instead."
+}
+
+/** `adb_op`: structured uid-2000 operation from [CommandCatalog], no free-form command string. */
+internal object AdbOp {
+    const val NAME = "adb_op"
+    val DESCRIPTION = "Run a registered structured operation as the Android shell user (uid 2000) with validated argv and no free-form command string. " +
+        "Screen actions (input/screencap/uiautomator) are not in the catalog; use screen_* tools. " +
+        "For anything outside the catalog, use adb_shell (per-call confirmation). " +
+        "Operations: " + CommandCatalog.Op.entries.joinToString(", ") { it.name } + "."
 }
 
 /** `adb_shell`: a command as the shell user (= `adb shell <command>`) through Shizuku or DSH's own ADB channel, for what an app's own shell cannot do. */

@@ -2,6 +2,7 @@ package io.github.jackwener.dsh.core.capability
 
 import android.content.Context
 import android.util.Log
+import android.view.Display
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.R
@@ -28,6 +29,7 @@ import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.core.model.ruleIdOfSession
 import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.session.SessionStore
+import io.github.jackwener.dsh.service.DshAccessibilityService
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -80,6 +82,7 @@ class CapabilityHub @Inject constructor(
     comms: CommsTools, media: MediaTools, clipboard: ClipboardTools, browser: BrowserTools, ruleTools: RuleTools,
     knowledge: KnowledgeTools,
     private val shellGate: ShellGate,
+    private val deviceShell: io.github.jackwener.dsh.core.platform.DeviceShell,
     private val guard: ActionGuard,
     private val agentScreen: AgentScreen,
     private val appKnowledge: AppKnowledge,
@@ -285,6 +288,21 @@ class CapabilityHub @Inject constructor(
             val spec = rules.get(ruleId)?.let { e -> runCatching { RpcJson.decodeFromString(RuleSpec.serializer(), e.specJson) }.getOrNull() }
             if (spec == null || name !in spec.allowedTools) return ToolResult.error("not_authorized",
                 "tool_not_authorized: '$name' is not in this automation's approved tool list.")
+        }
+        // Screen privacy is a bridge-wide gate: no tool may read or operate a blocked package,
+        // whether it names one in its arguments (adb_op/app_*) or acts on the current screen.
+        val privacy = settings.current()
+        if (privacy.screenBlocked.isNotEmpty()) {
+            val foreground = if (name.startsWith("screen_")) {
+                val a11y = DshAccessibilityService.instance
+                runCatching { a11y?.snapshot(Display.DEFAULT_DISPLAY)?.packageName }.getOrNull()
+                    ?: a11y?.let { DshAccessibilityService.foregroundPackage.value }
+                    ?: deviceShell.foregroundPackage()
+            } else null
+            ScreenPrivacy.firstBlocked(args, foreground, privacy.screenBlocked)?.let { pkg ->
+                return ToolResult.error("screen_blocked",
+                    "The user's screen privacy policy blocks reading or operating '$pkg'. Ask the user to handle this app themselves, or use another app.")
+            }
         }
         val unattended = ruleId != null
         // refuse a bridge call whose approval-bound arguments differ from what the user approved.

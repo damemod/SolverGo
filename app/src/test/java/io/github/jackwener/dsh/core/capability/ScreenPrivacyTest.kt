@@ -1,6 +1,10 @@
 package io.github.jackwener.dsh.core.capability
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,5 +44,45 @@ class ScreenPrivacyTest {
         assertEquals("call [REDACTED]", out[0].text)
         assertEquals(10, out[0].x)
         assertEquals("keep me", out[1].text)
+    }
+
+    /** 屏幕隐私对所有桥调用生效：参数包名（含 adb_op 嵌套 args）与前台包名统一过 firstBlocked。 */
+    private val blocked = setOf("com.bank.app")
+
+    @Test fun `named packages in structured op arguments are blocked`() {
+        val args = buildJsonObject {
+            put("op", "AM_FORCE_STOP")
+            putJsonObject("args") { put("package", "com.bank.app") }
+        }
+        assertEquals("com.bank.app", ScreenPrivacy.firstBlocked(args, null, blocked))
+    }
+
+    @Test fun `top level package arguments are blocked`() {
+        val args = buildJsonObject { put("package", "com.bank.app"); put("action", "open") }
+        assertEquals("com.bank.app", ScreenPrivacy.firstBlocked(args, null, blocked))
+    }
+
+    @Test fun `foreground package is blocked for screen calls`() {
+        assertEquals("com.bank.app", ScreenPrivacy.firstBlocked(buildJsonObject {}, "com.bank.app", blocked))
+    }
+
+    @Test fun `foreground parses from dumpsys shell output`() {
+        assertEquals("com.bank.app", ScreenPrivacy.foregroundFromDumpsys(
+            "  mCurrentFocus=Window{1234 u0 com.bank.app/com.bank.app.MainActivity}"))
+        assertEquals("com.bank.app", ScreenPrivacy.foregroundFromDumpsys(
+            "  mFocusedApp=AppWindowToken{1234 token=Token{5678 ActivityRecord{... com.bank.app/.MainActivity}}}"))
+        assertEquals("com.bank.app", ScreenPrivacy.foregroundFromDumpsys(
+            "  topResumedActivity=ActivityRecord{1234 u0 com.bank.app/.MainActivity t42}"))
+        assertNull(ScreenPrivacy.foregroundFromDumpsys("  mCurrentFocus=Window{1234 u0 systemui/}"))
+        assertNull(ScreenPrivacy.foregroundFromDumpsys("dumpsys error"))
+    }
+
+    @Test fun `unrelated calls pass`() {
+        val args = buildJsonObject {
+            put("op", "GETPROP")
+            putJsonObject("args") { put("name", "ro.build.version.release") }
+        }
+        assertNull(ScreenPrivacy.firstBlocked(args, "com.example.other", blocked))
+        assertNull(ScreenPrivacy.firstBlocked(args, "com.bank.app", emptySet()))
     }
 }

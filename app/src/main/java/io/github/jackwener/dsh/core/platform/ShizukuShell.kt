@@ -108,6 +108,18 @@ class ShizukuShell @Inject constructor(@ApplicationContext private val context: 
         }
     }
 
+    /** Structured argv on the uid-2000 user service: direct execve, no `sh -c`. */
+    suspend fun execArgv(argv: List<String>, timeoutMs: Long = 30_000): ShellResult = withContext(Dispatchers.IO) {
+        inFlight.incrementAndGet()
+        idleJob.getAndSet(null)?.cancel()
+        try {
+            val raw = service().execArgv(argv.toTypedArray(), timeoutMs)
+            ShellResult(raw.substringBefore('\n').toIntOrNull() ?: -1, raw.substringAfter('\n'))
+        } finally {
+            if (inFlight.decrementAndGet() == 0) armIdle()
+        }
+    }
+
     /**
      * (Re)arm the idle reclaim for the binding held right now. Idempotent: the previous timer is
      * cancelled, so a burst of commands extends the window instead of stacking timers.

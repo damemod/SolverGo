@@ -1442,6 +1442,8 @@ class SessionStore @Inject constructor(
         // 永不发放 AllowSession，避免永久授权外溢。
         val unrestricted = tool in UNRESTRICTED_TOOLS
         val unrestrictedOptIn = unrestricted && settings.current().unrestrictedTools
+        // Bare-coordinate screen actions carry no verifiable target: never merge them or cover them with a session grant.
+        val onceOnly = ApprovalEligibility.requiresOnce(tool, args)
         val finalitySink = capabilities.descriptor(tool)?.finalitySink == true && !unrestricted
         android.util.Log.i(TAG, "approval $tool (risk $risk, outward $outward, unrestricted $unrestricted) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
         when (live.preset) {
@@ -1468,7 +1470,7 @@ class SessionStore @Inject constructor(
         // a grant covers one scope (tool + the resource its arguments name), never a whole tool.
         // A different path / recipient / command asks again. Dangerous tools are never covered
         // (two-stage delete relies on this); outward tools ARE — the user decides that by the grant.
-        if (finalitySink && risk != Risk.dangerous && sessionGrants.allows(sessionId, scope) != null) {
+        if (finalitySink && !onceOnly && risk != Risk.dangerous && sessionGrants.allows(sessionId, scope) != null) {
             audit(ApprovalAudit.SCOPE_SESSION_GRANT, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
             bindApproved()
             return "allowed-once"
@@ -1481,7 +1483,7 @@ class SessionStore @Inject constructor(
         // arguments. Different arguments, dangerous tools, outward calls and missing args each keep
         // their own card — merging by tool name alone would pass a second call the user never saw
         // (fail-open). Each request still owns its deferred; the unit only carries the verdict.
-        val unitEligible = finalitySink && risk != Risk.dangerous && !outward && args != null
+        val unitEligible = finalitySink && !onceOnly && risk != Risk.dangerous && !outward && args != null
         val scopeKey = if (unitEligible) "$tool\n$args" else key
         val arrival = approvalUnits.arrive(sessionId, scopeKey, key, unitEligible)
 
@@ -1519,7 +1521,7 @@ class SessionStore @Inject constructor(
                 // exactly the mistake the card exists to prevent.
                 val quickAnswer = if (NotificationApproval.allowsQuickAnswer(risk, outward)) key else null
                 try {
-                    val canAlways = finalitySink && risk != Risk.dangerous && args != null
+                    val canAlways = finalitySink && !onceOnly && risk != Risk.dangerous && args != null
                     val shownScope = if (canAlways) scope else null
                     val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, risk, canAlways, shownScope,
                         untrusted = live.untrustedSinceUser, outward = outward, unrestricted = unrestricted && !unrestrictedOptIn), key, approvals, deferred) {

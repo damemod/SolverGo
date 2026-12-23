@@ -36,6 +36,21 @@ class DeviceShell @Inject constructor(val shizuku: ShizukuShell, val adb: LocalA
         else -> throw ShellUnavailableException(access.state.value)
     }
 
+    /** Runs a validated structured argv; direct execve on Shizuku, safely quoted on ADB. */
+    suspend fun execArgv(argv: List<String>, timeoutMs: Long = 30_000): ShellResult = when (channel()) {
+        "Shizuku" -> shizuku.execArgv(argv, timeoutMs)
+        "ADB" -> adb.execArgv(argv, timeoutMs)
+        else -> throw ShellUnavailableException(access.state.value)
+    }
+
+    /** Best-effort foreground package via uid-2000 `dumpsys`, used when no accessibility tree exists. */
+    suspend fun foregroundPackage(): String? = runCatching {
+        exec("dumpsys window", 4_000).takeIf { it.code == 0 }?.output
+            ?.let { io.github.jackwener.dsh.core.capability.ScreenPrivacy.foregroundFromDumpsys(it) }
+            ?: exec("dumpsys activity activities", 4_000).takeIf { it.code == 0 }?.output
+                ?.let { io.github.jackwener.dsh.core.capability.ScreenPrivacy.foregroundFromDumpsys(it) }
+    }.getOrNull()
+
     /** Model-facing reason no channel is ready (both, when the ADB one was ever set up). */
     fun reason(): String {
         val a = adb.state.value

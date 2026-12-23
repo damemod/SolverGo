@@ -376,8 +376,10 @@ class ScreenTools @Inject constructor(
             val privacy = settings.current()
             val pkg = runCatching { DshAccessibilityService.instance?.snapshot(t.displayId)?.packageName }.getOrNull()
                 ?: runCatching { agent.tasks().firstOrNull { it.displayId == t.displayId }?.packageName }.getOrNull()
-            if (ScreenPrivacy.isBlocked(pkg, privacy.screenBlocked)) return ToolResult.error("screen_blocked",
-                "The user's screen privacy policy blocks reading or operating '$pkg'. Ask the user to handle this app themselves, or use another app.")
+            ScreenPrivacy.firstBlocked(args, pkg, privacy.screenBlocked)?.let { blocked ->
+                return ToolResult.error("screen_blocked",
+                    "The user's screen privacy policy blocks reading or operating '$blocked'. Ask the user to handle this app themselves, or use another app.")
+            }
             val r = run(args, call, t)
             val result = t.note?.let { r.prependText(it) } ?: r
             return ScreenPrivacy.redactResult(result, privacy.screenRedactionPatterns)

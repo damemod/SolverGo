@@ -71,8 +71,8 @@ class CapabilityListTest {
     }
 
     companion object {
-        /** rule_create (the RuleSpec reference) is the largest at ~2.1k characters. */
-        const val PER_TOOL = 2_200
+        /** rule_create (the RuleSpec reference) is the largest at ~2.22k characters after finality_sink. */
+        const val PER_TOOL = 2_400
         /**
          * All tools, as JSON (descriptions are most of it). Recalibrated 2026-12-12: the SAF
          * two-stage deletion port added file_delete_probe (Risk.read) + file_delete_confirm
@@ -80,8 +80,8 @@ class CapabilityListTest {
          * to D's NEEDS_CONFIRM + one-shot token, richer than a single tool). Measured 42,419 chars
          * ≈ 11k tokens; keep headroom above the old 42,000 for this deliberate, security-driven
          * addition instead of degrading the model-facing safety descriptions. Recalibrated 2026-12-23
-         * for the finality_sink capability field (same security-driven reason).
+         * for the finality_sink capability field and the structured adb_op catalog (same security-driven reason).
          */
-        const val TOTAL = 46_000
+        const val TOTAL = 48_000
     }
 }

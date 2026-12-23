@@ -116,6 +116,20 @@ class ScopeGrantsTest {
         assertEquals(write, ScopeKey.derive("file_write", """{"path":"/sdcard/Download/other.txt"}""", root))
     }
 
+    @Test fun `adb_op grants stay bound to one exact op and its arguments`() {
+        val root = "/storage/emulated/0"
+        val get = ScopeKey.derive("adb_op", """{"op":"GETPROP","args":{"name":"ro.build.version.release"}}""", root)
+        val put = ScopeKey.derive("adb_op", """{"op":"SETTINGS_PUT","args":{"namespace":"system","key":"wifi_on","value":"1"}}""", root)
+        val otherValue = ScopeKey.derive("adb_op", """{"op":"SETTINGS_PUT","args":{"namespace":"system","key":"wifi_on","value":"0"}}""", root)
+        val reordered = ScopeKey.derive("adb_op", """{"op":"SETTINGS_PUT","args":{"value":"1","key":"wifi_on","namespace":"system"}}""", root)
+        assertEquals(put, reordered)
+        grants.grant("s", get)
+        assertNotNull(grants.allows("s", get))
+        assertNull(grants.allows("s", put))
+        assertNull(grants.allows("s", otherValue))
+        assertNull("missing op or args never narrows the scope", grants.allows("s", ScopeKey("adb_op", ScopeKey.ANY)))
+    }
+
     @Test fun `approval bindings verify digest, tool, generation and TTL and consume one shot`() {
         val b = ApprovalBindings(ttlMs = 10_000L, max = 16)
         b.expect("s", "c1", "file_write", "digest-a", generation = 7, now = 100)

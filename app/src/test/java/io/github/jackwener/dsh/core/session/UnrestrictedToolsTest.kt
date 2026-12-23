@@ -14,7 +14,7 @@ class UnrestrictedToolsTest {
         assertTrue("free shell channels must be listed", src.contains("\"adb_shell\", \"termux_run\""))
         assertTrue("engine shell tools must be listed", src.contains("\"bash\", \"pwsh\", \"terminal_send\", \"terminal_open\""))
         assertTrue("preset auto-allow must respect informed opt-in", src.contains("(!unrestricted || unrestrictedOptIn)"))
-        assertTrue("session grants must require finality_sink", src.contains("if (finalitySink && risk != Risk.dangerous && sessionGrants.allows"))
+        assertTrue("session grants must require finality_sink and not onceOnly", src.contains("if (finalitySink && !onceOnly && risk != Risk.dangerous && sessionGrants.allows"))
         assertTrue("AllowSession button must require finality_sink", src.contains("val canAlways = finalitySink &&"))
         assertTrue("card must show unrestricted warning", src.contains("unrestricted = unrestricted && !unrestrictedOptIn"))
     }

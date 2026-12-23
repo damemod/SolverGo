@@ -73,6 +73,14 @@ data class ScopeKey(val tool: String, val resource: String = ANY) {
                 "browser_open" -> field(obj, "url")?.let { url ->
                     runCatching { java.net.URI(url).host }.getOrNull()?.takeIf { it.isNotBlank() }
                 }?.let { "host:$it" } ?: ANY
+                // Structured uid-2000 ops cover exactly one (op, args) pair: a session grant for a
+                // read op must never authorize a different op or different arguments.
+                "adb_op" -> {
+                    val op = field(obj, "op")
+                    val argsObj = obj["args"] as? JsonObject
+                    if (op == null || argsObj == null) ANY
+                    else "op:$op:" + JsonObject(argsObj.entries.sortedBy { it.key }.associate { it.key to it.value }).toString()
+                }
                 else -> ANY
             }
         }

@@ -59,7 +59,7 @@ object ToolPresentation {
         "file_mkdir", "file_move", "file_delete", "file_delete_probe", "file_delete_confirm", "archive_create", "archive_extract" ->
             ToolInfo(if (name == "file_delete" || name == "file_delete_probe" || name == "file_delete_confirm") R.drawable.dsw_trash_outline else R.drawable.dsw_folder_close, titleOf(name), Activity.Files, BodyKind.Text)
         "bash", "pwsh", "shell" -> ToolInfo(R.drawable.dsw_api_outline, R.string.tool_bash, Activity.Command, BodyKind.Terminal)
-        "adb_shell" -> ToolInfo(R.drawable.dsw_api_outline, R.string.tool_adb_shell, Activity.Command, BodyKind.Terminal)
+        "adb_op", "adb_shell" -> ToolInfo(R.drawable.dsw_api_outline, if (name == "adb_op") R.string.tool_adb_op else R.string.tool_adb_shell, Activity.Command, BodyKind.Terminal)
         "termux_run" -> ToolInfo(R.drawable.dsw_api_outline, R.string.tool_termux_run, Activity.Command, BodyKind.Terminal)
         "web_search" -> ToolInfo(R.drawable.dsw_globe_outline, R.string.tool_web_search, Activity.WebSearch, BodyKind.Web)
         "web_fetch" -> ToolInfo(R.drawable.dsw_browse_outline, R.string.tool_web_fetch, Activity.WebFetch, BodyKind.Web)
@@ -151,6 +151,7 @@ object ToolPresentation {
     fun summary(context: Context, t: Block.Tool): String? {
         val a = t.args ?: return t.arguments.take(80).ifBlank { null }
         return when (t.name) {
+            "adb_op" -> a.str("op")?.let { op -> (a["args"] as? JsonObject)?.entries?.joinToString(", ") { (k, v) -> "$k=$v" }?.let { "$op($it)" } ?: op }
             "bash", "pwsh", "shell", "adb_shell", "termux_run" -> a.str("command")?.lineSequence()?.firstOrNull()
             "read", "write", "edit", "str_replace_editor", "read_image" -> a.str("path") ?: a.str("file_path")
             "grep", "glob" -> a.str("pattern") ?: a.str("query")
