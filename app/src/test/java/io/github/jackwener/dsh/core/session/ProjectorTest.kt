@@ -210,10 +210,10 @@ class ProjectorTest {
 
     @Test fun `live draft appends streamed deltas without entering the durable projection`() {
         val draft = LiveDraft("a:1")
-            .append(RpcJson.parseToJsonElement("""{"type":"text-delta","index":0,"text":"hel"}""") as JsonObject, 0, 1200)
-            .append(RpcJson.parseToJsonElement("""{"type":"text-delta","index":1,"text":"lo"}""") as JsonObject, 1, 1300)
+            .append(RpcJson.parseToJsonElement("""{"type":"text-delta","index":0,"text":"hel"}""") as JsonObject, 0)
+            .append(RpcJson.parseToJsonElement("""{"type":"text-delta","index":1,"text":"lo"}""") as JsonObject, 1)
         assertEquals("hello", draft.text)
-        assertTrue(draft.visible)
+        assertEquals(1, draft.lastIndex)
         val open = listOf(ev(0, "turn/start", """{"turn":1}"""), ev(1, "user/message", """{"content":[{"type":"text","text":"hi"}],"source":{"kind":"user"}}"""))
         assertEquals(1, Projector.conversation(open, running = true).turns.size)
     }

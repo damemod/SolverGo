@@ -161,25 +161,34 @@ fun ChatStream(
     // Revision signal: content changes pin the tail without recomposing the conversation list.
     val contentRevisions = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     val onContentGrowth: () -> Unit = { contentRevisions.tryEmit(Unit) }
-    LaunchedEffect(live.sessionId) { if (shown != live.sessionId) { shown = live.sessionId; tailFollow.onSessionChanged() } }
-    LaunchedEffect(atBottom) { if (atBottom) tailFollow.onAtBottom() }
-    LaunchedEffect(conv.turns.size, conv.turns.lastOrNull()?.key, live.steers.size) { tailFollow.onNewTurn() }
+    LaunchedEffect(live.sessionId) { if (shown != live.sessionId) { shown = live.sessionId; tailFollow.resumeFollowing() } }
+    LaunchedEffect(atBottom) { if (atBottom) tailFollow.resumeFollowing() }
     // One pin per content revision, never driven by scroll state. Content growth includes
     // delayed markdown/layout sizes via onSizeChanged, so async rendering cannot pull the
     // viewport out of the bottom. requestScrollToItem is applied during layout with the
     // index clamped to the newest item and holds no coroutine to cancel a gesture.
     LaunchedEffect(listState) {
         contentRevisions.collect {
-            if (tailFollow.following) listState.requestScrollToItem(Int.MAX_VALUE / 2, Int.MAX_VALUE / 2)
+            if (tailFollow.canPin) listState.requestScrollToItem(Int.MAX_VALUE / 2, Int.MAX_VALUE / 2)
         }
     }
-    LaunchedEffect(live.events.size, live.steers.size, tailFollow.following, listState) {
-        if (tailFollow.following) onContentGrowth()
+    // A new turn/steer is a content revision even before its layout grows; the restored follow
+    // decision must not be overridden by the first composition (see seenTurn/seenSteers).
+    LaunchedEffect(conv.turns.lastOrNull()?.key, live.steers.size, tailFollow.following, listState) {
+        if (tailFollow.canPin) listState.requestScrollToItem(Int.MAX_VALUE / 2, Int.MAX_VALUE / 2)
+    }
+    var seenTurn by rememberSaveable { mutableStateOf<String?>(null) }
+    var seenSteers by rememberSaveable { mutableStateOf(-1) }
+    val lastTurnKey = conv.turns.lastOrNull()?.key
+    LaunchedEffect(lastTurnKey, live.steers.size) {
+        if (seenSteers >= 0 && (lastTurnKey != seenTurn || live.steers.size > seenSteers)) tailFollow.resumeFollowing()
+        seenTurn = lastTurnKey
+        seenSteers = live.steers.size
     }
 
     // A1: an opened search hit scrolls its turn into view. Stop tail following first — otherwise the
     // pin effect above pulls the viewport straight back down. This effect is declared after
-    // onSessionChanged (which resets follow=true), so the stop here wins. `conv` can still be the
+    // session-change resume (which resets follow=true), so the stop here wins. `conv` can still be the
     // outgoing session for one frame after a jump, so wait for the target turn before scrolling.
     // The hit's seq is a user message (turn.user.seq) or an assistant text block (key "x$seq"), so
     // resolve it through the projection — the turn key itself carries a different seq.
@@ -211,7 +220,7 @@ fun ChatStream(
         LocalCardHost provides cardHost,
         LocalOverscrollFactory provides null,
     ) { Box(modifier) {
-        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow),
+        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, listState),
             state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
             // Forking needs the conversation at rest (no turn running, no fork being made).
@@ -230,7 +239,7 @@ fun ChatStream(
                 }
             }
         }
-        // A hold stops following as much as a drag does: the way back is offered either way.
+        // Scrolling away from the tail hands the viewport over: the way back is offered.
         AnimatedVisibility(!tailFollow.following && !atBottom, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp), enter = fadeIn(), exit = fadeOut()) {
             val c = Dsh.colors
             Box(Modifier.size(34.dp).elevated(CircleShape, c.borderL2).clip(CircleShape).background(c.floating)
@@ -238,7 +247,7 @@ fun ChatStream(
                     scope.launch {
                         val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
                         listState.animateScrollToItem(target, Int.MAX_VALUE / 2)
-                        tailFollow.onBackToBottom()
+                        tailFollow.resumeFollowing()
                     }
                 }, CircleShape),
                 contentAlignment = Alignment.Center) {
@@ -267,7 +276,7 @@ private fun TurnView(
     }
     var open by rememberSaveable(turn.key) { mutableStateOf(defaultOpen) }
     turn.command?.let { cmd ->
-        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).onSizeChanged { onContentGrowth() }) {
             turn.user?.let { UserMessage(it, compact, null) }
             Spacer(Modifier.height(8.dp))
             CommandResult(cmd, live = isLast && (live.running || live.runningCommand))
@@ -278,7 +287,7 @@ private fun TurnView(
     val inlineCards = remember(turn) { CardRules.inline(turn) }
     val outcomes = remember(turn) { CardRules.outcomes(turn) }
     val turnEnd = turn.endTime.takeIf { !running }
-    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).then(if (isLast) Modifier.onSizeChanged { onContentGrowth() } else Modifier)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).onSizeChanged { onContentGrowth() }) {
         turn.user?.let { if (DshNotice.isNotice(it.text)) DshNoticeRow(it.text) else UserMessage(it, compact, actions?.takeIf { _ -> it.messageId != null }) }
         if (process.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
@@ -296,7 +305,7 @@ private fun TurnView(
         // assistant/message replaces this block on settlement (SessionStore clears liveDraft).
         if (isLast && running && turn.reply == null && draftFlow != null) {
             Spacer(Modifier.height(12.dp))
-            LiveAssistantPreview(draftFlow, onContentGrowth)
+            LiveAssistantPreview(draftFlow)
         }
         if (outcomes.isNotEmpty()) TurnResults(outcomes, turnEnd)
         val end = turn.endReason

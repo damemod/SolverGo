@@ -91,6 +91,33 @@ class EngineCatalogTest {
         assertEquals(EngineCatalog.Empty, EngineCatalog.effective(EngineCatalog.Empty, EngineCatalog.Empty))
     }
 
+    @Test fun theFirstAnswerKeepsKnownProvidersAndModels() {
+        val stored = EngineCatalog(listOf(
+            EngineCatalog.EngineProvider("plugin", "Plugin", listOf(EngineCatalog.EngineModel("a"), EngineCatalog.EngineModel("b"))),
+            EngineCatalog.EngineProvider("quiet", "Quiet", listOf(EngineCatalog.EngineModel("q"))),
+        ))
+        // The engine answered before the plugin registered: only the built-in route is present.
+        val early = EngineCatalog(listOf(EngineCatalog.EngineProvider("deepseek-official", "DeepSeek", listOf(EngineCatalog.EngineModel("deepseek-flash")))))
+        val merged = EngineCatalog.merge(early, stored, keepMissing = true)
+        assertEquals(listOf("deepseek-official", "plugin", "quiet"), merged.providers.map { it.id })
+        assertEquals(listOf("a", "b"), merged.provider("plugin")?.models?.map { it.id })
+        // A provider that registered but cannot list yet keeps its saved models; partial lists keep the old tail.
+        val partial = EngineCatalog(listOf(
+            EngineCatalog.EngineProvider("deepseek-official", "DeepSeek", listOf(EngineCatalog.EngineModel("deepseek-flash"))),
+            EngineCatalog.EngineProvider("plugin", "Plugin", listOf(EngineCatalog.EngineModel("a"))),
+            EngineCatalog.EngineProvider("quiet", "Quiet", emptyList()),
+        ))
+        val kept = EngineCatalog.merge(partial, stored, keepMissing = true)
+        assertEquals(listOf("a", "b"), kept.provider("plugin")?.models?.map { it.id })
+        assertEquals(listOf("q"), kept.provider("quiet")?.models?.map { it.id })
+        // The later authoritative answer may drop what the engine no longer lists.
+        assertEquals(listOf("deepseek-official"), EngineCatalog.merge(early, stored, keepMissing = false).providers.map { it.id })
+        // Without keepMissing, an empty list still falls back to the saved models for that route.
+        assertEquals(listOf("q"), EngineCatalog.merge(
+            EngineCatalog(listOf(EngineCatalog.EngineProvider("quiet", "Quiet", emptyList()))), stored, keepMissing = false
+        ).provider("quiet")?.models?.map { it.id })
+    }
+
     @Test fun theStoredCopySurvivesTheSettingsRoundTrip() {
         val catalog = EngineCatalog.parse(Json.parseToJsonElement(payload)) ?: error("not parsed")
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }

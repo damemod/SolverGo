@@ -545,11 +545,12 @@ export function apply(ctx, config = {}) {
   // event (dsh-agent-loop) but its SDK server only forwards durable session.event
   // frames. Without this bridge the app only receives the final assistant/message,
   // so third-party models appear frozen for the whole request and then dump the
-  // full reply at turn end. Flush on a ~20 ms frame window (smooth, not jumpy),
+  // full reply at turn end. Flush on a ~40 ms frame window (about 25 fps; fast
+  // providers stay readable without re-laying out the list 50 times a second),
   // merging adjacent text/reasoning deltas into one frame so a fast provider
   // cannot flood the UI; start/chunk/end keep the shape the Web client consumes.
   const liveFrames = new Map()
-  const LIVE_WINDOW_MS = 20
+  const LIVE_WINDOW_MS = 40
   const LIVE_MAX_CHUNKS = 64
   const notifyLive = (sessionId, frame) => {
     try { ctx.emit('sdk-extensions/notify', 'assistant/live-chunk', { sessionId, frame }) } catch {}

@@ -152,9 +152,16 @@ class EngineManager @Inject constructor(
     @Volatile private var expectedExit = -1
     /** Backoff + circuit breaker for unexpected engine exits (see RestartPolicy). */
     val restarts = RestartPolicy()
+    /** Serializes model-directory refreshes so an older answer cannot overwrite a newer one. */
+    private val catalogLock = Mutex()
+    /** Engine generation whose first (possibly incomplete) model directory answer was already taken. */
+    @Volatile private var catalogGeneration = -1
 
     /** The DeepSeek route: the account only without an API key (dsh's `initializeDefaultModel` precedence). */
     private fun deepSeekRoute(hasKey: Boolean) = if (!hasKey && account.get().signedIn) "deepseek-account" else "deepseek-official"
+
+    /** The DeepSeek route this app's credentials route to (for callers that must name a provider id). */
+    fun deepSeekProvider(): String = deepSeekRoute(secrets.read() != null)
 
     /** The default model's route (`initialize`; conversations send their own, [sessionRoute]). */
     private fun wantedRoute(st: io.github.jackwener.dsh.core.data.Settings, hasKey: Boolean): EngineRoute =
@@ -177,7 +184,7 @@ class EngineManager @Inject constructor(
      */
     fun refreshModels() {
         val peer = sdkIfReady() ?: return
-        scope.launch { refreshCatalog(peer) }
+        scope.launch { refreshCatalog(peer, authoritative = true) }
     }
 
     /** The engine route of one conversation's model (#53; an available one, see SessionModels.resolve). */
@@ -318,7 +325,11 @@ class EngineManager @Inject constructor(
                 })
             }
         }.onFailure { Log.w(TAG, "android/models/reasoning unavailable", it) }.getOrNull() ?: return
-        val catalog = ReasoningLevels.parse(result) { provider, model -> st.providers.firstOrNull { it.id == provider }?.limits?.get(model)?.reasoning }
+        val parsed = ReasoningLevels.parse(result) { provider, model -> st.providers.firstOrNull { it.id == provider }?.limits?.get(model)?.reasoning }
+        // An unresolved route (plugin still registering, discovery error) keeps its saved levels:
+        // a successful answer overrides them, while a transient miss must not make the composer's
+        // reasoning selector vanish and reappear.
+        val catalog = st.reasoningCatalog + parsed
         engineReasoning = catalog
         runCatching { settings.setReasoningCatalog(catalog) }.onFailure { Log.w(TAG, "could not store reasoning levels", it) }
     }
@@ -329,24 +340,26 @@ class EngineManager @Inject constructor(
      * conversation saved on one stays available. Unanswered (a timeout, an engine without the method) keeps the
      * stored directory.
      */
-    private suspend fun refreshCatalog(peer: JsonRpcPeer) {
-        val result = runCatching { withTimeout(30_000) { peer.request("android/models/list") } }
-            .onFailure { Log.w(TAG, "android/models/list unavailable", it) }.getOrNull() ?: return
-        val catalog = EngineCatalog.parse(result) ?: return
-        // A retired generation's answer describes providers that process no longer has.
-        if (sdk !== peer) return
-        // A provider that cannot list yet (models empty = unknown) keeps the models last known for it,
-        // so a restart does not momentarily make a saved plugin model look gone.
-        val stored = runCatching { settings.current().engineCatalog }.getOrDefault(EngineCatalog.Empty)
-        val merged = EngineCatalog(catalog.providers.map { p ->
-            if (p.models.isEmpty()) {
-                val old = stored.provider(p.id)
-                if (old != null && old.models.isNotEmpty()) p.copy(models = old.models) else p
-            } else p
-        })
-        _catalog.value = merged
-        runCatching { settings.setEngineCatalog(merged) }.onFailure { Log.w(TAG, "could not store the engine's models", it) }
-        refreshReasoning(peer, settings.current(), merged)
+    private suspend fun refreshCatalog(peer: JsonRpcPeer, authoritative: Boolean = false) {
+        // Menu-open refreshes and the post-start refresh may race; serialize them so an older
+        // answer can never overwrite a newer one (the visible "model appears, then is gone" flicker).
+        catalogLock.withLock {
+            val result = runCatching { withTimeout(30_000) { peer.request("android/models/list") } }
+                .onFailure { Log.w(TAG, "android/models/list unavailable", it) }.getOrNull() ?: return@withLock
+            val catalog = EngineCatalog.parse(result) ?: return@withLock
+            // A retired generation's answer describes providers that process no longer has.
+            if (sdk !== peer) return@withLock
+            val stored = runCatching { settings.current() }.getOrDefault(io.github.jackwener.dsh.core.data.Settings())
+            // The first answer after an engine start can arrive while a plugin's adapter is still
+            // registering; keep its previously known providers/models until a menu-open refresh.
+            val first = catalogGeneration != generation
+            catalogGeneration = generation
+            val keepMissing = first || !authoritative
+            val merged = EngineCatalog.merge(catalog, stored.engineCatalog, keepMissing = keepMissing)
+            _catalog.value = merged
+            runCatching { settings.setEngineCatalog(merged) }.onFailure { Log.w(TAG, "could not store the engine's models", it) }
+            refreshReasoning(peer, stored, merged)
+        }
     }
 
     private suspend fun startLocked(initialSettings: io.github.jackwener.dsh.core.data.Settings, hasKey: Boolean): JsonRpcPeer {
@@ -421,7 +434,7 @@ class EngineManager @Inject constructor(
             startupMillis = System.currentTimeMillis() - t0
             _state.value = EngineState.Ready
             // Not awaited: the directory feeds the picker and route resolution, not this start's `initialize`.
-            scope.launch { refreshCatalog(peer) }
+            scope.launch { refreshCatalog(peer, authoritative = false) }
             // bind = :engine process + service up (Android); boot = Node + dsh until account/state answers.
             Log.i(TAG, "engine gen $gen ready in ${startupMillis}ms (bind ${tBound - t0}, boot ${tBooted - tBound}, initialize ${System.currentTimeMillis() - tBooted})")
             scope.launch { delay(RestartPolicy.STABLE_MS); if (generation == gen && sdk === peer) restarts.recordHealthy() }

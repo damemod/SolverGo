@@ -41,7 +41,13 @@
 **高频流式增量必须与持久日志状态隔离，且贴底不得与手势/回弹争抢；`js/packages/*` 新增文件必须登记 `package.json#files` 并由 CI 守卫拦截。**
 - 流式预览曾挂在 `SessionLive.liveDraft`，每个增量触发整份 `SessionLive` 发射与全量对话重组；改为独立 `StateFlow` 并在 `LiveAssistantPreview` 内局部收集，`MutableSharedFlow` 内容修订信号驱动贴底，不触发列表重组。
 - `TailFollow` 曾反复尝试回弹时钟与手指/滚动状态反馈环（36b86bf、9a06bac），f6888f7 收敛为单一 `following` + 内容驱动 `requestScrollToItem`；再次加回 `interacting`/`settleUntil` 属于重复修复并已撤回。真机对照显示卡顿只发生在滑过头后的固定时长内、与内容无关，根因是平台 `AndroidEdgeEffectOverscrollEffect` 的 `onAbsorb` 回弹动画接管手势；选择以 `LocalOverscrollFactory provides null` 关闭两处列表的 q弹，消除手势锁且保持 TailFollow 单一状态与代码整洁，不在 TailFollow 或预览层叠守卫。
+- 指针按下只应暂停贴底（`held`），不能直接 `stopFollowing`：点开工具/思考行或在底部上滑都会被误判成用户接管；只有真正向旧消息方向拖离（`dy > touchSlop && canScrollBackward`）才停止跟随。折叠/展开会改变项高度，尺寸修订必须覆盖所有轮次项（而不只是最后一项），否则流式底部会因旧项折叠被甩走。实时预览的思考固定为一行（结算后折叠思考行等高），避免正文开始时整段思考消失造成回缩；增量合批选 40 ms（约 25 fps）而非 20/80 ms，减少重排但不跳跃。
 - Q-27 新增 `quarantine.js` 漏登记 `plugin-guard/package.json#files`，engine.zip 缺文件导致 `android-guard` 加载失败、`android/session/permission` 必现失败；`js/test/package-files.test.mjs` 已晋升为 CI 门禁。
+- Seen 1× (2026-12-23).
+
+**引擎启动后的首个模型目录回答可能早于插件适配器注册：首个回答必须保留已知 provider/model，菜单打开的刷新才权威；模型目录/推理档位刷新要串行。**
+- `EngineCatalog.merge` + `EngineManager.refreshCatalog` 首答 `keepMissing`；否则首次启动时插件模型会短暂消失，`SessionModels.resolve` 回退并显示 composer 的模型不可用提示，随后又恢复，整块界面上下抖动。`deepseekProvider()` / `quarantineRoute` 修复双模型隔离显式选择 DeepSeek（`provider == ""`）时把空 provider 发给引擎必失败，以及默认跟随 DeepSeek 账号路由。
+- Q-27② 隔离调用还会因 `withTimeout` 的 `TimeoutCancellationException` 被通用 `CancellationException` 重新抛出而变成“cancelled”而非 `quarantine_failed`；单独捕获并按 `quarantine_failed` 返回。
 - Seen 1× (2026-12-23).
 
 ## 打包、发布与多会话集成

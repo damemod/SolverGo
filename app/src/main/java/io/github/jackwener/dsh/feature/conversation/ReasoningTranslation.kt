@@ -82,7 +82,13 @@ fun ReasoningTranslation(rowKey: String, text: String, live: Boolean = false, on
     val translate = { shown = true; translator.request(snapshot, language) }
     LaunchedEffect(auto, snapshot, language) { if (auto) { shown = true; translator.request(snapshot, language) } }
     LaunchedEffect(replace, state) {
-        onTranslated(if (replace && state is State.Done) state.text else null)
+        when {
+            !replace -> onTranslated(null)
+            state is State.Done -> onTranslated(state.text)
+            state is State.Failed -> onTranslated(null)
+            // Loading a newer snapshot: keep the previous translation instead of
+            // flashing the original thinking text on every streaming update.
+        }
     }
 
     if (replace) return
