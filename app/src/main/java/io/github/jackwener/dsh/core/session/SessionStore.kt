@@ -511,7 +511,7 @@ class SessionStore @Inject constructor(
      * 超出 [LongTextAttachment.MIN_CHARS] 的用户输入先脱敏、再写成一次性文件，返回送模型的短引用。
      * 本地会话才有引擎可读的 home/attachments；自动化与远程会话保持原样。
      */
-    private fun longTextAsFile(text: String, hostId: String?): String? =
+    private fun longTextAsFile(sessionId: String, text: String, hostId: String?): String? =
         if (hostId != null || ruleIdOfSession(sessionId) != null) null else LongTextAttachment.create(context, text)
 
     /**
@@ -528,7 +528,7 @@ class SessionStore @Inject constructor(
         // The user spoke: the capability guards start again, as for a prompt (steering stays the same task).
         capabilities.onUserPrompt(sessionId, text)
         // 发送前脱敏，与 prompt() 同一套规则：插话同样会把凭据送进模型。
-        val sentText = longTextAsFile(text, flowOf(sessionId).value.hostId) ?: InputRedactor.redact(text)
+        val sentText = longTextAsFile(sessionId, text, flowOf(sessionId).value.hostId) ?: InputRedactor.redact(text)
         try {
             // Use this conversation's own model route, exactly as prompt() does (#53). The default route
             // can demand DeepSeek credentials even when the session runs on a third-party/plugin model,
@@ -576,7 +576,7 @@ class SessionStore @Inject constructor(
         // 在这里（prompt 入口）一次处理，后面的会话标题、retryText、送引擎都自然用脱敏后的值；
         // 若只在送引擎那一步做，标题会把密钥明文存进会话列表，重试又会把原文再送一次。
         // 长文本先脱敏再落成一次性文件，只送短引用；短文本与内部/自动化消息仍走原来的脱敏路径。
-        val sentText = if (appPrompt) text else longTextAsFile(text, live.hostId) ?: InputRedactor.redact(text)
+        val sentText = if (appPrompt) text else longTextAsFile(sessionId, text, live.hostId) ?: InputRedactor.redact(text)
         // Steering a running turn (also a queued message sent now) stays part of the same task.
         if (!appPrompt && (!live.running || live.waitingForNetwork)) autoContinued.remove(sessionId)
         if (!appPrompt) capabilities.onUserPrompt(sessionId, text)
