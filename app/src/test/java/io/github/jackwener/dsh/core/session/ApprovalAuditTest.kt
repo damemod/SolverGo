@@ -188,6 +188,18 @@ class ApprovalAuditTest {
         assertNull(str(r, "arguments"))
     }
 
+    @Test fun `decision-time state is recorded for audit`() {
+        val r = ApprovalAudit.record(
+            tool = "file_write", scope = ApprovalAudit.SCOPE_CARD,
+            result = ApprovalAudit.RESULT_ALLOWED_ONCE, preset = "danger-full-access",
+            untrusted = true, unrestricted = false, fullCapability = true, contentSource = "external_text",
+        )
+        assertEquals(true, r["untrusted"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals(false, r["unrestricted"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals(true, r["fullCapability"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals("external_text", str(r, "contentSource"))
+    }
+
     @Test fun `approval audit source has balanced block comments`() {
         // Kotlin 块注释可嵌套：KDoc 里的字面量 app + 星号 会开启一个永不闭合的嵌套注释，
         // 使文件在 EOF 报 "Unclosed comment" —— 正是 CI 在 ApprovalAudit.kt:76 遇到的。

@@ -295,9 +295,11 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   its questions (js/test/sdk-requests.test.mjs).
 - Approval friction (plugin-guard, before anything reaches the app): read-only shell commands (`ls`, `cat`, `grep`,
   `getprop`, `dumpsys`, `settings get`, `pm list`, … with no output redirect; hardline-parsed) run without asking in
-  every mode; `write`/`edit` inside `HOME`/`TMPDIR` run without asking unless the mode is 仅可查看 or unknown; a
-  `sensitive` device tool asks once per conversation (after one `allowed-once`, later calls of that tool in the same
-  root session run directly; the `reason` says so). `dangerous` tools always ask.
+  every mode. `write`/`edit` inside `HOME`/`TMPDIR` and `sensitive` device reads now go through `approval.request`
+  so the app's permission preset, untrusted-turn state and one-shot `(sessionId, callId, argsDigest)` binding are
+  decided at one place; the app auto-allows them under 询问/完全访问 without a card and refuses under 仅可查看.
+  Short-circuiting `sensitive` in the engine previously caused every such read to fail `approval_mismatch` at
+  dispatch because no binding was registered. `dangerous` tools always ask.
 - What reaches the app is answered by the conversation's mode (`SessionStore.approve`): `read-only` rejects,
   `danger-full-access` allows everything but `dangerous`, `workspace-write` shows a card (允许一次 / 本会话允许 / 拒绝).
   本会话允许 is app-side: later requests for that tool in the same root session are answered `allowed-once` without a
@@ -625,7 +627,8 @@ decision; `PM_CLEAR` is dangerous. Every argument is checked against a
 per-parameter regex whitelist and rejected on shell metacharacters, control characters or whitespace
 (`LOGCAT_D.filter` also rejects a leading `-` to prevent option injection). `input`, `screencap` and
 `uiautomator` are deliberately absent — screen actions stay in the `screen_*` domain. High-impact ops
-(`SETTINGS_PUT/DELETE`, `PM_GRANT/REVOKE/ENABLE/DISABLE/CLEAR`, `AM_START/START_COMPONENT/FORCE_STOP`, `APP_OPS_SET`)
+(`SETTINGS_PUT/DELETE`, `PM_GRANT/REVOKE/ENABLE/DISABLE/CLEAR`, `AM_START_COMPONENT/FORCE_STOP`, `APP_OPS_SET`;
+`AM_START` is fixed `am start <package>` and follows the normal preset like `app_launch`)
 require a per-call decision via `ApprovalEligibility.requiresOnce` — no preset auto-allow, approval-unit merging or session grant.
 `adb_op` is the preferred shell-user channel: its description and the phone context tell the model to use it
 before `adb_shell` for any catalog operation. The app builds a fixed `List<String>` argv and calls `DeviceShell.execArgv`:
@@ -633,9 +636,11 @@ before `adb_shell` for any catalog operation. The app builds a fixed `List<Strin
   in the uid-2000 shell user service, directly `execve`, no `sh -c`;
 - self-connected ADB: `CommandCatalog.quoteArgv` single-quote escapes each argument before `shell,v2,raw:`.
 
-Approval UI and auditing use `ApprovalIntent` (`COMMAND` = op, `NOTE` = up to 6 args) and
-`ToolPresentation.summary` (`op(k=v, …)`). A session grant for `adb_op` is scoped to the exact canonical
-`(op, args)` pair, never to the whole tool.
+Approval UI and auditing use the single `ApprovalIntent` projection (tool-specific fields for `adb_op` and
+other built-ins, plus raw args on failure). A session grant for `adb_op` is scoped to the exact canonical
+`(op, args)` pair, never to the whole tool. `ApprovalAudit.record` also snapshots decision-time state
+(`untrusted`, `unrestricted`, `fullCapability`, `contentSource`) alongside `argsDigest`,
+`displayedIntentDigest`, `finalitySink`, `channel` and `effectCode`.
 
 ```ts
 interface ToolDescriptor {

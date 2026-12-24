@@ -34,8 +34,9 @@ object CommandCatalog {
         PM_ENABLE(listOf("pm", "enable"), listOf("package"), highImpact = true),
         PM_DISABLE(listOf("pm", "disable"), listOf("package"), highImpact = true),
         PM_CLEAR(listOf("pm", "clear"), listOf("package"), highImpact = true, dangerous = true),
-        AM_START(listOf("am", "start"), listOf("package"), highImpact = true),
-        AM_START_COMPONENT(listOf("am", "start"), listOf("component"), highImpact = true),
+        /** Fixed `am start <package>` can only launch the default activity, equivalent to app_launch. */
+        AM_START(listOf("am", "start"), listOf("package")),
+        AM_START_COMPONENT(listOf("am", "start", "-n"), listOf("component"), highImpact = true),
         AM_FORCE_STOP(listOf("am", "force-stop"), listOf("package"), highImpact = true),
         APP_OPS_GET(listOf("appops", "get"), listOf("package"), readOnly = true),
         APP_OPS_SET(listOf("appops", "set"), listOf("package", "mode"), highImpact = true),

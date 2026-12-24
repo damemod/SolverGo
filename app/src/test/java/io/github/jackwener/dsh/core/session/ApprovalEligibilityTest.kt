@@ -46,6 +46,10 @@ class ApprovalEligibilityTest {
         assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"pm_grant","args":{"package":"com.example.app","permission":"android.permission.CAMERA"}}"""))
         assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"pm_clear","args":{"package":"com.example.app"}}"""))
         assertFalse(ApprovalEligibility.requiresOnce("adb_op", """{"op":"dumpsys","args":{"service":"battery"}}"""))
+        assertFalse("fixed am start <package> matches app_launch, no per-call card",
+            ApprovalEligibility.requiresOnce("adb_op", """{"op":"AM_START","args":{"package":"com.example.app"}}"""))
+        assertTrue("component launch stays high impact",
+            ApprovalEligibility.requiresOnce("adb_op", """{"op":"AM_START_COMPONENT","args":{"component":"com.example.app/.MainActivity"}}"""))
     }
 
     @Test fun `delegation is refused for untrusted turns, bad semantics and unverifiable tools`() {

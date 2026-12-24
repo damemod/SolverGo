@@ -15,7 +15,8 @@ object QuarantinePolicy {
 
     fun shouldIsolate(tool: String, text: String, hasImages: Boolean): Boolean {
         if (text.isBlank() && !hasImages) return false
-        if (tool in STRUCTURED_LOCAL && text.length <= FAST_MAX_CHARS) return false
+        // Images are untrusted results too: an image-bearing call must always be isolated.
+        if (!hasImages && tool in STRUCTURED_LOCAL && text.length <= FAST_MAX_CHARS) return false
         return true
     }
 }

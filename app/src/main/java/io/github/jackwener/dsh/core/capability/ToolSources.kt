@@ -18,4 +18,14 @@ object ToolSources {
 
     fun isUntrusted(tool: String): Boolean =
         tool in UNTRUSTED_TOOLS || UNTRUSTED_PREFIXES.any { tool.startsWith(it) }
+
+    /** Content-source label for approval audit/CARDS only; does not change [isUntrusted] or decisions. */
+    fun sourceOf(tool: String): String = when {
+        tool in STRUCTURED_LOCAL_TOOLS -> "local_structured"
+        tool == "app_note" || tool == "app_guide" -> "local_notes"
+        tool.startsWith("screen_") || tool == "browser_screenshot" -> "external_media"
+        else -> "external_text"
+    }
+
+    private val STRUCTURED_LOCAL_TOOLS = setOf("device_status", "setting_get", "location_get", "adb_op")
 }

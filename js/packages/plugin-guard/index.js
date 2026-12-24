@@ -3,11 +3,11 @@
 //     overridable (a prepended `tools/pre-execute` deny plus a monotonic
 //     `ctx.tools.guard` backstop that no listener can bypass).
 //  2. Approvals. Android runs without an OS sandbox, so mutating built-ins ask;
-//     to keep friction low the guard auto-allows read-only shell commands and
-//     file writes inside the app's own HOME/TMPDIR, never asks for `sensitive`
-//     device reads in a conversation, applies the conversation's
-//     permission preset (`android/session/permission`, 仅可查看 refuses up front),
-//     and resolves every `ask` itself so a refusal tells the model why.
+//     to keep friction low the guard auto-allows read-only shell commands only;
+//     writes and sensitive device reads go through the app's approval request so
+//     preset (android/session/permission), untrusted-turn state and the
+//     approval-to-execution binding are decided in one place. Every `ask` is
+//     resolved here so a refusal tells the model why.
 //  3. Token / cost budgets from the bridge's `budget/update`, metered from the
 //     durable usage that dsh records on each assistant settlement (the same
 //     source dsh-token-meter folds); a turn over budget is refused at
@@ -27,9 +27,9 @@
 //     model route and reasoning level, installed on its root Agent (dsh's Agent-scoped selection).
 //  9. Edit / retry / fork (`android/session/fork`, #2; session-fork.js): a new session seeded with a
 //     prefix of a conversation's log (dsh's boundary fork), written to dsh's session store.
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join, posix } from 'node:path'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, posix } from 'node:path'
 import { format } from 'node:util'
 import { checkCommand, isReadOnlyCommand, refusalText } from './hardline.js'
 import { setupExperience } from './experience.js'
@@ -65,8 +65,6 @@ const DEVICE_SHELL_TOOLS = new Map([
   ['adb_shell', { field: 'command', home: '/', cwd: () => '/' }],
   ['termux_run', { field: 'command', home: TERMUX_HOME, cwd: args => termuxCwd(args?.cwd) }],
 ])
-/** Built-in file tools whose `file_path` may be auto-allowed inside the app's own directories. */
-const FILE_WRITE_TOOLS = new Set(['write', 'edit'])
 /** dsh / app permission presets (app PermissionPreset ids). */
 export const PRESETS = Object.freeze({ readOnly: 'read-only', ask: 'workspace-write', full: 'danger-full-access' })
 const PRESET_IDS = new Set(Object.values(PRESETS))
@@ -228,7 +226,7 @@ ${wheel}${notes}
 }
 
 /** The English system-prompt section (the model replies in the user's language). */
-export function systemPromptSection(locale, descriptors = [], { homeWrites = false, shell = true, deviceTools = true } = {}) {
+export function systemPromptSection(locale, descriptors = [], { shell = true, deviceTools = true } = {}) {
   const lang = locale ? `The phone's language is ${locale}. Reply in the language the user writes in; when unsure, use ${locale}.` : 'Reply in the language the user writes in.'
   const examples = lockFreeExamples(descriptors)
   if (descriptors.some(d => d.name.startsWith('file_') && d.needsUnlock !== true)) examples.push('file_*')
@@ -247,7 +245,7 @@ Tool priority — always prefer the most direct, least fragile path:
 Each device tool's description ends with its policy line: risk read runs directly; write and sensitive (private data) may ask the user, depending on the permission mode; dangerous always asks. A tool marked "needs the phone unlocked" waits while the phone is locked (the user gets a notification) and returns waiting_for_user without acting if nobody unlocks it in time; tell the user when that happens instead of reporting the task as done.` : 'This conversation has no device tools: you cannot act on the phone here.'}
 
 Approvals and safety:
-- Read-only tools and read-only shell commands run directly${homeWrites ? ', and so do file writes inside your private home and temp folders (except in 仅可查看 mode)' : ''}. Other actions that change the phone ask the user, depending on the permission mode the user picked for this conversation; a read of private data (messages, contacts, notifications, clipboard, …) asks once per conversation.
+- Read-only tools and read-only shell commands run directly. Other actions that change the phone ask the user, depending on the permission mode the user picked for this conversation; a read of private data (messages, contacts, notifications, clipboard, …) follows the same permission mode (auto-allows in 询问/完全访问, refused in 仅可查看).
 - If the user rejects a call, do not retry it — ask what they want instead. If a call is refused because the conversation is in 仅可查看 (read-only) mode, tell the user and ask them to switch the permission mode if they want the change made.
 - Before deleting, moving or overwriting files, state exactly which files and folders are affected (list them, or give the count and paths) and confirm the scope with the user unless they already named the exact items. Prefer the narrowest scope; never act on whole storage roots.
 - The app hard-blocks some shell commands, in bash, adb_shell and termux_run alike (wiping storage roots or system directories, formatting or writing block devices, reboot/shutdown, fork bombs, executing decoded payloads, uninstalling system packages, deleting system settings): such a call is refused before it runs and returns HARDLINE_BLOCKED. Never try to work around a block.
@@ -284,21 +282,6 @@ function rejectionText(toolName, { unattended, preset }) {
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
-
-/** Resolve symlinks of the deepest existing ancestor so `home/link/x` cannot escape a root. */
-function realish(p) {
-  const rest = []
-  let cur = p
-  for (;;) {
-    try { return join(realpathSync(cur), ...rest.reverse()) } catch {}
-    const parent = dirname(cur)
-    if (parent === cur) return p
-    rest.push(basename(cur))
-    cur = parent
-  }
-}
-
-const isUnder = (p, dir) => p === dir || p.startsWith(dir.endsWith('/') ? dir : dir + '/')
 
 function argText(args) {
   let text = ''
@@ -348,12 +331,10 @@ export function apply(ctx, config = {}) {
   const locale = typeof config.locale === 'string' ? config.locale : (process.env.DSH_ANDROID_LOCALE ?? '')
   const home = process.env.DSH_HOME || join(homedir(), '.dsh')
   const ledger = new Ledger(config.ledgerPath ?? join(home, 'android', 'budget.json'))
-  const writableRoots = [...new Set([process.env.HOME, tmpdir()].filter(d => typeof d === 'string' && d.startsWith('/')).map(d => realish(d)))]
   let budget = {}
   /** root session id → permission preset (from the app; unknown until it says). */
   const presets = new Map()
   /** Whether the app reports permission modes at all (HOME writes are only auto-allowed then). */
-  let presetsReported = false
 
   const bridge = () => ctx.get('androidBridge')
   /** Per plugin / MCP server "ask before call" (@dsh-android/plugin-extensions). */
@@ -387,7 +368,6 @@ export function apply(ctx, config = {}) {
       if (preset !== null && !PRESET_IDS.has(preset)) throw new TypeError(`android/session/permission: unknown preset ${JSON.stringify(preset)}`)
       if (preset === null) presets.delete(sessionId)
       else remember(presets, sessionId, preset)
-      presetsReported = true
       return {}
     }],
     // ── 7. reasoning levels per model route (the composer's 推理强度; #46) ──────
@@ -420,17 +400,10 @@ export function apply(ctx, config = {}) {
     return checkCommand(text, { cwd })
   }
 
-  /** Mutating built-ins that need no approval: read-only shell, writes inside HOME/TMPDIR. */
+  /** Mutating built-ins that need no approval: read-only shell commands (writes go through the app's approval gate). */
   const autoAllowed = (exec, preset, unattended) => {
     const field = SHELL_TOOLS.get(exec.name)
     if (field !== undefined) return isReadOnlyCommand(exec.arguments?.[field])
-    if (FILE_WRITE_TOOLS.has(exec.name) && !unattended && (preset === PRESETS.ask || preset === PRESETS.full)) {
-      const file = exec.arguments?.file_path
-      if (typeof file !== 'string' || file.trim() === '') return false
-      const abs = posix.resolve(sessionCwd(exec.agent) ?? process.env.HOME ?? '/', file)
-      const real = realish(abs)
-      return writableRoots.some(root => isUnder(real, root))
-    }
     return false
   }
 
@@ -475,9 +448,8 @@ export function apply(ctx, config = {}) {
     const preset = unattended ? undefined : presets.get(root)
     const readOnly = preset === PRESETS.readOnly
     const sensitive = bridge()?.descriptorOf?.(exec.name)?.risk === 'sensitive'
-    // P0′-SEC T0-4: in read-only mode a sensitive device read is refused up front, BEFORE both
-    // the `sensitive && !unattended -> allow` short-circuit and the `else return decision`
-    // straight-through branch, which previously bypassed the readOnly check entirely.
+    // P0′-SEC T0-4: in read-only mode a sensitive device read is refused up front,
+    // before any approval request is sent.
     if (readOnly && sensitive) return { kind: 'deny', reason: readOnlyRefusal(exec.name) }
     let ask
     if (decision?.kind === 'ask') ask = decision
@@ -488,9 +460,9 @@ export function apply(ctx, config = {}) {
       // The user turned on "ask before call" for this tool's plugin or MCP server.
       ask = { kind: 'ask', reason: `${exec.name}: ${argText(exec.arguments)}` }
     } else return decision
-    // Reading the phone's own data (location, notifications, …) never asks in a conversation.
-    // (readOnly was already refused above, so this allow can never weaken a read-only preset.)
-    if (sensitive && !unattended) return { kind: 'allow' }
+    // Sensitive device reads go through the app's approval request so the app can bind
+    // (sessionId, callId, argsDigest) before execution; its preset auto-allows them without a card.
+    // Short-circuiting here would leave them without a binding and fail approval_mismatch at dispatch.
     // readOnly: anything that would ask for approval is refused, never shown for the user to allow.
     if (readOnly) return { kind: 'deny', reason: readOnlyRefusal(exec.name) }
     return resolveAsk(exec, ask, { root, unattended, preset })
@@ -646,7 +618,6 @@ export function apply(ctx, config = {}) {
       const all = descriptors()
       const shown = scope === undefined ? all : all.filter(d => visible(d.name))
       return systemPromptSection(locale, shown, {
-        homeWrites: presetsReported,
         shell: scope === undefined || visible('bash'),
         deviceTools: shown.length > 0 || all.length === 0,
       })

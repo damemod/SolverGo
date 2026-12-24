@@ -101,6 +101,11 @@ object ApprovalAudit {
         finalitySink: Boolean? = null,
         channel: String? = null,
         effectCode: String? = null,
+        /** Decision-time state snapshot (not derivable from the tool descriptor alone). */
+        untrusted: Boolean? = null,
+        unrestricted: Boolean? = null,
+        fullCapability: Boolean? = null,
+        contentSource: String? = null,
     ): JsonObject = buildJsonObject {
         put("tool", tool)
         put("scope", scope)
@@ -118,5 +123,9 @@ object ApprovalAudit {
         if (finalitySink != null) put("finalitySink", finalitySink)
         if (channel != null) put("channel", channel)
         if (effectCode != null) put("effectCode", effectCode)
+        if (untrusted != null) put("untrusted", untrusted)
+        if (unrestricted != null) put("unrestricted", unrestricted)
+        if (fullCapability != null) put("fullCapability", fullCapability)
+        if (contentSource != null) put("contentSource", contentSource)
     }
 }
