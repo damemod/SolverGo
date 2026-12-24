@@ -57,19 +57,19 @@ import io.github.jackwener.dsh.core.session.SessionLive
 import io.github.jackwener.dsh.feature.trajectory.TrajectoryView
 
 /**
- * The single home screen: the conversation, with the dsh sidebar as a modal drawer and a
+ * The single home screen: the conversation, with the dsh sidebar as a progressive translating drawer and a
  * 对话 / 轨迹 toggle for the same session.
  */
 @Composable
 fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: () -> Unit, onPanel: (String) -> Unit = {}) {
-    var drawerStop by remember { mutableStateOf(DrawerStop.Edge) }
-    val closeDrawer = { drawerStop = DrawerStop.Edge }
+    var drawerStop by remember { mutableStateOf(DrawerStop.Closed) }
+    val closeDrawer = { drawerStop = DrawerStop.Closed }
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val searchHits by vm.searchHits.collectAsStateWithLifecycle()
     val status by vm.rowStatus.collectAsStateWithLifecycle()
     val currentId by vm.currentId.collectAsStateWithLifecycle()
     // Transient layers close before Back leaves home (BackHandlerAllowlistTest): the open drawer.
-    BackHandler(drawerStop != DrawerStop.Edge) { closeDrawer() }
+    BackHandler(drawerStop != DrawerStop.Closed) { closeDrawer() }
     // Back in front with a conversation open (e.g. from the launcher after a background run): it is seen now.
     LifecycleResumeEffect(currentId) { vm.markSeen(); onPauseOrDispose {} }
     // Leaving the app: the floating ball / quick panel continues this conversation (#83); a new empty one is nothing to continue.
@@ -101,18 +101,8 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
                 },
             )
         },
-        railContent = { onExpand ->
-            DrawerRail(
-                onNew = { vm.newSession(null); closeDrawer() },
-                onSessions = onExpand,
-                onAutomation = { closeDrawer(); onAutomation() },
-                onSettings = { closeDrawer(); onSettings("Phone") },
-                onSearch = onExpand,
-                onExpand = onExpand,
-            )
-        },
     ) {
-        ConversationPane(vm, onMenu = { drawerStop = DrawerStop.Full }, onSettings = onSettings, onAutomation = onAutomation)
+        ConversationPane(vm, onMenu = { drawerStop = DrawerStop.Open }, onSettings = onSettings, onAutomation = onAutomation)
     }
 }
 

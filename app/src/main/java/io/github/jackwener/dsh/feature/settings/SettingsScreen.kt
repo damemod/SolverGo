@@ -751,8 +751,7 @@ private fun PrivacySection(onOpenApp: (String) -> Unit, onAppNotes: () -> Unit,
                     active.models.forEach { m ->
                         MenuItem(m.label, { modelMenu = false; vm.setQuarantineModel(if (m.isDeepSeek) "" else m.routeProvider, m.id) },
                             description = m.description,
-                            selected = (m.isDeepSeek && qProvider == "") ||
-                                (!m.isDeepSeek && qProvider == m.routeProvider && qModel == m.id))
+                            selected = ModelSources.isSelected(m, qProvider, qModel))
                     }
                 }
             }

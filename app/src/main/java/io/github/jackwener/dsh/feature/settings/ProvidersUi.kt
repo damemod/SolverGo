@@ -173,17 +173,20 @@ fun DefaultModelCard(vm: SettingsViewModel) {
     var activeSource by remember { mutableStateOf(ModelSources.sourceIdOf(choice)) }
     val active = sources.firstOrNull { it.id == activeSource } ?: sources.first()
     SettingsGroupTitle(stringResource(R.string.set_default_model))
-    ModelSourceTabs(sources.map { it.id to it.label }, active.id, onSelect = { activeSource = it })
     val searchable = ModelSearch.shown(active.models.size)
     var query by remember { mutableStateOf("") }
     val q = if (searchable) query else ""
-    if (searchable) DInput(query, { query = it }, Modifier.padding(bottom = 8.dp), placeholder = stringResource(R.string.search_models), minHeight = 36.dp)
     SettingsCard {
+        ModelSourceTabs(sources.map { it.id to it.label }, active.id, onSelect = { activeSource = it; query = "" },
+            Modifier.padding(horizontal = 4.dp))
+        if (searchable) Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+            DInput(query, { query = it }, placeholder = stringResource(R.string.search_models), minHeight = 36.dp)
+        }
         val check by vm.modelCheck.collectAsStateWithLifecycle()
         val visible = active.models.filter { m -> ModelSearch.matches(q, m.id, m.label, m.description) }
+        val header = sources.size > 1 || searchable
         visible.forEachIndexed { i, m ->
-            val selected = m.isDeepSeek == choice.isDeepSeek && m.isEngine == (choice.engine != null) &&
-                m.routeProvider == choice.routeProvider && m.id == choice.model
+            val selected = ModelSources.matches(m, choice)
             val desc = if (m.isDeepSeek)
                 stringResource(if (m.id == "deepseek-flash") R.string.model_flash_desc else R.string.model_pro_desc)
             else active.label
@@ -192,7 +195,7 @@ fun DefaultModelCard(vm: SettingsViewModel) {
                 val p = m.providerId?.let { id -> s.providers.firstOrNull { it.id == id } }
                 if (p != null && p.enabled) vm.checkModel(p, m.id, select = true)
                 else vm.setModel(m.routeProvider, m.id)
-            }, divider = i > 0, trailing = {
+            }, divider = i > 0 || header, trailing = {
                 if (mine?.busy == true) Spinner(14.dp)
                 else if (selected) DIcon(R.drawable.dsw_check_outline, size = 16.dp, tint = c.labelPrimary)
             })
@@ -234,27 +237,23 @@ fun TitleCard(vm: SettingsViewModel) {
                 pinned.isDeepSeek -> DEEPSEEK_MODELS.firstOrNull { it.first == pinned.model }?.second ?: pinned.model
                 else -> "${pinned.model} · ${s.providers.firstOrNull { it.id == pinned.provider }?.name ?: s.engineCatalog.provider(pinned.provider)?.label ?: pinned.provider}"
             }
-            var open by remember { mutableStateOf(false) }
+                var open by remember { mutableStateOf(false) }
             Box {
                 SettingsRow(stringResource(R.string.title_model), label, onClick = { open = true },
                     trailing = { DIcon(R.drawable.dsw_chevrons_up_down_outline, size = 14.dp, tint = c.labelTertiary) })
                 DMenu(open, { open = false }) {
+                    val sources = ModelSources.build(s.providers, s.engineCatalog.providers)
+                    var titleSource by remember(open) {
+                        mutableStateOf(pinned?.let { if (it.isDeepSeek) ModelSources.DEEPSEEK else it.provider } ?: ModelSources.DEEPSEEK)
+                    }
+                    val active = sources.firstOrNull { it.id == titleSource } ?: sources.first()
                     MenuItem(stringResource(R.string.title_model_follow), { open = false; vm.setTitleModel(null, null) }, selected = pinned == null)
-                    DEEPSEEK_MODELS.forEach { (id, name) ->
-                        MenuItem(name, { open = false; vm.setTitleModel("", id) }, description = "DeepSeek", selected = pinned?.isDeepSeek == true && pinned.model == id)
-                    }
-                    s.providers.filter { it.enabled }.forEach { p ->
-                        p.models.forEach { m ->
-                            MenuItem(m, { open = false; vm.setTitleModel(p.id, m) }, description = p.name, selected = pinned?.provider == p.id && pinned.model == m)
-                        }
-                    }
-                    s.engineCatalog.providers.filter { p ->
-                        s.providers.none { it.id == p.id } && p.id !in io.github.jackwener.dsh.core.engine.EngineManager.DEEPSEEK_ROUTES && p.models.isNotEmpty()
-                    }.forEach { p ->
-                        p.models.forEach { m ->
-                            MenuItem(m.label, { open = false; vm.setTitleModel(p.id, m.id) }, description = p.label,
-                                selected = pinned?.provider == p.id && pinned.model == m.id)
-                        }
+                    ModelSourceTabs(sources.map { it.id to it.label }, active.id, onSelect = { titleSource = it })
+                    active.models.forEach { m ->
+                        MenuItem(m.label, { open = false; vm.setTitleModel(if (m.isDeepSeek) "" else m.routeProvider, m.id) },
+                            description = m.description,
+                            selected = pinned != null && ModelSources.isSelected(
+                                m, if (pinned.isDeepSeek) "" else pinned.provider, pinned.model))
                     }
                 }
             }

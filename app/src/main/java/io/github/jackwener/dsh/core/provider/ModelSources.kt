@@ -71,4 +71,22 @@ object ModelSources {
         choice.engine != null -> choice.engine.id
         else -> choice.provider?.id ?: DEEPSEEK
     }
+
+    /** Whether [option] is the model described by the `(provider, model)` pair (`""` = DeepSeek). */
+    fun isSelected(option: ModelOption, provider: String?, model: String?): Boolean = when {
+        model == null -> false
+        option.isDeepSeek -> provider == "" && model == option.id
+        else -> provider == option.routeProvider && model == option.id
+    }
+
+    /** Whether [option] is the model [choice] points at; null = no selection. */
+    fun matches(option: ModelOption, choice: ModelChoice?): Boolean {
+        if (choice == null) return false
+        val provider = when {
+            choice.isDeepSeek -> ""
+            choice.engine != null -> choice.engine.id
+            else -> choice.provider?.id
+        }
+        return isSelected(option, provider, choice.model)
+    }
 }

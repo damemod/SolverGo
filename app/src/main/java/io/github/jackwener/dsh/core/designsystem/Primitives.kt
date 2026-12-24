@@ -354,6 +354,8 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
  * Equal-level model source tabs (DeepSeek / workbuddy / workbuddy-global …): one source's list is
  * visible at a time instead of stacking every provider into one long scrolling menu.
  * [tabs] is (id, label) pairs; only shown when there is more than one source.
+ * Flat text tabs with a thin accent underline read the same on the page and inside a menu, unlike
+ * a white-on-white selected chip in the light theme.
  */
 @Composable
 fun ModelSourceTabs(
@@ -365,19 +367,24 @@ fun ModelSourceTabs(
     if (tabs.size <= 1) return
     val c = Dsh.colors
     Row(
-        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         tabs.forEach { (id, label) ->
             val on = id == selectedId
-            Text(
-                label,
-                Modifier.clip(Radius.sm)
-                    .then(if (on) Modifier.background(if (c.isDark) c.bgLayer3 else Color.White) else Modifier)
-                    .selectable(on, role = Role.Tab) { onSelect(id) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                style = DshType.xs13m, color = if (on) c.labelPrimary else c.labelTertiary, maxLines = 1,
-            )
+            Column(
+                Modifier.selectable(on, role = Role.Tab) { onSelect(id) }
+                    .padding(start = 10.dp, top = 6.dp, end = 10.dp, bottom = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    label,
+                    style = DshType.xs13m, color = if (on) c.labelPrimary else c.labelTertiary, maxLines = 1,
+                )
+                Spacer(Modifier.height(4.dp))
+                Box(Modifier.width(16.dp).height(2.dp).clip(CircleShape)
+                    .background(if (on) c.business else Color.Transparent))
+            }
         }
     }
 }

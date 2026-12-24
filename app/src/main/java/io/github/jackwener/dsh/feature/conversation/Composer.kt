@@ -554,7 +554,7 @@ fun Composer(
                     if (searchable) DInput(modelQuery, { modelQuery = it }, Modifier.padding(horizontal = 8.dp, vertical = 4.dp).width(232.dp),
                         placeholder = stringResource(R.string.search_models), minHeight = 34.dp)
                     val q = if (searchable) modelQuery else ""
-                    ModelSourceTabs(sources.map { it.id to it.label }, active.id, onSelect = { modelSource = it })
+                    ModelSourceTabs(sources.map { it.id to it.label }, active.id, onSelect = { modelSource = it; modelQuery = "" })
                     val visible = active.models.filter { m -> ModelSearch.matches(q, m.id, m.label, m.description, active.label) }
                     // DropdownMenu already wraps its content Column in a verticalScroll; nesting an
                     // unconstrained scroll inside it would fight over drags. Constrain the content to the
@@ -568,8 +568,7 @@ fun Composer(
                         visible.forEach { m ->
                             MenuItem(m.label, { modelOpen = false; onModel(m.routeProvider, m.id) },
                                 R.drawable.dsw_data_outline, m.description,
-                                selected = m.isDeepSeek == model.isDeepSeek && m.isEngine == (model.engine != null) &&
-                                    m.routeProvider == model.routeProvider && m.id == model.model)
+                                selected = ModelSources.matches(m, model))
                         }
                         if (visible.isEmpty()) MenuItem(stringResource(R.string.search_models_none), {}, enabled = false)
                         if (model.isDeepSeek) {
