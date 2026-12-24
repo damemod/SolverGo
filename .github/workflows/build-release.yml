@@ -177,6 +177,11 @@ jobs:
           ACTUAL="$(keytool -printcert -jarfile "$APK" | grep -i 'SHA256:' | head -1 | tr -d ' \t' | cut -d: -f2- | tr -d ':' | tr 'A-Z' 'a-z')"
           EXPECT="$(echo "$EXPECTED_SIGNER" | tr -d ' \t:' | tr 'A-Z' 'a-z')"
           [ "$ACTUAL" = "$EXPECT" ] || { echo "::error::APK 签名证书与 RELEASE_SIGNER_SHA256 不符（疑似 debug 回退或 keystore 不一致）；actual=$ACTUAL"; exit 1; }
+          BASELINE="$(python3 -c 'import json; print(json.load(open("update/latest.json")).get("signerSha256", ""))' 2>/dev/null | tr -d ' \t:' | tr 'A-Z' 'a-z')"
+          if [ -n "$BASELINE" ] && [ "$ACTUAL" != "$BASELINE" ]; then
+            echo "::error::APK 签名证书 $ACTUAL 与 update/latest.json 的 signerSha256 $BASELINE 不一致（旧版本无法覆盖升级）"
+            exit 1
+          fi
           echo "签名证书校验通过"
 
       - name: 清理签名材料

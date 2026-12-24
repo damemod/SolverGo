@@ -15,7 +15,7 @@ DSH-Android 只通过 GitHub Releases 分发。App 内更新（`core/update/`）
 
 ## 步骤
 
-1. **改版本号**：`app/build.gradle.kts` 里 `versionCode` 加 1（不能复用），`versionName` 改成新版本。
+1. **改版本号**：`app/build.gradle.kts` 里 `versionCode` 必须大于 `update/latest.json` 与上一 Release 两者的最大值（不能复用或回退，否则真机覆盖安装会报软件包无效）；`versionName` 改成新版本。发布 workflow 会以 `update/latest.json` 为基线 fail-closed，`build-release.yml` 还会校验新 APK 的签名证书与 `update/latest.json` 的 `signerSha256` 一致。
 2. **测试并构建正式签名的 APK**：
 
    ```bash

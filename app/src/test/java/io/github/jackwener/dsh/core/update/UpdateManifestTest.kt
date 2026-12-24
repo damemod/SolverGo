@@ -9,7 +9,7 @@ import java.io.File
 
 class UpdateManifestTest {
     private val sha = "aa1b6d28eeed618be26a6dd35c247f4be8378dfbc5ba5f56f1454f0faf0b796a"
-    private val signer = "2b37a375ead19476e5d0d9e38920032ea9822e880dcc7540a14e5ab6ac1f4f69"
+    private val signer = "5ac4d5d3c3564247cf8ee0a93eee14ca033e6f8eb368f816e7bf751ef73a927e"
 
     private fun manifest(
         format: String = "1", code: String = "22", minSdk: String = "29", urls: String = """["https://github.com/damemod/SolverGo/releases/download/v0.3.4/a.apk"]""",

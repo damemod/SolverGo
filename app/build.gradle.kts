@@ -26,8 +26,8 @@ android {
         // Version from Gradle properties when given (-Pdsh.versionCode / -Pdsh.versionName, e.g. a CI
         // release run), else the committed values. A release must never reuse a versionCode: the app
         // only accepts a larger one (docs/RELEASE.md).
-        versionCode = providers.gradleProperty("dsh.versionCode").orNull?.toIntOrNull() ?: 29
-        versionName = providers.gradleProperty("dsh.versionName").orNull ?: "0.3.11"
+        versionCode = providers.gradleProperty("dsh.versionCode").orNull?.toIntOrNull() ?: 31
+        versionName = providers.gradleProperty("dsh.versionName").orNull ?: "0.4.2"
         ndk { abiFilters += "arm64-v8a" }
         // Bundled official Shizuku APK (in-app install/update); pinned in tools/fetch-shizuku.sh.
         buildConfigField("String", "SHIZUKU_VERSION", "\"${shizukuPin("VERSION")}\"")

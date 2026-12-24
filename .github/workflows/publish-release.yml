@@ -66,14 +66,26 @@ jobs:
             LAST_CODE="$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/$LAST/update.json" 2>/dev/null \
               | python3 -c 'import json,sys; print(json.load(sys.stdin)["versionCode"])' 2>/dev/null || true)"
           fi
+          # Committed baseline: a broken/older Release tag must never lower the version below the
+          # version users already have installed (that is a downgrade and fails on device).
+          BASE_CODE="$(python3 -c 'import json; print(int(json.load(open("update/latest.json")).get("versionCode", 0)))' 2>/dev/null || echo 0)"
+          echo "已发布基线 update/latest.json versionCode=$BASE_CODE"
           if [ "$AUTO" = "true" ] && [ -n "$LAST" ]; then
             [ -n "$NAME" ] || NAME="$(printf '%s' "${LAST_NAME}" | awk -F. '{printf "%d.%d.0", $1, $2+1}')"
-            [ -n "$CODE" ] || CODE="$( [ -n "${LAST_CODE:-}" ] && echo $((LAST_CODE + 1)) )"
+            if [ -z "$CODE" ]; then
+              PREV="${LAST_CODE:-0}"
+              [ "$BASE_CODE" -gt "$PREV" ] && PREV="$BASE_CODE"
+              CODE=$((PREV + 1))
+            fi
           fi
           [ -n "$NAME" ] || NAME="$(grep -oE 'versionName = providers.*\?: "[^"]+"' app/build.gradle.kts | sed -E 's/.*\?: "([^"]+)".*/\1/')"
           [ -n "$CODE" ] || CODE="$(grep -oE 'versionCode = providers.*\?: [0-9]+' app/build.gradle.kts | sed -E 's/.*\?: ([0-9]+).*/\1/')"
           case "$NAME" in *[!0-9.]*|"") echo "::error::版本名不合法: $NAME"; exit 1;; esac
           case "$CODE" in *[!0-9]*|"") echo "::error::versionCode 不合法: $CODE"; exit 1;; esac
+          if [ "$CODE" -le "$BASE_CODE" ]; then
+            echo "::error::versionCode=$CODE 必须大于 update/latest.json 的已发布基线 $BASE_CODE（否则真机覆盖安装会报软件包无效/版本回退）"
+            exit 1
+          fi
           echo "版本 versionName=$NAME versionCode=$CODE（上一版 ${LAST:-无}）"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
