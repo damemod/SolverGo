@@ -198,6 +198,7 @@ docs/       架构说明、引擎契约、设计 token、截图
 
 ## 致谢
 
+- 上游起点：[jackwener/DSH-Android](https://github.com/jackwener/DSH-Android)（Apache-2.0）：本项目的 Android 载体与初始实现
 - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)：agent 引擎
 - [Node.js](https://nodejs.org)；安卓构建参考了 [Termux](https://github.com/termux/termux-packages) 和 [nodejs-mobile](https://github.com/nodejs-mobile/nodejs-mobile) 的做法
 - [Shizuku](https://github.com/RikkaApps/Shizuku)（Apache-2.0）：App 内置了官方安装包
