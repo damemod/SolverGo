@@ -1405,7 +1405,7 @@ class SessionStore @Inject constructor(
         // the engine's argsDigest is the "what will execute" half (paired by callId in the ledger).
         val args = callArguments(sessionId, p.s("sessionId"), callId)
         val descriptor = capabilities.descriptor(tool)
-        val risk = descriptor?.risk ?: Risk.write
+        val risk = ApprovalEligibility.effectiveRisk(tool, args, descriptor?.risk ?: Risk.write)
         val intent = ApprovalIntent.project(tool, args)
         val consent = ApprovalIntent.binding(intent, p.s("argsDigest"), System.currentTimeMillis())
         // P1′-SEC 批次2: every decision writes exactly one `app/audit` record (local, append-only,
@@ -1491,6 +1491,13 @@ class SessionStore @Inject constructor(
         android.util.Log.i(TAG, "approval $tool (risk $risk, outward $outward, unrestricted $unrestricted) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
         when (live.preset) {
             PermissionPreset.ReadOnly -> {
+                // Read-only adb_op catalog entries are read-only capabilities: they are allowed
+                // exactly like any other read tool, without a card, and never change the device.
+                if (risk == Risk.read && !outward) {
+                    audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, risk, outward, live.preset.id)
+                    bindApproved()
+                    return "allowed-once"
+                }
                 audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_REJECTED, risk, outward, live.preset.id)
                 return "rejected"
             }

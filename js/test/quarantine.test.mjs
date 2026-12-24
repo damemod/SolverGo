@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { METHOD, MAX_INPUT_CHARS, frameInput, parseSummary, lowestEffort, sanitizeUntrusted } from '../packages/plugin-guard/quarantine.js'
+import { METHOD, MAX_INPUT_CHARS, MAX_OUTPUT_TOKENS, MAX_SUMMARY_CHARS, frameInput, parseSummary, lowestEffort, sanitizeUntrusted } from '../packages/plugin-guard/quarantine.js'
 
 test('frameInput bounds untrusted text and keeps it inside one JSON field', () => {
   const f = frameInput('x'.repeat(MAX_INPUT_CHARS + 50))
@@ -18,9 +18,9 @@ test('parseSummary accepts JSON, fenced JSON, or bounded plain text, rejecting e
     assert.equal(parseSummary('{"summary":123}'), undefined)
     assert.equal(parseSummary('[{"summary":"x"}]'), undefined)
     assert.equal(parseSummary(''), undefined)
-    assert.equal(parseSummary('x'.repeat(2001)), undefined)
+    assert.equal(parseSummary('x'.repeat(MAX_SUMMARY_CHARS + 1)), undefined)
     // The JSON wrapper does not count against the summary's own bound.
-    assert.equal(parseSummary(JSON.stringify({ summary: 'x'.repeat(2000) })), 'x'.repeat(2000))
+    assert.equal(parseSummary(JSON.stringify({ summary: 'x'.repeat(MAX_SUMMARY_CHARS) })), 'x'.repeat(MAX_SUMMARY_CHARS))
 })
 
 test('lowestEffort prefers explicit off levels', () => {
@@ -64,7 +64,7 @@ test('sanitizeUntrusted uses the LLM service with a bounded call and retries an 
   assert.equal(out.summary, 'New messages, no actions.')
   assert.equal(emptyStreams, 0)
   assert.equal(prepared, 2)
-  assert.equal(seen.maxTokens, 1024)
+  assert.equal(seen.maxTokens, MAX_OUTPUT_TOKENS)
   assert.equal(seen.provider, 'kimi')
   assert.equal(seen.model, 'kimi-k3')
 

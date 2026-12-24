@@ -17,10 +17,6 @@ import kotlinx.serialization.json.contentOrNull
  */
 object ApprovalEligibility {
     private val COORDINATE_KEYS = setOf("x", "y", "x1", "y1", "x2", "y2")
-    private val ONCE_ADB_OPS = setOf(
-        "SETTINGS_PUT", "PM_ENABLE", "PM_DISABLE", "AM_START", "AM_FORCE_STOP", "APP_OPS_SET",
-    )
-
     /**
      * 裸坐标屏幕动作与高后果 `adb_op` 操作：必须逐次决定，不进预设免审、不合并弹卡、不发放会话授权。
      * 参数无法解析时 fail-closed（视为逐次确认），不能因为“看不懂参数”就降级为可授权。
@@ -36,7 +32,24 @@ object ApprovalEligibility {
         }
         val rawOp = (obj["op"] as? JsonPrimitive)?.contentOrNull ?: return true
         val op = CommandCatalog.op(rawOp) ?: return true
-        return op.name in ONCE_ADB_OPS
+        return op.highImpact
+    }
+
+    /**
+     * Effective risk of one call: an `adb_op` operation is read-only (or destructive) according to
+     * the catalog entry, not the tool's static write classification. Unknown/unparsable ops keep
+     * the descriptor's risk (fail closed).
+     */
+    fun effectiveRisk(tool: String, argsJson: String?, base: Risk): Risk {
+        if (tool != "adb_op") return base
+        val obj = argsJson?.let { runCatching { RpcJson.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return base
+        val rawOp = (obj["op"] as? JsonPrimitive)?.contentOrNull ?: return base
+        val op = CommandCatalog.op(rawOp) ?: return base
+        return when {
+            op.dangerous -> Risk.dangerous
+            op.readOnly -> Risk.read
+            else -> base
+        }
     }
 
     /** Non-read tools without a deterministic read interface cannot be pre-verified. */

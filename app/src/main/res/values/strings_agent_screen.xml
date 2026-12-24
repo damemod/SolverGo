@@ -22,6 +22,7 @@
     <string name="agent_preview_take_over">我来接管</string>
     <string name="agent_preview_taken">已放到你的屏幕上</string>
     <string name="agent_preview_close">关闭</string>
+    <string name="agent_preview_close_screen">关闭后台屏</string>
     <string name="agent_screen_doctor">后台屏</string>
     <string name="agent_screen_create_failed">后台屏创建失败：%1$s</string>
     <string name="agent_screen_setting_desc_degraded">本机只能用兼容模式的后台屏：点输入框时键盘可能弹在你的屏幕上，你的屏幕熄灭时后台屏也会暂停</string>

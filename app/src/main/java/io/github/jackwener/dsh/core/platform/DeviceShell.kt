@@ -51,6 +51,12 @@ class DeviceShell @Inject constructor(val shizuku: ShizukuShell, val adb: LocalA
                 ?.let { io.github.jackwener.dsh.core.capability.ScreenPrivacy.foregroundFromDumpsys(it) }
     }.getOrNull()
 
+    /** Default-display screenshot through Shizuku's uid-2000 service; null when unavailable. */
+    suspend fun captureMain(maxWidth: Int): ByteArray? = when (channel()) {
+        "Shizuku" -> shizuku.captureMain(maxWidth)
+        else -> null
+    }
+
     /** Model-facing reason no channel is ready (both, when the ADB one was ever set up). */
     fun reason(): String {
         val a = adb.state.value

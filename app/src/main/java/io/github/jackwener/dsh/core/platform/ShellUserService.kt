@@ -3,6 +3,7 @@ package io.github.jackwener.dsh.core.platform
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -185,6 +186,26 @@ class ShellUserService : IShellService.Stub() {
             scaled.compress(Bitmap.CompressFormat.JPEG, if (scaled === frame) 80 else 70, out)
             if (scaled !== frame) scaled.recycle()
         }
+        return out.toByteArray()
+    }
+
+    /**
+     * Default-display screenshot without the accessibility service: uid-2000 `screencap -p` (direct
+     * execve, no shell), decoded and JPEG-compressed in-process so the binder reply stays small.
+     */
+    override fun captureMainDisplay(maxWidth: Int): ByteArray? {
+        val raw = runCatching {
+            val p = ProcessBuilder("screencap", "-p").redirectErrorStream(false).start()
+            val bytes = p.inputStream.use { it.readBytes() }
+            p.waitFor(5, TimeUnit.SECONDS)
+            if (p.exitValue() != 0) null else bytes
+        }.getOrNull() ?: return null
+        val bmp = runCatching { BitmapFactory.decodeByteArray(raw, 0, raw.size) }.getOrNull() ?: return null
+        val scaled = if (maxWidth in 1 until bmp.width) Bitmap.createScaledBitmap(bmp, maxWidth, bmp.height * maxWidth / bmp.width, true) else bmp
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        if (scaled !== bmp) scaled.recycle()
+        bmp.recycle()
         return out.toByteArray()
     }
 

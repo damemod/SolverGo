@@ -342,6 +342,8 @@ class HomeViewModel @Inject constructor(
 
     /** 我来接管: the agent screen's app moves to the user's screen; the agent stops acting there until the user writes. */
     fun takeOverAgentScreen(onDone: (Boolean) -> Unit) = viewModelScope.launch { onDone(agentScreen.handToUser(id, byUser = true) != null) }
+    /** Explicit close: release the conversation's background display and unmute its apps. */
+    fun closeAgentScreen(onDone: () -> Unit = {}) = viewModelScope.launch { agentScreen.release(id); onDone() }
 
     /** The workspace's conversations (#51): this phone's, or one computer's. */
     val sessions: StateFlow<List<SessionEntity>> = combine(store.conversations, remoteHosts.workspace) { rows, ws -> rows.filter { it.hostId == ws } }

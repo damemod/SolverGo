@@ -615,15 +615,20 @@ A `socketpair(AF_UNIX, SOCK_STREAM)`; Node opens it with `new net.Socket({ fd })
 ### `adb_op`: structured uid-2000 operations
 
 `adb_op` is the catalog-backed counterpart to `adb_shell` (`{ op: string, args: object, timeout_s?: integer }`).
-`op` is one of the 14 `CommandCatalog.Op` names (`GETPROP`, `DUMPSYS_WINDOW`, `SETTINGS_GET/LIST/PUT`,
-`PM_LIST/PATH/ENABLE/DISABLE`, `AM_START/FORCE_STOP`, `APP_OPS_GET/SET`, `LOGCAT_D`); `DUMPSYS_WINDOW.arg`
-and `LOGCAT_D.filter` are optional, every other parameter is required. Every argument is checked against a
+`op` is one of the `CommandCatalog.Op` names (`GETPROP`, `DUMPSYS`, `DUMPSYS_WINDOW`, `SETTINGS_GET/LIST/PUT/DELETE`,
+`PM_LIST/PATH/GRANT/REVOKE/ENABLE/DISABLE/CLEAR`, `AM_START/START_COMPONENT/FORCE_STOP`, `APP_OPS_GET/SET`,
+`WM_SIZE/DENSITY`, `LOGCAT_D`); optional parameters (`DUMPSYS.arg`, `DUMPSYS_WINDOW.arg`, `LOGCAT_D.filter`) may be
+omitted, every other parameter is required. Catalog entries carry `readOnly`/`highImpact`/`dangerous` metadata:
+read-only operations (GETPROP, DUMPSYS*, SETTINGS_GET/LIST, PM_LIST/PATH, APP_OPS_GET, WM_SIZE/DENSITY, LOGCAT_D)
+are treated as `risk=read` at approval time and allowed in read-only mode; high-impact writes require a per-call
+decision; `PM_CLEAR` is dangerous. Every argument is checked against a
 per-parameter regex whitelist and rejected on shell metacharacters, control characters or whitespace
 (`LOGCAT_D.filter` also rejects a leading `-` to prevent option injection). `input`, `screencap` and
 `uiautomator` are deliberately absent — screen actions stay in the `screen_*` domain. High-impact ops
-(`SETTINGS_PUT`, `PM_ENABLE/DISABLE`, `AM_START/FORCE_STOP`, `APP_OPS_SET`) require a per-call decision
-via `ApprovalEligibility.requiresOnce` — no preset auto-allow, approval-unit merging or session grant.
-The app builds a fixed `List<String>` argv and calls `DeviceShell.execArgv`:
+(`SETTINGS_PUT/DELETE`, `PM_GRANT/REVOKE/ENABLE/DISABLE/CLEAR`, `AM_START/START_COMPONENT/FORCE_STOP`, `APP_OPS_SET`)
+require a per-call decision via `ApprovalEligibility.requiresOnce` — no preset auto-allow, approval-unit merging or session grant.
+`adb_op` is the preferred shell-user channel: its description and the phone context tell the model to use it
+before `adb_shell` for any catalog operation. The app builds a fixed `List<String>` argv and calls `DeviceShell.execArgv`:
 - Shizuku: `IShellService.execArgv(in String[] argv, long timeoutMs) = 21` → `ProcessBuilder(*argv)`
   in the uid-2000 shell user service, directly `execve`, no `sh -c`;
 - self-connected ADB: `CommandCatalog.quoteArgv` single-quote escapes each argument before `shell,v2,raw:`.

@@ -594,9 +594,10 @@ internal object TermuxRun {
 /** `adb_op`: structured uid-2000 operation from [CommandCatalog], no free-form command string. */
 internal object AdbOp {
     const val NAME = "adb_op"
-    val DESCRIPTION = "Run a registered structured operation as the Android shell user (uid 2000) with validated argv and no free-form command string. " +
+    val DESCRIPTION = "Preferred way to run a structured operation as the Android shell user (uid 2000): fixed argv, no free-form command string. " +
+        "Use this instead of adb_shell whenever the operation is in the catalog; read-only operations (GETPROP, DUMPSYS*, SETTINGS_GET/LIST, PM_LIST/PATH, APP_OPS_GET, WM_SIZE/DENSITY, LOGCAT_D) need no confirmation, high-impact writes still ask once. " +
         "Screen actions (input/screencap/uiautomator) are not in the catalog; use screen_* tools. " +
-        "For anything outside the catalog, use adb_shell (per-call confirmation). " +
+        "Use adb_shell only for commands outside the catalog (it always asks for confirmation). " +
         "Operations: " + CommandCatalog.Op.entries.joinToString(", ") { it.name } + "."
 }
 
@@ -609,8 +610,9 @@ internal object AdbShell {
     const val OUTPUT_CAP = 64_000
     const val TIMED_OUT = 124
 
-    const val DESCRIPTION = "Run a command as the Android shell user (uid 2000, through Shizuku or DSH's wireless-debugging ADB): the same as `adb shell <command>` from a computer, on this phone. " +
-        "Only for what the bash tool cannot do as an app: pm (list, enable/disable, grant), am (start, force-stop), cmd, dumpsys, settings, wm, input, " +
+    const val DESCRIPTION = "Run a free-form command as the Android shell user (uid 2000, through Shizuku or DSH's wireless-debugging ADB): the same as `adb shell <command>` from a computer, on this phone. " +
+        "First check adb_op: its catalog covers settings, pm, am, appops, dumpsys, logcat and getprop without a free-form command or per-call confirmation; use adb_shell only when the operation is not in that catalog. " +
+        "For what the bash tool cannot do as an app: pm (list, enable/disable, grant), am (start, force-stop), cmd, dumpsys, settings, wm, input, " +
         "appops, logcat -d, and files under Android/data or Android/obb. Prefer a dedicated tool when one fits (file_*, setting_put, wifi_toggle, app_*). " +
         "Runs /system/bin/sh from \"/\" without root and without a terminal: no prompts, and a command that never ends (logcat without -d, top without -n) " +
         "is stopped at the timeout. Returns the exit code and stdout+stderr (at most 64 000 characters). The same hard blocks as bash apply."

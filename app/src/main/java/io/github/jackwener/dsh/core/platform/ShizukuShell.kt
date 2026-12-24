@@ -120,6 +120,17 @@ class ShizukuShell @Inject constructor(@ApplicationContext private val context: 
         }
     }
 
+    /** Default-display screenshot through the uid-2000 user service (no accessibility needed). */
+    suspend fun captureMain(maxWidth: Int): ByteArray? = withContext(Dispatchers.IO) {
+        inFlight.incrementAndGet()
+        idleJob.getAndSet(null)?.cancel()
+        try {
+            runCatching { service().captureMainDisplay(maxWidth) }.getOrNull()
+        } finally {
+            if (inFlight.decrementAndGet() == 0) armIdle()
+        }
+    }
+
     /**
      * (Re)arm the idle reclaim for the binding held right now. Idempotent: the previous timer is
      * cancelled, so a burst of commands extends the window instead of stacking timers.

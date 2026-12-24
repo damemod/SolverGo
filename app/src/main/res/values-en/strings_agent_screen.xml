@@ -22,6 +22,7 @@
     <string name="agent_preview_take_over">Take over</string>
     <string name="agent_preview_taken">Moved to your screen</string>
     <string name="agent_preview_close">Close</string>
+    <string name="agent_preview_close_screen">Close background screen</string>
     <string name="agent_screen_doctor">Agent screen</string>
     <string name="agent_screen_create_failed">Agent screen could not be created: %1$s</string>
     <string name="agent_screen_setting_desc_degraded">This phone only allows a compatibility-mode agent screen: the keyboard may open on your screen, and the agent screen pauses while your screen is off</string>

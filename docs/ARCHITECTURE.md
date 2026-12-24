@@ -107,7 +107,7 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
 - App 侧 `SessionStore.approve`：按会话的权限模式处理。三种模式对应 dsh 的预设：仅可查看（`read-only`，审批类操作一律拒绝）、询问（`workspace-write`，读取类直接执行，其余弹审批卡片，可选“允许一次 / 本会话允许 / 拒绝”；`dangerous` 每次都要确认）、完全访问（`danger-full-access`，**默认**，只有给别人发消息的 `sms_send` / `notification_reply` 还要确认，其余都自动允许）。没有生物识别确认。每次 `session/prompt` 之前把模式通过 `android/session/permission` 发给引擎。
 - 预算：会话和每日 token 上限在设置里配置，通过 `budget/update` 下发，由 `plugin-guard` 在每一步之前检查；超限时发 `budget/exceeded`，会话里显示提示。
 
-**执行路径**：特权执行按系统 API 或 Intent › Shizuku/自连 ADB › 无障碍降级；无障碍在屏幕域保留为结构化读与效果回读的观察层，不因 ADB 可用而整体替换（ADB 坐标路径无结构目标与效果回读，强制 Once，`ApprovalEligibility.requiresOnce`）。这条规则也写进了 `plugin-guard` 的 system prompt。
+**执行路径**：特权执行按系统 API 或 Intent › Shizuku/自连 ADB › 无障碍降级；无障碍在屏幕域是可选辅助（结构化读与效果回读），点按/滑动/按键/截图优先走 Shizuku/ADB 的 `input`/`screencap` 通道，无障碍不可用时截图走 uid-2000 `captureMainDisplay`、读屏走 OCR 回退、坐标与 OCR 文本点击走 shell；裸坐标屏幕动作无结构目标与效果回读，强制 Once（`ApprovalEligibility.requiresOnce`）。这条规则也写进了 `plugin-guard` 的 system prompt。后台屏（AgentScreen）有显式关闭入口与 10 分钟空闲回收，关闭时释放虚拟显示并恢复被静音应用的声音。
 
 ## 会话模式（issue #3）
 

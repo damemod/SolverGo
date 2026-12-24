@@ -235,7 +235,8 @@ fun ChatStream(
             items(live.steers, key = { "steer/${it.id}" }) { PendingSteer(it) }
             item(key = "tail") {
                 Box(Modifier.fillMaxWidth().heightIn(min = 8.dp)) {
-                    if (live.running) RunningIndicator(live, conv.turns.lastOrNull())
+                    val handledInTurn = conv.turns.lastOrNull()?.let { it.status == TurnStatus.Running && it.reply == null } == true
+                    if (live.running && !handledInTurn) RunningIndicator(live, conv.turns.lastOrNull())
                 }
             }
         }
@@ -301,11 +302,16 @@ private fun TurnView(
             Spacer(Modifier.height(12.dp))
             AssistantText(reply, selectable = true)
         }
-        // While the run streams, show the provider deltas immediately in the last turn. The durable
+        // While the run streams, keep the running indicator ABOVE the live text: the answer grows
+        // below it instead of appearing to emerge upward from the thinking line. The durable
         // assistant/message replaces this block on settlement (SessionStore clears liveDraft).
-        if (isLast && running && turn.reply == null && draftFlow != null) {
+        if (isLast && running && turn.reply == null) {
             Spacer(Modifier.height(12.dp))
-            LiveAssistantPreview(draftFlow)
+            RunningIndicator(live, turn)
+            if (draftFlow != null) {
+                Spacer(Modifier.height(6.dp))
+                LiveAssistantPreview(draftFlow)
+            }
         }
         if (outcomes.isNotEmpty()) TurnResults(outcomes, turnEnd)
         val end = turn.endReason

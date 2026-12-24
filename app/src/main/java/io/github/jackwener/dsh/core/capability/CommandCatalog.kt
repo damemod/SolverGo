@@ -10,29 +10,49 @@ import kotlinx.serialization.json.contentOrNull
  * 纯函数、无 Android 依赖，JVM 可测。
  */
 object CommandCatalog {
-    enum class Op(val argv: List<String>, val params: List<String>) {
-        GETPROP(listOf("getprop"), listOf("name")),
-        DUMPSYS_WINDOW(listOf("dumpsys", "window"), listOf("arg")),
-        SETTINGS_GET(listOf("settings", "get"), listOf("namespace", "key")),
-        SETTINGS_LIST(listOf("settings", "list"), listOf("namespace")),
-        SETTINGS_PUT(listOf("settings", "put"), listOf("namespace", "key", "value")),
-        PM_LIST(listOf("pm", "list"), listOf("what")),
-        PM_PATH(listOf("pm", "path"), listOf("package")),
-        PM_ENABLE(listOf("pm", "enable"), listOf("package")),
-        PM_DISABLE(listOf("pm", "disable"), listOf("package")),
-        AM_START(listOf("am", "start"), listOf("package")),
-        AM_FORCE_STOP(listOf("am", "force-stop"), listOf("package")),
-        APP_OPS_GET(listOf("appops", "get"), listOf("package")),
-        APP_OPS_SET(listOf("appops", "set"), listOf("package", "mode")),
-        LOGCAT_D(listOf("logcat", "-d"), listOf("filter")),
+    enum class Op(
+        val argv: List<String>,
+        val params: List<String>,
+        /** Read-only operations never need a write confirmation and are allowed in read-only mode. */
+        val readOnly: Boolean = false,
+        /** High-impact writes require a per-call decision (no preset auto-allow, merge or session grant). */
+        val highImpact: Boolean = false,
+        /** Destructive operations are treated as dangerous even in the full preset. */
+        val dangerous: Boolean = false,
+    ) {
+        GETPROP(listOf("getprop"), listOf("name"), readOnly = true),
+        DUMPSYS(listOf("dumpsys"), listOf("service", "arg"), readOnly = true),
+        DUMPSYS_WINDOW(listOf("dumpsys", "window"), listOf("arg"), readOnly = true),
+        SETTINGS_GET(listOf("settings", "get"), listOf("namespace", "key"), readOnly = true),
+        SETTINGS_LIST(listOf("settings", "list"), listOf("namespace"), readOnly = true),
+        SETTINGS_PUT(listOf("settings", "put"), listOf("namespace", "key", "value"), highImpact = true),
+        SETTINGS_DELETE(listOf("settings", "delete"), listOf("namespace", "key"), highImpact = true),
+        PM_LIST(listOf("pm", "list"), listOf("what"), readOnly = true),
+        PM_PATH(listOf("pm", "path"), listOf("package"), readOnly = true),
+        PM_GRANT(listOf("pm", "grant"), listOf("package", "permission"), highImpact = true),
+        PM_REVOKE(listOf("pm", "revoke"), listOf("package", "permission"), highImpact = true),
+        PM_ENABLE(listOf("pm", "enable"), listOf("package"), highImpact = true),
+        PM_DISABLE(listOf("pm", "disable"), listOf("package"), highImpact = true),
+        PM_CLEAR(listOf("pm", "clear"), listOf("package"), highImpact = true, dangerous = true),
+        AM_START(listOf("am", "start"), listOf("package"), highImpact = true),
+        AM_START_COMPONENT(listOf("am", "start"), listOf("component"), highImpact = true),
+        AM_FORCE_STOP(listOf("am", "force-stop"), listOf("package"), highImpact = true),
+        APP_OPS_GET(listOf("appops", "get"), listOf("package"), readOnly = true),
+        APP_OPS_SET(listOf("appops", "set"), listOf("package", "mode"), highImpact = true),
+        WM_SIZE(listOf("wm", "size"), emptyList(), readOnly = true),
+        WM_DENSITY(listOf("wm", "density"), emptyList(), readOnly = true),
+        LOGCAT_D(listOf("logcat", "-d"), listOf("filter"), readOnly = true),
     }
 
     private val NAMESPACE = Regex("^(system|secure|global)$")
     private val KEY = Regex("^[A-Za-z0-9_./-]{1,128}$")
     private val PACKAGE = Regex("^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$")
+    private val PERMISSION = Regex("^[A-Za-z0-9_][A-Za-z0-9_.]{0,127}$")
+    private val COMPONENT = Regex("^[A-Za-z0-9_][A-Za-z0-9_.]*/[A-Za-z0-9_.$]+$")
     private val PM_WHAT = Regex("^(packages|permissions|features|users)$")
     private val VALUE = Regex("^[A-Za-z0-9_./:@=+-]{1,256}$")
     private val APP_OPS_MODE = Regex("^(allow|deny|ignore|default)$")
+    private val DUMPSYS_SERVICE = Regex("^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,63}$")
     private val DUMPSYS_ARG = Regex("^[A-Za-z0-9_.,:=/-]{1,64}$")
     private val LOGCAT_FILTER = Regex("^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,63}$")
 
@@ -60,18 +80,24 @@ object CommandCatalog {
         }
         when (op) {
             Op.GETPROP -> check("name", KEY)
-            Op.SETTINGS_GET -> { check("namespace", NAMESPACE); check("key", KEY) }
+            Op.DUMPSYS -> { check("service", DUMPSYS_SERVICE); check("arg", DUMPSYS_ARG) }
+            Op.DUMPSYS_WINDOW -> check("arg", DUMPSYS_ARG)
+            Op.SETTINGS_GET, Op.SETTINGS_DELETE -> { check("namespace", NAMESPACE); check("key", KEY) }
             Op.SETTINGS_LIST -> check("namespace", NAMESPACE)
             Op.SETTINGS_PUT -> { check("namespace", NAMESPACE); check("key", KEY); check("value", VALUE) }
             Op.PM_LIST -> check("what", PM_WHAT)
-            Op.PM_PATH, Op.PM_ENABLE, Op.PM_DISABLE, Op.AM_START, Op.AM_FORCE_STOP, Op.APP_OPS_GET -> check("package", PACKAGE)
+            Op.PM_PATH, Op.PM_ENABLE, Op.PM_DISABLE, Op.PM_CLEAR, Op.AM_START, Op.AM_FORCE_STOP, Op.APP_OPS_GET -> check("package", PACKAGE)
+            Op.PM_GRANT, Op.PM_REVOKE -> { check("package", PACKAGE); check("permission", PERMISSION) }
+            Op.AM_START_COMPONENT -> check("component", COMPONENT)
             Op.APP_OPS_SET -> { check("package", PACKAGE); check("mode", APP_OPS_MODE) }
-            Op.DUMPSYS_WINDOW -> check("arg", DUMPSYS_ARG)
+            Op.WM_SIZE, Op.WM_DENSITY -> Unit
             Op.LOGCAT_D -> check("filter", LOGCAT_FILTER)
         }
         val tail = when (op) {
+            Op.DUMPSYS -> listOfNotNull(values["service"], values["arg"])
             Op.DUMPSYS_WINDOW -> values["arg"]?.let { listOf(it) }.orEmpty()
             Op.LOGCAT_D -> values["filter"]?.let { listOf("-s", it) }.orEmpty()
+            Op.WM_SIZE, Op.WM_DENSITY -> emptyList()
             else -> op.params.map { values.getValue(it) }
         }
         return op.argv + tail

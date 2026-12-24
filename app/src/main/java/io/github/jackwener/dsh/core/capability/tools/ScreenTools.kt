@@ -170,7 +170,24 @@ class ScreenTools @Inject constructor(
 
     private suspend fun screenshot(t: ScreenTarget): Bitmap? =
         if (t.agent) agent.frame(t.displayId)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-        else DshAccessibilityService.instance?.let { capture(it, t.displayId).bitmap }
+        else deviceShell.captureMain(1080)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            ?: DshAccessibilityService.instance?.let { capture(it, t.displayId).bitmap }
+
+    /** No accessibility service: read the screen through a shell/agent-screen screenshot plus OCR. */
+    private suspend fun ocrRead(call: CallContext, t: ScreenTarget): ToolResult {
+        val bmp = screenshot(t) ?: return ToolResult.error("accessibility_required",
+            "No accessibility service and no screenshot channel (Shizuku or the agent screen) is available; enable accessibility or Shizuku/ADB.")
+        if (isBlank(bmp)) return protectedScreen(call, t, "screen_read")
+        val lines = runCatching { ocr.read(bmp) }.getOrNull() ?: return ToolResult.error("failed",
+            "Text recognition failed and no accessibility service is available.")
+        val st = settings.current()
+        val safe = ScreenPrivacy.redactLines(lines,
+            ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, packageOf(t.displayId)))
+        view(call, t.displayId).ocr = safe
+        val text = if (safe.isEmpty()) "(no text recognized; no accessibility service)"
+            else "-- text recognized from the screenshot (tap with node \"t<n>\") --\n" + ScreenOcr.render(safe)
+        return ToolResult.text("(no accessibility service; OCR fallback)\n$text").withOutcome(ActionOutcome.ReadChanged, null)
+    }
 
     /** Accessibility screenshot, retried once when the previous one was less than a second ago. */
     private suspend fun capture(a11y: DshAccessibilityService, d: Int): DshAccessibilityService.Capture {
@@ -398,6 +415,7 @@ class ScreenTools @Inject constructor(
             }) {
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 if (t.agent && agent.showsProtected(t.displayId)) return protectedScreen(call, t, name)
+                if (DshAccessibilityService.instance == null) return ocrRead(call, t)
                 val r = read(call, t.displayId)
                 val v = view(call, t.displayId)
                 val same = v.shown?.fingerprint == r.frame.fingerprint
@@ -415,6 +433,12 @@ class ScreenTools @Inject constructor(
                 val bmp = if (t.agent) {
                     if (agent.showsProtected(d)) return protectedScreen(call, t, name)
                     screenshot(t) ?: throw IllegalStateException("No frame from the agent screen yet; wait a moment and retry")
+                } else if (deviceShell.available() && deviceShell.captureMain(1080)?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() } != null) {
+                    val b = deviceShell.captureMain(1080)?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+                        ?: throw IllegalStateException("Screenshot failed via Shizuku")
+                    val interactive = context.getSystemService(PowerManager::class.java).isInteractive
+                    if (Build.VERSION.SDK_INT < 34 && interactive && isBlank(b)) return protectedScreen(call, t, name)
+                    b
                 } else {
                     val shot = capture(svc(), d)
                     if (shot.errorCode == ERROR_SECURE_WINDOW) return protectedScreen(call, t, name)
@@ -448,9 +472,23 @@ class ScreenTools @Inject constructor(
                 val d = t.displayId
                 val long = args.str("kind") == "long"
                 val px = args.int("x"); val py = args.int("y")
-                // Coordinates still work through Shizuku alone, without effects (no accessibility tree to compare).
-                if (DshAccessibilityService.instance == null && px != null && py != null)
-                    return ToolResult.text(if (tapAt(px.toFloat(), py.toFloat(), long, d)) "Tapped at $px,$py (shell input; no accessibility service, so the effect is unknown)" else "Tap was cancelled")
+                // Without accessibility, coordinates and OCR text ids work through Shizuku/ADB alone.
+                if (DshAccessibilityService.instance == null) {
+                    if (px != null && py != null)
+                        return ToolResult.text(if (tapAt(px.toFloat(), py.toFloat(), long, d)) "Tapped at $px,$py (shell input; no accessibility service, so the effect is unknown)" else "Tap was cancelled")
+                    val node = args.str("node")
+                    val text = args.str("text")
+                    val line = when {
+                        node != null && node.startsWith("t") -> view(call, d).ocr.getOrNull((node.drop(1).toIntOrNull() ?: 0) - 1)
+                        text != null -> view(call, d).ocr.firstOrNull { it.text.contains(text, ignoreCase = true) }
+                        else -> null
+                    }
+                    if (line != null)
+                        return ToolResult.text(if (tapAt(line.x.toFloat(), line.y.toFloat(), long, d))
+                            "Tapped at ${line.x},${line.y} (OCR target; shell input; no accessibility service, so the effect is unknown)" else "Tap was cancelled")
+                    return ToolResult.error("accessibility_required",
+                        "No accessibility service; call screen_read first for OCR text ids, or pass x/y coordinates.")
+                }
                 fun target(r: Read) = locate(call, d, args, r) ?: run {
                     val x = px ?: throw InvalidArgsException("Give node, text, or x/y")
                     val y = py ?: throw InvalidArgsException("missing y")
@@ -463,7 +501,7 @@ class ScreenTools @Inject constructor(
                 val watch = if (t.agent) agent.watch(call.sessionId) else null
                 val c = hit.node?.takeIf { it.refresh() }?.let(::clickable)
                 var tapped = true
-                val done = if (c != null && c.performAction(if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK)) {
+                val done = if (c != null && !deviceShell.available() && c.performAction(if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK)) {
                     "Tapped [${hit.label ?: "element"}]"
                 } else {
                     val (x, y) = hit.node?.let { n -> Rect().also(n::getBoundsInScreen).let { it.centerX() to it.centerY() } } ?: (hit.x to hit.y)
@@ -475,10 +513,13 @@ class ScreenTools @Inject constructor(
             }
 
             private suspend fun tapAt(x: Float, y: Float, long: Boolean, d: Int): Boolean {
+                if (deviceShell.available()) {
+                    val cmd = if (long) "input -d $d swipe ${x.toInt()} ${y.toInt()} ${x.toInt()} ${y.toInt()} 700"
+                        else "input -d $d tap ${x.toInt()} ${y.toInt()}"
+                    if (deviceShell.exec(cmd).code == 0) return true
+                }
                 val a11y = DshAccessibilityService.instance
-                return if (a11y != null) a11y.tap(x, y, if (long) 700 else 60, d)
-                else deviceShell.exec(if (long) "input -d $d swipe ${x.toInt()} ${y.toInt()} ${x.toInt()} ${y.toInt()} 700"
-                    else "input -d $d tap ${x.toInt()} ${y.toInt()}").code == 0
+                return a11y != null && a11y.tap(x, y, if (long) 700 else 60, d)
             }
         },
         object : ScreenTool("screen_type", Risk.write, true,
@@ -491,6 +532,17 @@ class ScreenTools @Inject constructor(
             }) {
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 val d = t.displayId
+                if (DshAccessibilityService.instance == null) {
+                    val text = args.reqStr("text")
+                    if (!text.all { it.code in 0x20..0x7e })
+                        return ToolResult.error("accessibility_required", "Typing non-ASCII text without accessibility needs an input method; enable accessibility or use screen_tap + paste.")
+                    if (!deviceShell.available())
+                        return ToolResult.error("accessibility_required", "No accessibility service and no Shizuku/ADB shell to type.")
+                    val r = deviceShell.exec("input -d $d text " + "'" + text.replace(" ", "%s").replace("'", "'\\''") + "'")
+                    if (r.code != 0) return ToolResult.error("input_failed", "Shell input text failed: ${r.output.trim().take(200)}")
+                    if (args.bool("submit") == true) shellKey(66, d)
+                    return ToolResult.text("Entered text via shell input (no accessibility service; verify on screen).")
+                }
                 val r = read(call, d)
                 val hit = locate(call, d, args.only("node"), r)
                 val text = args.reqStr("text")
@@ -565,11 +617,12 @@ class ScreenTools @Inject constructor(
                 fun i(k: String) = args.int(k) ?: throw InvalidArgsException("missing $k")
                 val x1 = i("x1"); val y1 = i("y1"); val x2 = i("x2"); val y2 = i("y2")
                 val duration = (args.int("durationMs") ?: 300).toLong().coerceIn(50, 5000)
-                // D-2: coordinates work through the shell alone; without an accessibility tree there is no effect to diff.
-                if (DshAccessibilityService.instance == null) {
+                // Shizuku/ADB is the execution channel; accessibility is only an optional effect observer.
+                if (deviceShell.available()) {
                     return shellSwipe(d, x1, y1, x2, y2, duration, "swipe",
-                        "Swiped (shell input; no accessibility service, so the effect is unknown)")
+                        "Swiped (shell input${if (DshAccessibilityService.instance == null) "; no accessibility service, so the effect is unknown" else ""})")
                 }
+                if (DshAccessibilityService.instance == null) return ToolResult.error("accessibility_required", "Swipe needs Shizuku/ADB or accessibility.")
                 val before = read(call, d).frame
                 svc().swipe(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), duration, d)
                 return after(call, t, before, "Swiped")
@@ -585,11 +638,12 @@ class ScreenTools @Inject constructor(
                 val m = metrics(d)
                 // D-2: without an accessibility tree there is no node to scroll and no effect to diff —
                 // judge the scroll by screen coordinates through the shell alone.
-                if (DshAccessibilityService.instance == null) {
+                if (deviceShell.available() && args.str("node") == null) {
                     val p = SwipeFallback.scrollPoints(dir, m.widthPixels, m.heightPixels)
                     return shellSwipe(d, p[0], p[1], p[2], p[3], 350, "scroll",
-                        "Scrolled $dir (shell input; no accessibility service, so the effect is unknown)")
+                        "Scrolled $dir (shell input${if (DshAccessibilityService.instance == null) "; no accessibility service, so the effect is unknown" else ""})")
                 }
+                if (DshAccessibilityService.instance == null) return ToolResult.error("accessibility_required", "Scrolling an element needs accessibility or a shell coordinate scroll.")
                 val r = read(call, d)
                 val n = locate(call, d, args.only("node"), r)?.node
                 if (n != null && n.isScrollable) {
@@ -618,8 +672,8 @@ class ScreenTools @Inject constructor(
                     "enter", "search" -> pressEnter(key == "search", d, r) ?: return ToolResult.error("failed",
                         "Could not press $key: the focused field takes no editor action and shell access (Shizuku or ADB) is not available. Tap the on-screen search/send button instead (screen_read to find it).")
                     "delete" -> when {
-                        d == Display.DEFAULT_DISPLAY && a11y != null && a11y.deleteBackward() -> "Deleted one character"
                         shellKey(67, d) -> "Pressed delete (shell)"
+                        d == Display.DEFAULT_DISPLAY && a11y != null && a11y.deleteBackward() -> "Deleted one character"
                         else -> return ToolResult.error("failed", "No focused text field to delete from.")
                     }
                     else -> {
@@ -628,7 +682,9 @@ class ScreenTools @Inject constructor(
                             "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS; "lock_screen" -> GLOBAL_ACTION_LOCK_SCREEN
                             else -> GLOBAL_ACTION_NOTIFICATIONS
                         }
-                        if (d != Display.DEFAULT_DISPLAY) {
+                        if (key in setOf("back", "home") && shellKey(if (key == "back") 4 else 3, d)) {
+                            "Pressed $key"
+                        } else if (d != Display.DEFAULT_DISPLAY) {
                             val code = when (key) { "back" -> 4; "home" -> 3; else -> throw InvalidArgsException("'$key' only works on the user's screen (screen: \"main\")") }
                             if (!shellKey(code, d)) return ToolResult.error("shizuku_unavailable", "Keys on the agent screen need Shizuku.")
                             "Pressed $key"
@@ -698,6 +754,7 @@ class ScreenTools @Inject constructor(
 
     /** Enter/Search in the focused field: accessibility IME action, DSH keyboard, then Shizuku keyevent. Returns how, or null. */
     private suspend fun pressEnter(search: Boolean, d: Int, r: Read?): String? {
+        if (shellKey(66, d)) return "Enter (shell)"
         if (d == Display.DEFAULT_DISPLAY) {
             if (DshAccessibilityService.instance?.pressImeAction(search) == true) return if (search) "Search" else "Enter"
         } else if (r != null && Build.VERSION.SDK_INT >= 30) {
@@ -705,7 +762,6 @@ class ScreenTools @Inject constructor(
             val f = r.snap.nodes.firstOrNull { it.isEditable && it.isFocused }
             if (f != null && f.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return if (search) "Search" else "Enter"
         }
-        if (shellKey(66, d)) return "Enter (shell)"
         return null
     }
 }

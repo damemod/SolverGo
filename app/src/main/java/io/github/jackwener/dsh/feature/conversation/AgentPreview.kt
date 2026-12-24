@@ -36,6 +36,7 @@ import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.DDialog
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshType
+import io.github.jackwener.dsh.core.designsystem.IconBtn
 import io.github.jackwener.dsh.core.designsystem.Radius
 import io.github.jackwener.dsh.core.designsystem.Spinner
 import io.github.jackwener.dsh.core.designsystem.hairline
@@ -77,6 +78,8 @@ fun AgentPreview(vm: HomeViewModel, displayId: Int) {
             Text(stringResource(R.string.agent_preview_working), style = DshType.xs13m, color = c.labelPrimary)
             Text(stringResource(R.string.agent_preview_open), style = DshType.xxs12, color = c.labelTertiary)
         }
+        IconBtn(R.drawable.dsw_close_outline, { vm.closeAgentScreen() }, size = 28.dp, iconSize = 12.dp,
+            contentDescription = stringResource(R.string.agent_preview_close_screen))
     }
     if (open) AgentScreenDialog(vm, displayId) { open = false }
 }
@@ -89,6 +92,7 @@ private fun AgentScreenDialog(vm: HomeViewModel, displayId: Int, onClose: () -> 
     var taken by remember { mutableStateOf(false) }
     DDialog(onClose, stringResource(R.string.agent_preview_working), buttons = {
         DButton(stringResource(R.string.agent_preview_close), onClose, variant = BtnVariant.Outline)
+        DButton(stringResource(R.string.agent_preview_close_screen), { vm.closeAgentScreen { onClose() } }, variant = BtnVariant.Outline)
         DButton(stringResource(if (taken) R.string.agent_preview_taken else R.string.agent_preview_take_over), {
             busy = true
             vm.takeOverAgentScreen { ok -> busy = false; if (ok) { taken = true; onClose() } }

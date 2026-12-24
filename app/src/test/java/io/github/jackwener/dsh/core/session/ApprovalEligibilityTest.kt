@@ -1,5 +1,6 @@
 package io.github.jackwener.dsh.core.session
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,6 +33,19 @@ class ApprovalEligibilityTest {
         // CommandCatalog.op uppercases the name, so a lowercase op must not bypass the once-only gate.
         assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"settings_put","args":{"namespace":"system","key":"k","value":"1"}}"""))
         assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"am_force_stop","args":{"package":"com.example.app"}}"""))
+    }
+
+    @Test fun `read-only adb_op operations are classified as read and high-impact writes as once`() {
+        val base = io.github.jackwener.dsh.core.model.Risk.write
+        assertEquals(io.github.jackwener.dsh.core.model.Risk.read,
+            ApprovalEligibility.effectiveRisk("adb_op", """{"op":"GETPROP","args":{"name":"ro.build.version.release"}}""", base))
+        assertEquals(io.github.jackwener.dsh.core.model.Risk.read,
+            ApprovalEligibility.effectiveRisk("adb_op", """{"op":"dumpsys","args":{"service":"battery"}}""", base))
+        assertEquals(io.github.jackwener.dsh.core.model.Risk.dangerous,
+            ApprovalEligibility.effectiveRisk("adb_op", """{"op":"pm_clear","args":{"package":"com.example.app"}}""", base))
+        assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"pm_grant","args":{"package":"com.example.app","permission":"android.permission.CAMERA"}}"""))
+        assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"pm_clear","args":{"package":"com.example.app"}}"""))
+        assertFalse(ApprovalEligibility.requiresOnce("adb_op", """{"op":"dumpsys","args":{"service":"battery"}}"""))
     }
 
     @Test fun `delegation is refused for untrusted turns, bad semantics and unverifiable tools`() {

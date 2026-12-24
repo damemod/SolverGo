@@ -86,15 +86,49 @@ object ApprovalIntent {
         when {
             tool == "adb_op" -> {
                 val rawOp = a.s("op")
-                add(FieldKey.COMMAND, rawOp?.let { CommandCatalog.op(it)?.name ?: it })
-                val args = (a["args"] as? JsonObject)?.entries.orEmpty()
-                limited(args, 6)
-                args.take(6).forEach { (k, v) ->
+                val op = rawOp?.let { CommandCatalog.op(it) }
+                add(FieldKey.COMMAND, op?.name ?: rawOp)
+                val args = (a["args"] as? JsonObject).orEmpty()
+                val used = mutableSetOf<String>()
+                fun arg(k: String): String? {
+                    used += k
+                    return (args[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                }
+                when (op) {
+                    CommandCatalog.Op.GETPROP -> add(FieldKey.KEY, arg("name"))
+                    CommandCatalog.Op.DUMPSYS, CommandCatalog.Op.DUMPSYS_WINDOW ->
+                        add(FieldKey.TARGET, listOfNotNull(arg("service"), arg("arg")).joinToString(" ").takeIf { it.isNotBlank() })
+                    CommandCatalog.Op.SETTINGS_GET, CommandCatalog.Op.SETTINGS_LIST,
+                    CommandCatalog.Op.SETTINGS_PUT, CommandCatalog.Op.SETTINGS_DELETE -> {
+                        add(FieldKey.KEY, listOfNotNull(arg("namespace"), arg("key")).joinToString(".").takeIf { it.isNotBlank() })
+                        add(FieldKey.VALUE, arg("value"))
+                    }
+                    CommandCatalog.Op.PM_LIST -> add(FieldKey.QUERY, arg("what"))
+                    CommandCatalog.Op.PM_PATH, CommandCatalog.Op.PM_ENABLE, CommandCatalog.Op.PM_DISABLE,
+                    CommandCatalog.Op.PM_CLEAR, CommandCatalog.Op.AM_START, CommandCatalog.Op.AM_FORCE_STOP,
+                    CommandCatalog.Op.APP_OPS_GET -> add(FieldKey.PACKAGE, arg("package"))
+                    CommandCatalog.Op.PM_GRANT, CommandCatalog.Op.PM_REVOKE -> {
+                        add(FieldKey.PACKAGE, arg("package")); add(FieldKey.VALUE, arg("permission"))
+                    }
+                    CommandCatalog.Op.AM_START_COMPONENT -> add(FieldKey.TARGET, arg("component"))
+                    CommandCatalog.Op.APP_OPS_SET -> {
+                        add(FieldKey.PACKAGE, arg("package")); add(FieldKey.VALUE, arg("mode"))
+                    }
+                    CommandCatalog.Op.LOGCAT_D -> add(FieldKey.QUERY, arg("filter"))
+                    else -> Unit
+                }
+                val rest = args.entries.filter { it.key !in used }
+                limited(rest, 4)
+                rest.take(4).forEach { (k, v) ->
                     add(FieldKey.NOTE, k + ": " + ((v as? JsonPrimitive)?.contentOrNull ?: v.toString().cut(80)))
                 }
             }
             tool in setOf("bash", "pwsh", "shell", "adb_shell", "termux_run") -> {
-                add(FieldKey.COMMAND, a.s("command"))
+                val cmd = a.s("command")
+                add(FieldKey.COMMAND, cmd)
+                val first = cmd?.trim()?.lineSequence()?.firstOrNull()?.trim().orEmpty()
+                add(FieldKey.ACTION, first.substringBefore(' ').takeIf { it.isNotBlank() })
+                add(FieldKey.TARGET, first.substringAfter(' ', "").takeIf { it.isNotBlank() })
                 add(FieldKey.SCOPE, listOfNotNull(a.s("cwd") ?: a.s("workdir"), a.s("timeoutMs")?.let { it + "ms" }).joinToString(" · "))
             }
             tool in setOf("file_write", "write", "edit", "str_replace_editor", "file_edit") -> {
@@ -109,6 +143,7 @@ object ApprovalIntent {
                 add(FieldKey.PATH, a.s("path") ?: a.s("file_path") ?: a.s("paths")?.let { "[" + it + "]" })
                 add(FieldKey.QUERY, a.s("pattern") ?: a.s("query"))
                 add(FieldKey.MODE, a.s("recursive")?.let { if (it == "true") "recursive" else null })
+                if (tool == "file_delete_confirm") add(FieldKey.TARGET, a.s("token"))
             }
             tool == "file_move" -> {
                 val items = a["items"] as? JsonArray
@@ -148,6 +183,12 @@ object ApprovalIntent {
             }
             tool == "screen_key" -> add(FieldKey.KEY, a.s("key"))
             tool == "screen_set_wheel" -> addAll(FieldKey.VALUE to a.s("value"), FieldKey.TARGET to a.s("node"))
+            tool == "screen_wait" -> {
+                add(FieldKey.CONTENT, a.s("text"))
+                add(FieldKey.PACKAGE, a.s("package"))
+                add(FieldKey.MODE, a.b("gone")?.let { if (it) "gone" else "appears" })
+                add(FieldKey.SCOPE, a.s("timeoutMs")?.let { it + "ms" })
+            }
             tool == "sms_send" || tool == "notification_reply" -> {
                 add(FieldKey.RECIPIENT, a.s("to") ?: a.s("package") ?: a.s("key"))
                 add(FieldKey.CONTENT, a.s("body") ?: a.s("text"))
@@ -178,6 +219,11 @@ object ApprovalIntent {
                 add(FieldKey.TARGET, a.s("id"))
             }
             tool == "web_search" || tool == "contacts_search" || tool == "app_list" -> add(FieldKey.QUERY, a.s("query"))
+            tool in setOf("sms_read", "call_log_read", "calendar_read") -> {
+                add(FieldKey.QUERY, a.s("query") ?: a.s("from") ?: a.s("address"))
+                add(FieldKey.SCOPE, a.s("limit")?.let { "limit $it" })
+            }
+            tool == "location_get" -> add(FieldKey.MODE, a.b("precise")?.let { if (it) "precise" else "coarse" })
             tool == "setting_put" -> {
                 add(FieldKey.KEY, listOfNotNull(a.s("namespace"), a.s("key")).joinToString("."))
                 add(FieldKey.VALUE, a.s("value"))
@@ -201,6 +247,9 @@ object ApprovalIntent {
                 add(FieldKey.CONTENT, a.s("reason"))
                 add(FieldKey.MODE, a.s("kind"))
             }
+            tool == "load_tools" -> add(FieldKey.QUERY, a.arr("names").takeIf { it.isNotEmpty() }?.joinToString(", "))
+            tool == "skill" -> add(FieldKey.TARGET, a.s("name") ?: a.s("skill"))
+            tool == "ask_user_question" -> add(FieldKey.CONTENT, a.s("question"))
             tool == "calendar_add" || tool == "calendar_new_event" -> addAll(FieldKey.TEXT to a.s("title"), FieldKey.WHEN to (a.s("start") ?: a.s("time")))
             else -> {
                 // 非内置工具（插件/MCP）：逐项列出标量字段，而不是只取第一个；超出 8 项标为未展开。

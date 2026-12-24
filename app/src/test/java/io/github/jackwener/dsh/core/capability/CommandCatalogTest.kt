@@ -4,6 +4,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 结构化命令构造器：固定 argv、参数白名单、拒绝屏幕命令与 shell 元字符。 */
@@ -72,5 +73,21 @@ class CommandCatalogTest {
     @Test fun `quoteArgv escapes single quotes for the ADB channel`() {
         assertEquals("'settings' 'put' 'a'", CommandCatalog.quoteArgv(listOf("settings", "put", "a")))
         assertEquals("'it'\\''s'", CommandCatalog.quoteArgv(listOf("it's")))
+    }
+
+    @Test fun `expanded catalog covers common read and write operations`() {
+        assertEquals(listOf("dumpsys", "battery"), CommandCatalog.build("DUMPSYS", buildJsonObject { put("service", "battery") }))
+        assertEquals(listOf("dumpsys", "activity", "top"), CommandCatalog.build("DUMPSYS", buildJsonObject { put("service", "activity"); put("arg", "top") }))
+        assertEquals(listOf("wm", "size"), CommandCatalog.build("WM_SIZE", buildJsonObject {}))
+        assertEquals(listOf("pm", "grant", "com.example.app", "android.permission.CAMERA"),
+            CommandCatalog.build("PM_GRANT", buildJsonObject { put("package", "com.example.app"); put("permission", "android.permission.CAMERA") }))
+        assertEquals(listOf("am", "start", "-n", "com.example.app/.MainActivity"),
+            CommandCatalog.build("AM_START_COMPONENT", buildJsonObject { put("component", "com.example.app/.MainActivity") }))
+        assertTrue(CommandCatalog.Op.GETPROP.readOnly)
+        assertTrue(CommandCatalog.Op.PM_CLEAR.dangerous)
+        assertTrue(CommandCatalog.Op.SETTINGS_PUT.highImpact)
+        assertThrows(InvalidArgsException::class.java) {
+            CommandCatalog.build("PM_GRANT", buildJsonObject { put("package", "com.example.app"); put("permission", "bad permission") })
+        }
     }
 }

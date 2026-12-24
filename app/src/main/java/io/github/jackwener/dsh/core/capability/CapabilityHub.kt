@@ -29,6 +29,7 @@ import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.core.model.ruleIdOfSession
 import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.session.SessionStore
+import io.github.jackwener.dsh.core.session.ApprovalEligibility
 import io.github.jackwener.dsh.service.DshAccessibilityService
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
@@ -202,7 +203,9 @@ class CapabilityHub @Inject constructor(
         val raw = outcome.result
         val untrusted = raw.ok && ToolSources.isUntrusted(name)
         val st = settings.current()
-        val isolated = if (untrusted && st.dualLlmIsolation) quarantine(name, raw, st) else raw
+        val rawText = raw.content.filterIsInstance<Content.Text>().joinToString("\n") { it.text }
+        val hasImages = raw.content.any { it is Content.Image }
+        val isolated = if (untrusted && st.dualLlmIsolation && QuarantinePolicy.shouldIsolate(name, rawText, hasImages)) quarantine(name, raw, st) else raw
         val result = if (untrusted) isolated.prependText(ToolSources.UNTRUSTED_NOTICE) else isolated
         // C3：每次真实调用恰好写一条执行点记录，与审批记录共享 callId。工具名未解析出来
         // （缺 tool / 未知工具）不算一次调用，不记。
@@ -338,7 +341,8 @@ class CapabilityHub @Inject constructor(
         val liveKey = liveSeq.incrementAndGet()
         // A screen call without an agent screen to act on works on the user's own screen (AgentScreen.target).
         val mainScreen = name.startsWith("screen_") && (args.str("screen") == "main" || agentScreen.current(sessionId) == null)
-        _live.update { it + (liveKey to LiveCall(sessionId, name, mainScreen, acts = tool.descriptor.risk != Risk.read)) }
+        val effectiveRisk = ApprovalEligibility.effectiveRisk(name, args.toString(), tool.descriptor.risk)
+        _live.update { it + (liveKey to LiveCall(sessionId, name, mainScreen, acts = effectiveRisk != Risk.read)) }
         val raw = try {
             withTimeoutOrNull(budgetMs) { run(tool, name, args, call) }?.also { experience.observe(sessionId, name, args, it) }
         } finally {
@@ -593,8 +597,8 @@ class CapabilityHub @Inject constructor(
     companion object {
         private const val TAG = "CapabilityHub"
         private const val QUARANTINE_METHOD = "android/quarantine/sanitize"
-        private const val QUARANTINE_MAX_CHARS = 12_000
-        private const val QUARANTINE_TIMEOUT_MS = 35_000L
+        private const val QUARANTINE_MAX_CHARS = 48_000
+        private const val QUARANTINE_TIMEOUT_MS = 60_000L
         private val SETTING_KEY = Regex("^[A-Za-z0-9_.]+$")
         /** Tools whose image result is shown as a Media card. */
         private val MEDIA_TOOLS = setOf("screen_capture", "browser_screenshot")

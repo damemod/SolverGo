@@ -23,6 +23,7 @@
     <string name="agent_preview_take_over">Беру управление</string>
     <string name="agent_preview_taken">Уже на твоём экране</string>
     <string name="agent_preview_close">Закрыть</string>
+    <string name="agent_preview_close_screen">Закрыть фоновый экран</string>
     <string name="agent_screen_doctor">Фоновый экран</string>
     <string name="agent_screen_create_failed">Не удалось создать фоновый экран: %1$s</string>
     <string name="agent_screen_setting_desc_degraded">На этом телефоне доступен только фоновый экран в режиме совместимости: клавиатура может появиться на твоём экране, а при выключенном экране фоновый экран приостанавливается</string>
