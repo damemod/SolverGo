@@ -29,7 +29,7 @@ import java.io.File
  *   DSH_REMOTE_E2E_DSH=/path/node_modules/.bin/dsh DSH_REMOTE_E2E_HOME=/tmp/dsh-home ./gradlew testDebugUnitTest --tests '*RemoteRealDshTest*'
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class RemoteRealDshTest {
     private fun env(name: String) = System.getenv("DSH_REMOTE_E2E_$name")
 

@@ -46,7 +46,7 @@ import java.util.concurrent.TimeUnit
  * takeover of a stale remote process, and the classified failures.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class RemoteRuntimeTest {
     @get:Rule val tmp = TemporaryFolder()
     private lateinit var server: SshServer
