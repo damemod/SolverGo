@@ -944,8 +944,7 @@ class SessionStore @Inject constructor(
     /**
      * The conversation's working directory (#76, 工作目录): dsh's per-session directory
      * (`session/working-directory/set`), kept in the session's log, so later turns and engine restarts
-     * keep it; the agent's `working_directory` tool changes the same one. A conversation the engine
-     * does not have yet gets it right before its first prompt.
+     * keep it. A conversation the engine does not have yet gets it right before its first prompt.
      */
     suspend fun setWorkingDirectory(sessionId: String, path: String): Result<Unit> = runCatching {
         if (flowOf(sessionId).value.events.none { it.seq >= 0 }) {
@@ -965,7 +964,7 @@ class SessionStore @Inject constructor(
     /** The conversation's working directory (pending or logged) when it cannot be used now, and why (#92). */
     private suspend fun workingDirectoryProblem(sessionId: String): Pair<String, Workspace.Unavailable>? {
         val path = _pendingWorkingDirectories.value[sessionId]
-            ?: flowOf(sessionId).value.events.lastOrNull { it.type == "working-directory/change" }?.data?.s("cwd") ?: return null
+            ?: flowOf(sessionId).value.events.lastOrNull { it.type in WORKDIR_RECORDS }?.data?.s("cwd") ?: return null
         return Workspace.unavailable(path) { java.io.File(it).isDirectory }?.let { path to it }
     }
 
@@ -2041,7 +2040,7 @@ class SessionStore @Inject constructor(
         val UNLOGGED = setOf("request/header", "request/context", "system/message", "developer/message", "session/end-seed",
             // The title call's request (#89): it repeats the first message and reply.
             "session/title-llm-request",
-            // A web search's DeepSeek Messages request (dsh 0.2.2); the web_search call and result show it.
+            // A web search's DeepSeek Messages request; the web_search call and result show it.
             "web/deepseek-search-llm-request",
             // plugin-mode's selection record and dsh's model selection (android/session/model); the session row holds both.
             "plugin:android-mode/selected", "model/selection")

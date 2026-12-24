@@ -122,7 +122,7 @@ log "pruning"
 before_kb=$(du -sk "$NM" | cut -f1)
 rm_pkg() { for d in "$@"; do [[ -e "$NM/$d" ]] && rm -rf "${NM:?}/$d"; done; return 0; }
 # Big optional payloads the android profile never loads (including macOS/Windows host optionalDeps when built on non-Linux hosts).
-for d in "$NM"/@deepseek-ai/libreoffice-kit-* "$NM"/@deepseek-ai/dsh-experimental-cua-*; do [[ -e "$d" ]] && rm -rf "$d"; done
+for d in "$NM"/@deepseek-ai/libreoffice-kit-* "$NM"/@deepseek-ai/dsh-cua-{macos,windows}; do [[ -e "$d" ]] && rm -rf "$d"; done
 # The profile disables `llm-pi-ai` (DeepSeek-only product): pi-ai and the provider SDKs only it
 # reaches (openai, @anthropic-ai, @google/genai, @aws-sdk, @smithy, …; computed from the lockfile).
 mapfile -t pi_only < <(node "$JS_DIR/scripts/unreachable.mjs" "$STAGE/package-lock.json" @earendil-works/pi-ai)
@@ -178,7 +178,7 @@ grep -q 'libdsh_flock.so' "$NM/@deepseek-ai/node-addon-system/lib/flock.js" || d
 grep -q '"@dsh-android/bundle-android"' "$NM/@deepseek-ai/dsh-official-bundles/lib/index.js" || die "profile template patch missing"
 grep -q 'sdkExtensions' "$NM/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js" || die "SDK extension patch missing"
 grep -q 'expose-internals' "$NM/node-addon-require-builtin/lib/index.js" || die "require-builtin patch missing"
-grep -q 'promptTimeZone' "$NM/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js" || die "SDK prompt time-zone patch missing"
+grep -q 'promptTimeZone(params.timeZone)' "$NM/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js" || die "dsh no longer stamps the process time zone on SDK prompts (it replaced patch 11)"
 grep -q 'js patch 25' "$NM/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js" || die "SDK plugin-command query patch (25) missing"
 grep -q '__dshLinkFallbackCodes' "$NM/@deepseek-ai/dsh-fs-local/lib/index.js" || die "fs-local hard-link fallback (patch 05) missing"
 grep -q 'ownedAncestor' "$NM/@deepseek-ai/dsh-attachment-local/lib/index.js" || die "attachment directory-sync patch (13) missing"
@@ -192,10 +192,12 @@ grep -q 'patch 17' "$NM/@snnh/dsh-llm-service-lite/lib/index.js" || die "llm-ser
 grep -q 'patch 18' "$NM/@snnh/dsh-llm-service-lite/lib/index.js" || die "llm-service-lite route headers / model access patch missing"
 grep -q 'patch 22' "$NM/@snnh/dsh-llm-service-lite/lib/index.js" || die "llm-service-lite declared reasoning patch (22) missing"
 grep -q 'patch 23' "$NM/@snnh/dsh-llm-service-lite/lib/index.js" || die "llm-service-lite Responses encrypted reasoning patch (23) missing"
-grep -q 'stripInvisibleText' "$NM/@snnh/dsh-llm-service-lite/lib/index.js" || die "llm-service-lite invisible-text patch (26) missing"
 grep -q 'patch 15' "$NM/@deepseek-ai/dsh-http-proxy/lib/index.js" || die "http-proxy exclusion-glob patch missing"
+grep -q 'js patch 26' "$NM/@snnh/dsh-llm-service-lite/lib/index.js" || die "llm-service-lite API-key check patch (26) missing"
+grep -q 'js patch 27' "$NM/@snnh/dsh-llm-service-lite/lib/index.js" || die "llm-service-lite system section patch (27) missing"
+grep -q 'stripInvisibleText' "$NM/@snnh/dsh-llm-service-lite/lib/index.js" || die "llm-service-lite invisible-text patch (28) missing"
 grep -q 'patch 24' "$NM/@deepseek-ai/dsh-http-proxy/lib/index.js" && grep -q 'patch 24' "$NM/@snnh/dsh-llm-service-lite/lib/index.js" || die "proxy direct-fallback patch (24) missing"
-grep -q 'appendPluginRecord' "$NM/@deepseek-ai/dsh-session/lib/index.js" || die "dsh-session lacks appendPluginRecord (plugin-mode records its selection with it)"
+grep -q 'appendPluginRecord' "$NM/@deepseek-ai/dsh-session-store/lib/index.js" || die "dsh-session-store lacks appendPluginRecord (plugin-mode and plugin-guard write their session records with it)"
 [[ -f "$NM/@dsh-android/plugin-mode/index.js" ]] || die "plugin-mode missing"
 grep -q 'executeSessionTitleLlm' "$NM/@deepseek-ai/dsh-session-title-llm/lib/index.js" || die "dsh-session-title-llm missing (plugin-guard session-title.js runs its title calls through it)"
 grep -q 'TRANSLATION_TEXT_LIMIT' "$NM/@deepseek-ai/dsh-experimental-translator/lib/index.js" || die "dsh-experimental-translator missing (plugin-guard translate.js translates reasoning through it)"
@@ -204,7 +206,7 @@ grep -q 'TRANSLATION_TEXT_LIMIT' "$NM/@deepseek-ai/dsh-experimental-translator/l
 grep -q 'js patch 19' "$NM/@deepseek-ai/dsh-tools/lib/index.js" && grep -q 'js patch 19' "$NM/@deepseek-ai/dsh-commands/lib/index.js" || die "tool/command owner patch (19) missing"
 grep -q 'js patch 20' "$NM/@deepseek-ai/dsh-plugin-market/lib/index.js" || die "plugin-market fetch hook patch (20) missing"
 grep -q 'js patch 21' "$NM/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js" || die "SDK prompt steer patch (21) missing"
-grep -q 'js patch 27' "$NM/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js" || die "SDK approval args-digest patch (27) missing"
+grep -q 'js patch 29' "$NM/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js" || die "SDK approval args-digest patch (29) missing"
 PNPM_VERSION="$(node -p 'require(process.argv[1]).dependencies.pnpm' "$JS_DIR/engine/package.json")"
 have_pnpm="$(node "$NM/pnpm/bin/pnpm.mjs" --version 2>/dev/null || true)"
 [[ "$have_pnpm" == "$PNPM_VERSION" ]] || die "bundled pnpm does not run after pruning (got '$have_pnpm', want $PNPM_VERSION)"

@@ -94,11 +94,10 @@ export function nudgeText({ open, next, nudges, claims }, limit = CONTINUE_LIMIT
 
 let defaultRecord
 let defaultMessage
-/** Appends an ignorable plugin record (dsh-session's appendPluginRecord, like plugin-mode). */
+/** Appends an ignorable plugin record (dsh-session-store's appendPluginRecord, like plugin-mode). */
 async function appendRecord(session, type, data) {
-  defaultRecord ??= import('@deepseek-ai/dsh-session').then(m => m.appendPluginRecord).catch(() => null)
-  const append = await defaultRecord
-  if (typeof append === 'function') append(session, type, data)
+  defaultRecord ??= import('@deepseek-ai/dsh-session-store').then(m => m.appendPluginRecord)
+  ;(await defaultRecord)(session, type, data)
 }
 async function userMessage(input) {
   defaultMessage ??= import('@deepseek-ai/dsh-llm').then(m => m.createUserMessage).catch(() => null)

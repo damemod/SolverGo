@@ -276,10 +276,8 @@ export function apply(ctx, config = {}) {
     let added = 0
     for (const [toolName, d] of next) {
       if (registered.has(toolName)) continue
-      if (ctx.tools.get?.(toolName) !== undefined) {
-        log(ctx, 'warn', `capability ${toolName} collides with an existing dsh tool; skipped`)
-        continue
-      }
+      // A name an engine tool already has makes `register` throw. (`tools.get` would need the root tool
+      // registry, which its own row selects and which may load after this plugin.)
       try {
         const dispose = ctx.tools.register(definitionFor(d))
         registered.set(toolName, { descriptor: d, key: JSON.stringify(d), dispose })

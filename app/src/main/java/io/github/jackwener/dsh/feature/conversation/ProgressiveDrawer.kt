@@ -1,11 +1,12 @@
 package io.github.jackwener.dsh.feature.conversation
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,13 +25,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -42,17 +44,22 @@ import androidx.compose.ui.unit.dp
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.IconBtn
+import io.github.jackwener.dsh.core.designsystem.LocalReducedMotion
 import io.github.jackwener.dsh.core.designsystem.Whale
-import io.github.jackwener.dsh.core.designsystem.pressable
-import kotlinx.coroutines.launch
+import kotlin.math.min
 
-/** Three translation stops: closed (conversation full width), compact rail, full sidebar. */
+/**
+ * Three progressive stops:
+ * 0 Closed — conversation fills the screen;
+ * 1 Rail — a compact icon rail translates the conversation right;
+ * 2 Full — the complete sidebar slides OVER the conversation (scrim + overlay, no extra squeeze).
+ */
 enum class DrawerStop { Closed, Rail, Full }
 
 /**
  * Drawer widths derived from the real window instead of one hardcoded phone size: the rail takes
- * roughly a fifth of the width (bounded for touch targets), and the full sidebar keeps a sliver of
- * the conversation visible on small phones while staying at 300 dp on ordinary and large phones.
+ * roughly a fifth of the width (bounded for touch targets), and the full sidebar stays at most
+ * 300 dp (a little less on very small phones). Full is an overlay, so it never squeezes the page.
  */
 data class DrawerMetrics(val rail: Dp, val full: Dp) {
     fun width(stop: DrawerStop): Dp = when (stop) {
@@ -60,6 +67,9 @@ data class DrawerMetrics(val rail: Dp, val full: Dp) {
         DrawerStop.Rail -> rail
         DrawerStop.Full -> full
     }
+
+    /** 0→1 translates the page with the drawer; beyond 1 (overlay) the page stays translated by the rail. */
+    fun contentOffset(current: Dp): Dp = if (current <= rail) current else rail
 
     fun nearest(width: Dp): DrawerStop = when {
         width < rail / 2 -> DrawerStop.Closed
@@ -70,25 +80,25 @@ data class DrawerMetrics(val rail: Dp, val full: Dp) {
     companion object {
         fun of(windowWidth: Dp): DrawerMetrics {
             val rail = (windowWidth * 0.18f).coerceIn(64.dp, 80.dp)
-            val leaveVisible = (windowWidth - 48.dp).coerceAtLeast(0.dp)
-            val full = (windowWidth * 0.85f).coerceIn(240.dp, 300.dp).coerceAtMost(leaveVisible)
+            val full = (windowWidth * 0.85f).coerceIn(240.dp, 300.dp)
+                .coerceAtMost((windowWidth - 40.dp).coerceAtLeast(0.dp))
             return DrawerMetrics(rail, full)
         }
     }
 }
 
-private const val SETTLE_MS = 220
-/** Touchable width of the closed-state grip; the visible dots stay narrow at its left edge. */
-private val HANDLE_WIDTH = 24.dp
+private const val SETTLE_MS = 240
+/** Touchable width of the closed-state grip; the visible dots stay narrow near its left edge. */
+private val HANDLE_WIDTH = 32.dp
 
 /**
- * Three-stop progressive sidebar, full translation (no overlay / no scrim): closed, icon rail and
- * full sidebar. A single [Animatable] width drives both the drawer and the conversation's offset,
- * so the conversation keeps its width and slides rather than reflowing. Dragging follows the finger
- * (px→dp); release settles to the nearest stop with a plain tween (no spring, no overshoot).
- *
- * The slim edge handle is an independent overlay affordance shown only while closed — it is not a
- * sidebar stop and does not occupy layout width.
+ * Three-stop progressive sidebar with gesture-first interaction:
+ * - the slim edge grip (shown only while closed) is drag-only: pull right to reveal the rail, keep pulling
+ *   to expand into the full overlay; it never acts as a click-to-open button;
+ * - 0→1 translation moves the page with the drawer, 1→2 expansion is an overlay with a fading scrim, so the
+ *   full sidebar never squeezes or pushes the conversation out of view;
+ * - drags follow the finger synchronously (no coroutine per frame); release settles to the nearest stop with a
+ *   short non-bouncy tween. Reduced-motion snaps immediately.
  */
 @Composable
 fun ProgressiveDrawer(
@@ -100,18 +110,47 @@ fun ProgressiveDrawer(
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val metrics = remember(maxWidth) { DrawerMetrics.of(maxWidth) }
-        val width = remember(metrics) { Animatable(metrics.width(stop).value) }
+        val width = remember(metrics) { mutableFloatStateOf(metrics.width(stop).value) }
         var dragging by remember { mutableStateOf(false) }
         val c = Dsh.colors
-        val current = Dp(width.value)
+        val density = LocalDensity.current.density
+        val reduced = LocalReducedMotion.current
+        val current = width.floatValue.dp
+        val overlayFraction = if (metrics.full > metrics.rail) {
+            ((current.value - metrics.rail.value) / (metrics.full.value - metrics.rail.value)).coerceIn(0f, 1f)
+        } else 0f
 
-        LaunchedEffect(stop, dragging, metrics) {
-            if (!dragging) width.animateTo(metrics.width(stop).value, tween(SETTLE_MS, easing = FastOutSlowInEasing))
+        LaunchedEffect(stop, dragging, metrics, reduced) {
+            if (!dragging) {
+                val target = metrics.width(stop).value
+                if (width.floatValue != target) {
+                    if (reduced) width.floatValue = target
+                    else animate(width.floatValue, target, animationSpec = tween<Float>(SETTLE_MS, easing = FastOutSlowInEasing)) { value, _ ->
+                        width.floatValue = value
+                    }
+                }
+            }
         }
 
-        // Conversation translates with the drawer; at Closed it keeps the full width. Offset
-        // (not start padding) avoids squeezing the conversation into the remaining width.
-        Box(Modifier.fillMaxSize().offset(x = current)) { content() }
+        // 0→1: page translates with the drawer; 1→2: page stays at the rail offset while the full overlay covers it.
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                translationX = min(width.floatValue, metrics.rail.value) * density
+            },
+        ) { content() }
+
+        // Scrim appears only while the full overlay expands; tapping it returns to the compact rail.
+        if (overlayFraction > 0f) {
+            val scrimSource = remember { MutableInteractionSource() }
+            val closeToRail by rememberUpdatedState(onStopChange)
+            Box(
+                Modifier.fillMaxSize()
+                    .background(c.scrim.copy(alpha = c.scrim.alpha * overlayFraction))
+                    .clickable(interactionSource = scrimSource, indication = null, enabled = !dragging) {
+                        closeToRail(DrawerStop.Rail)
+                    },
+            )
+        }
 
         if (current > 0.dp) {
             Box(
@@ -129,23 +168,20 @@ fun ProgressiveDrawer(
                         Modifier.requiredWidth(metrics.full).fillMaxHeight(),
                     ) { drawerContent { onStopChange(DrawerStop.Closed) } }
                 }
-                // Drag strip on top along the trailing edge for pulling the drawer back closed.
+                // Generous drag strip on top along the trailing edge: pull right to expand, left to close.
                 Box(
-                    Modifier.fillMaxHeight().width(16.dp).align(Alignment.CenterEnd)
+                    Modifier.fillMaxHeight().width(20.dp).align(Alignment.CenterEnd)
                         .drawerDrag(metrics, width, { dragging = true }, { dragging = false; onStopChange(it) }),
                 )
             }
         }
 
-        // Independent overlay affordance, shown only in the closed state (not at rail / full):
-        // no background, no layout width, just a quiet grip. Kept composed through the drag because
-        // the drag gesture itself lives on it.
+        // Drag-only edge grip, shown only in the closed state; not a stop, not a click target.
         if (stop == DrawerStop.Closed) {
             val openSidebar = stringResource(R.string.open_sidebar)
             EdgeHandle(
-                Modifier.align(Alignment.CenterStart).height(72.dp).width(HANDLE_WIDTH)
+                Modifier.align(Alignment.CenterStart).height(96.dp).width(HANDLE_WIDTH)
                     .drawerDrag(metrics, width, { dragging = true }, { dragging = false; onStopChange(it) })
-                    .pressable({ onStopChange(DrawerStop.Rail) })
                     .semantics { contentDescription = openSidebar },
                 showGrip = !dragging,
             )
@@ -153,25 +189,24 @@ fun ProgressiveDrawer(
     }
 }
 
-/** Horizontal px→dp drag on the drawer edge; settles to a stop on release. */
+/** Horizontal px→dp drag; updates synchronously for a smooth follow, settles to a stop on release. */
 @Composable
 private fun Modifier.drawerDrag(
     metrics: DrawerMetrics,
-    width: Animatable<Float, AnimationVector1D>,
+    width: androidx.compose.runtime.MutableFloatState,
     onStart: () -> Unit,
     onEnd: (DrawerStop) -> Unit,
 ): Modifier {
     val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    return pointerInput(Unit) {
+    return pointerInput(metrics) {
         detectHorizontalDragGestures(
             onDragStart = { onStart() },
-            onDragEnd = { onEnd(metrics.nearest(Dp(width.value))) },
-            onDragCancel = { onEnd(metrics.nearest(Dp(width.value))) },
+            onDragEnd = { onEnd(metrics.nearest(width.floatValue.dp)) },
+            onDragCancel = { onEnd(metrics.nearest(width.floatValue.dp)) },
         ) { change, delta ->
             change.consume()
             val dp = with(density) { delta.toDp().value }
-            scope.launch { width.snapTo((width.value + dp).coerceIn(0f, metrics.full.value)) }
+            width.floatValue = (width.floatValue + dp).coerceIn(0f, metrics.full.value)
         }
     }
 }
@@ -183,7 +218,7 @@ private fun EdgeHandle(modifier: Modifier = Modifier, showGrip: Boolean = true) 
     Box(modifier, contentAlignment = Alignment.CenterStart) {
         if (showGrip) {
             Column(
-                Modifier.height(48.dp).padding(start = 5.dp),
+                Modifier.height(48.dp).padding(start = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {

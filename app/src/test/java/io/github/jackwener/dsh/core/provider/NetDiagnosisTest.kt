@@ -48,6 +48,8 @@ class NetDiagnosisTest {
         assertEquals("TypeError: Cannot read properties of null (reading 'prompt_tokens')", NetDiagnose.formatErrorOf("MALFORMED_RESPONSE", msg))
         assertNull(NetDiagnose.ofEngineError("MALFORMED_RESPONSE", msg))
         assertEquals("provider stream contains invalid JSON", NetDiagnose.formatErrorOf("MALFORMED_RESPONSE", "llm-service-lite: provider stream contains invalid JSON"))
+        // dsh 0.3's own code for a tool call with broken arguments; the arguments themselves are not shown.
+        assertEquals("Tool call \"write\": arguments are not valid JSON", NetDiagnose.formatErrorOf("INVALID_TOOL_ARGUMENTS", "Tool call \"write\": arguments are not valid JSON\n\nReceived arguments:\n{\"path\":\"a"))
         assertNull(NetDiagnose.formatErrorOf("TRANSPORT", msg))
         assertNull(NetDiagnose.formatErrorOf(null, msg))
     }

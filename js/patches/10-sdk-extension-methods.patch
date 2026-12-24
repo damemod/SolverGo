@@ -1,6 +1,6 @@
 --- a/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js
 +++ b/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js
-@@ -388,6 +388,11 @@
+@@ -486,6 +486,11 @@
  		}));
  		const serverOptions = this.options;
  		this.userQuestions = new SdkUserQuestionBridge(ctx, transport, (agent) => this.sessions.get(agent.session.id)?.handle.agent === agent);
@@ -12,7 +12,7 @@
  		this.disposers.push(ctx.on("schedule/resolve-agent", async (sessionId) => {
  			await this.initialization.promise;
  			if (this.shuttingDown) throw new Error("SDK server is shutting down");
-@@ -742,7 +747,16 @@
+@@ -929,7 +934,16 @@
  					path: params.path
  				});
  			case "shutdown": return this.shutdown();

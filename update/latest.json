@@ -1,21 +1,21 @@
 {
   "format": 1,
   "packageName": "io.github.jackwener.dsh",
-  "versionCode": 30,
-  "versionName": "0.4.0",
+  "versionCode": 31,
+  "versionName": "0.4.2",
   "minSdk": 29,
   "apk": {
     "name": "app-release.apk",
-    "size": 113046101,
-    "sha256": "04a0f55d11e6122f309e0efdd9fb0b91fbb19d1d89cb9ba9a54db7610d396d7d",
+    "size": 113179658,
+    "sha256": "0223caa272f6395e270b9d27c8dd824ac9ec0f88c448c842fb91499d577d59ea",
     "urls": [
-      "https://github.com/damemod/SolverGo/releases/download/v0.4.0/app-release.apk"
+      "https://github.com/damemod/SolverGo/releases/download/v0.4.2/app-release.apk"
     ]
   },
   "signerSha256": "5ac4d5d3c3564247cf8ee0a93eee14ca033e6f8eb368f816e7bf751ef73a927e",
   "notes": {
-    "zh": "- 本次发布为 0.4.0 正式版（详见 GitHub Release 说明）",
-    "en": "- 0.4.0 release (see the GitHub Release page for details)"
+    "zh": "- 修复安装包版本回退问题（0.4.1 → 0.4.2），并保留既有界面与安全改动",
+    "en": "- Fix the package version downgrade issue (0.4.1 -> 0.4.2) and keep the existing UI and security changes"
   },
-  "publishedAt": "2026-12-23T12:07:19Z"
+  "publishedAt": "2026-12-24T14:35:18Z"
 }

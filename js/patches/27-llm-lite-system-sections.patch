@@ -1,0 +1,74 @@
+--- a/@snnh/dsh-llm-service-lite/lib/index.js
++++ b/@snnh/dsh-llm-service-lite/lib/index.js
+@@ -17,6 +17,22 @@
+ 	if (checked.ok) return checked.value;
+ 	throw new LlmError(checked.reason === "empty" ? `${pkg}: the API key resolved from ${ref} is blank; set ${ref} to the raw key or export it in the launching environment` : `${pkg}: the API key resolved from ${ref} contains characters no HTTP header can carry; set ${ref} to the raw key alone`, INVALID_CREDENTIAL_CODE);
+ }
++/**
++* DSH-Android (js patch 27): since dsh 0.3 a system message holds one trimmed text block per prompt
++* section and the adapter owns the separator, so the blocks are joined with a blank line.
++*/
++function systemTextOf(message) {
++	return message.content.flatMap((block) => block.type === "text" && block.text.trim().length > 0 ? [block.text.trim()] : []).join("\n\n");
++}
++/**
++* DSH-Android (js patch 27): since dsh 0.3 a prompt change is appended mid-history as a system message
++* holding only the changed sections. A route that has not declared support for a system message there
++* (chat templates may refuse it) gets a user message marked as a reminder, as dsh's own pi-ai adapter does.
++*/
++function systemReminderOf(message) {
++	const text = systemTextOf(message);
++	return text.length === 0 ? "" : `<system-reminder>\n${text.replaceAll("</system-reminder>", "<\\/system-reminder>")}\n</system-reminder>`;
++}
+ /** Long-edge ceiling for one request image; a larger source is scaled down, never up. */
+ const IMAGE_MAX_DIMENSION = 4096;
+ /**
+@@ -2419,7 +2435,7 @@
+ 				updates.push(...systemParts(message));
+ 				continue;
+ 			}
+-			const text = textOf$2(message);
++			const text = systemReminderOf(message);
+ 			if (text.length > 0) out.push({
+ 				role: "user",
+ 				content: [{
+@@ -2590,7 +2606,7 @@
+ */
+ function systemField(options, caching) {
+ 	const [first] = options.messages;
+-	const text = usesLeadingSystem$1(options) && first !== void 0 ? textOf$2(first) : options.system;
++	const text = usesLeadingSystem$1(options) && first !== void 0 ? systemTextOf(first) : options.system;
+ 	if (text === void 0 || text.length === 0) return {};
+ 	if (!caching) return { system: text };
+ 	return { system: [{
+@@ -3699,9 +3715,10 @@
+ 	for (const message of messages) switch (message.role) {
+ 		case "system":
+ 		case "developer": {
+-			const text = textOf$1(message);
++			const leading = message === messages[0];
++			const text = leading ? systemTextOf(message) : systemReminderOf(message);
+ 			if (text.length > 0) out.push({
+-				role: "system",
++				role: leading ? "system" : "user",
+ 				content: text
+ 			});
+ 			break;
+@@ -4385,7 +4402,7 @@
+ 			continue;
+ 		}
+ 		if (message.role === "system" || message.role === "developer") {
+-			const text = textOf(message);
++			const text = systemReminderOf(message);
+ 			if (text.length > 0) out.push({
+ 				type: "message",
+ 				role: "user",
+@@ -4468,7 +4485,7 @@
+ /** The instructions field: the request's own prompt, else the leading system message. */
+ function instructionsOf(options) {
+ 	const [first] = options.messages;
+-	const text = usesLeadingSystem(options) && first !== void 0 ? textOf(first) : options.system;
++	const text = usesLeadingSystem(options) && first !== void 0 ? systemTextOf(first) : options.system;
+ 	return text === void 0 || text.length === 0 ? void 0 : text;
+ }
+ /**

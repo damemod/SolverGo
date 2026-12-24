@@ -53,17 +53,17 @@ export function normalizeForkParams(params) {
 
 /**
  * Serves `android/session/fork` on [ctx] (`sessions`, `sessionPersistence`).
- * `deps` (tests): `buildForkSeed`, `validate(id, seed, header, inherited)` (dsh's Session construction).
+ * `deps` (tests): `buildForkSeed`, `validate(id, seed, header, inherited)` (dsh's Session log validation).
  */
 export function setupSessionFork(ctx, deps = {}) {
   let buildForkSeed = deps.buildForkSeed
   let validate = deps.validate
   const load = async () => {
-    buildForkSeed ??= (await import('@deepseek-ai/dsh-session/fork')).buildForkSeed
+    buildForkSeed ??= (await import('@deepseek-ai/dsh-session')).buildForkSeed
     if (validate === undefined) {
-      const { Session } = await import('@deepseek-ai/dsh-session')
-      // The same seed validation a live Session runs; the detached instance is discarded.
-      validate = (id, seed, header, inherited) => { Session.create(id, seed, header, inherited, ctx.get('sessions')?.messageProjections) }
+      const { validateSessionLog } = await import('@deepseek-ai/dsh-session-store')
+      // The same seed validation the construction of a live Session runs.
+      validate = (id, seed, header, inherited) => { validateSessionLog(header, seed, inherited, undefined, ctx.get('sessions')?.messageProjections) }
     }
   }
 

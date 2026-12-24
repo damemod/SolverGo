@@ -1,8 +1,9 @@
-// Loopback login server: the `webServer` seat dsh's deepseek-account
-// registers its `/oauth/callback` route on. dsh-host-webserver is a Web
-// composition (gzip, index injection, TLS, fallback dist); the phone needs
-// only one exact route on 127.0.0.1 with an OS-assigned port, opened when the
-// first sign-in starts.
+// Loopback login server: the `webServer` seat dsh's deepseek-account needs. It answers
+// `/oauth/callback` from a `webserver/request` listener, which this server dispatches for every
+// request like dsh-host-webserver does (`dispatch`), before its own named routes.
+// dsh-host-webserver is a Web composition (gzip, index injection, TLS, fallback dist, request
+// authentication); the phone needs only this callback on 127.0.0.1 with an OS-assigned port,
+// opened when the first sign-in starts.
 //
 // The browser that reaches the callback is a Chrome Custom Tab on top of the
 // app's own task. dsh answers the callback with a redirect to Platform's
@@ -108,8 +109,9 @@ function adoptCallbackResponse(res, render) {
  * Create the loopback server. `register` accepts dsh webServer routes
  * (`{ kind: 'exact' | 'prefix', path, handler }`) and returns their disposer;
  * `listen()` binds 127.0.0.1 on an OS-assigned port once and resolves the origin.
+ * `dispatch(req, res, next)` runs the `webserver/request` listeners; `next` serves the named route.
  */
-export function createLoopbackServer({ locale, scheme, appPackage, onComplete, log }) {
+export function createLoopbackServer({ dispatch = (_req, _res, next) => next(), locale, scheme, appPackage, onComplete, log }) {
   const exact = new Map()
   const prefixes = new Map()
   let server
@@ -133,9 +135,12 @@ export function createLoopbackServer({ locale, scheme, appPackage, onComplete, l
       res.writeHead(200, page.headers).end(page.html)
       return
     }
-    const r = route(pathname)
-    if (r === undefined) { res.writeHead(404, { 'cache-control': 'no-store' }).end(); return }
-    await r.handler(req, pathname === CALLBACK_PATH ? adoptCallbackResponse(res, render) : res)
+    const response = pathname === CALLBACK_PATH ? adoptCallbackResponse(res, render) : res
+    await dispatch(req, response, async () => {
+      const r = route(pathname)
+      if (r === undefined) { response.writeHead(404, { 'cache-control': 'no-store' }).end(); return }
+      await r.handler(req, response)
+    })
   }
 
   return {

@@ -229,7 +229,7 @@ export function apply(ctx) {
   const toolsByBundle = () => {
     const out = new Map()
     let names = []
-    try { names = ctx.get('tools')?.schemas?.().map(s => s.name) ?? [] } catch {}
+    try { names = ctx.get('tools')?.getAll().map(tool => tool.name) ?? [] } catch {}
     for (const n of names) {
       const b = bundleOfTool(n)
       if (b !== undefined) out.set(b, [...out.get(b) ?? [], n])
@@ -861,7 +861,7 @@ export function apply(ctx) {
     'android/ext/mcp/remove': params => exclusive(async () => (await mcp()).remove(need(params, 'package'))),
     'android/ext/mcp/status': async () => {
       let names = []
-      try { names = ctx.get('tools')?.schemas?.().map(s => s.name) ?? [] } catch {}
+      try { names = ctx.get('tools')?.getAll().map(tool => tool.name) ?? [] } catch {}
       const servers = []
       for (const entry of entries().filter(e => e.options?.name === '@deepseek-ai/dsh-mcp-client')) {
         const serverName = entry.options.config?.serverName ?? entry.options.id

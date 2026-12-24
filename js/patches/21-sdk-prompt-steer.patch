@@ -1,25 +1,33 @@
 --- a/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js
 +++ b/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js
-@@ -435,6 +435,16 @@
+@@ -549,6 +549,24 @@
  				status
  			});
  		}));
 +		// DSH-Android (js patch 21): a turn that ends in an error stops the driver with input steered
 +		// into it still unclaimed (dsh would hand it to whatever prompt comes next). Run it now, as a
-+		// turn of its own, once this idle has been reported.
++		// turn of its own, once this idle has been reported. Input the failed turn did claim (dsh
++		// returns it to the queue when no step opened) waits for the next prompt: waking for it would
++		// repeat the failure forever.
++		const claimed = /* @__PURE__ */ new WeakMap();
++		this.disposers.push(ctx.on("agent/inbox/claimed", ({ agent, message }) => {
++			if (!claimed.has(agent)) claimed.set(agent, /* @__PURE__ */ new Set());
++			claimed.get(agent).add(message.id);
++		}));
 +		this.disposers.push(ctx.on("agent/status", ({ agent, status }) => {
 +			if (status !== "idle" || this.sessions.get(String(agent.session.id))?.handle.agent !== agent) return;
 +			setImmediate(() => {
 +				if (this.shuttingDown || this.ctx.agents.get(agent.id) !== agent || agent.status !== "idle") return;
-+				if (agent.inbox?.hasPending === true && typeof agent.wakeDriver === "function") agent.wakeDriver();
++				const unclaimed = [...agent.inbox?.nextStep ?? [], ...agent.inbox?.nextTurn ?? []].some((message) => !claimed.get(agent)?.has(message.id));
++				if (unclaimed && typeof agent.wakeDriver === "function") agent.wakeDriver();
 +			});
 +		}));
  		this.disposers.push(ctx.on("session/created", (session) => {
  			const parentSession = session.header.parentSession;
  			if (session.header.origin !== "subagent" || parentSession === void 0) return;
-@@ -516,8 +526,14 @@
- 			content,
- 			source: clientTimeZone === void 0 ? { kind: "user" } : { kind: "user", rpcId: randomUUID(), clientTimeZone }
+@@ -654,8 +672,14 @@
+ 				clientTimeZone
+ 			}
  		});
 -		rec.handle.agent.followup(message);
 -		return { messageId: message.id };
@@ -34,12 +42,12 @@
  	}
  	/**
  	* Dispatch text as a Desktop-style input; native commands own Session state changes.
-@@ -595,7 +611,12 @@
+@@ -740,7 +764,12 @@
  			return {};
  		}
  		if (this.sessions.has(sessionId) || this.sessionCreations.has(sessionId)) throw new Error(`SDK session is already open or opening: ${sessionId}`);
--		await this.openSession(sessionId, true);
-+		const rec = await this.openSession(sessionId, true);
+-		await this.openSession(sessionId, true, params.permissionMode);
++		const rec = await this.openSession(sessionId, true, params.permissionMode);
 +		// DSH-Android (js patch 21): input a dead process never ran (a steer or a queued prompt still
 +		// pending in the log) is dropped, with a logged inbox splice: the app hands it back to the
 +		// user, and the next prompt would otherwise claim it again along with its own message.
@@ -48,7 +56,7 @@
  		return {};
  	}
  	/**
-@@ -815,6 +836,12 @@
+@@ -1017,6 +1046,12 @@
  	}
  };
  //#endregion
@@ -58,6 +66,6 @@
 +	if (value === "steer") return "steer";
 +	throw new TypeError("session/prompt mode must be \"followup\" or \"steer\"");
 +}
- /** DSH-Android: a canonical IANA zone for prompt sources, or undefined (dsh-time-context rejects others). */
- function promptTimeZone(value) {
- 	const zone = typeof value === "string" && value !== "" ? value : process.env.TZ;
+ //#region lib/types/index.js
+ /**
+ * SDK-facing JSON-RPC plugin over stdio. The selected dsh profile decides

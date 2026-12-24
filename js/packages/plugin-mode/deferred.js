@@ -34,8 +34,8 @@ const BUILTIN_GROUPS = Object.freeze({
     test: n => ['subagent', 'subagent_fork', 'list_subagent_models', 'send_message', 'interrupt_agent', 'list_agents', 'wait_agent'].includes(n) || n.startsWith('team_task_'),
   },
   session: {
-    summary: 'working directory, plan mode',
-    test: n => n === 'working_directory' || n === 'exit_plan_mode',
+    summary: 'plan mode',
+    test: n => n === 'exit_plan_mode',
   },
 })
 

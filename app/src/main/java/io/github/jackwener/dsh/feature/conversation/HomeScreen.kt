@@ -35,6 +35,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,12 +73,29 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
     val searchHits by vm.searchHits.collectAsStateWithLifecycle()
     val status by vm.rowStatus.collectAsStateWithLifecycle()
     val currentId by vm.currentId.collectAsStateWithLifecycle()
+    val workspaceHost by vm.workspace.collectAsStateWithLifecycle()
+    val workingDirectory by vm.workingDirectory.collectAsStateWithLifecycle()
     // Transient layers close before Back leaves home (BackHandlerAllowlistTest): the open drawer.
-    BackHandler(drawerStop != DrawerStop.Closed) { closeDrawer() }
+    BackHandler(drawerStop != DrawerStop.Closed) {
+        // Full is an overlay over the rail: one Back collapses it to the rail; another closes the rail.
+        drawerStop = if (drawerStop == DrawerStop.Full) DrawerStop.Rail else DrawerStop.Closed
+    }
+    // Pulling / opening the sidebar takes the keyboard with it, but the draft stays in the composer.
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(drawerStop) {
+        if (drawerStop != DrawerStop.Closed) {
+            keyboard?.hide()
+            focusManager.clearFocus()
+        }
+    }
     // Back in front with a conversation open (e.g. from the launcher after a background run): it is seen now.
     LifecycleResumeEffect(currentId) { vm.markSeen(); onPauseOrDispose {} }
     // Leaving the app: the floating ball / quick panel continues this conversation (#83); a new empty one is nothing to continue.
     val context = androidx.compose.ui.platform.LocalContext.current
+    val home = remember { io.github.jackwener.dsh.core.platform.Workspace.home(context) }
+    val toast = { res: Int -> android.widget.Toast.makeText(context, res, android.widget.Toast.LENGTH_LONG).show() }
+    val pickWorkingDir = rememberWorkingDirPicker(vm, workingDirectory, home, toast)
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
         io.github.jackwener.dsh.core.session.PanelSession.leftApp(context, vm.id.takeIf { !vm.conversation.value.isEmpty })
     }
@@ -102,6 +121,9 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
                     WorkspaceSwitcher(ws, hosts, states, onSelect = { vm.setWorkspace(it) },
                         onManage = { onClose(); onSettings("Remote") })
                 },
+                onPickWorkingDirectory = if (workspaceHost == null) pickWorkingDir else null,
+                workingDirectoryLabel = workingDirectory?.takeIf { workspaceHost == null }
+                    ?.let { io.github.jackwener.dsh.core.platform.Workspace.displayPath(home.path, it) },
             )
         },
         railContent = { onExpand ->
@@ -262,6 +284,45 @@ private fun BottomDock(vm: HomeViewModel, composer: ComposerState, settings: Set
     }
 }
 
+/**
+ * The existing 工作目录 picker: one implementation shared by the composer's slash command and the
+ * sidebar's 工作区 entry. Folders inside DSH become the conversation's working directory; shared-storage
+ * folders only grant an SAF root for file_* tools.
+ */
+@Composable
+private fun rememberWorkingDirPicker(
+    vm: ConversationController,
+    workingDirectory: String?,
+    home: java.io.File,
+    toast: (Int) -> Unit,
+): () -> Unit {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val applyFolder = { dir: java.io.File ->
+        if (!dir.isDirectory || !dir.canRead()) toast(R.string.workdir_unreadable)
+        else vm.setWorkingDirectory(dir.path) { ok -> if (!ok) toast(R.string.workdir_failed) }
+    }
+    val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        when (val picked = io.github.jackwener.dsh.core.platform.Workspace.pickedDir(context, uri)) {
+            null -> toast(R.string.workdir_outside)
+            is io.github.jackwener.dsh.core.platform.Workspace.PickedDir.Home -> applyFolder(picked.dir)
+            // 共享存储：授予 SAF 根，供 file_* 工具使用；工作目录本身仍是 DSH 内。
+            is io.github.jackwener.dsh.core.platform.Workspace.PickedDir.Shared -> {
+                val store = io.github.jackwener.dsh.core.capability.tools.safRootsStore(context)
+                val root = store.grant(uri, io.github.jackwener.dsh.core.capability.tools.SafSource.User, "working directory picker")
+                toast(if (root == null) R.string.set_storage_failed else R.string.set_storage_added)
+            }
+        }
+    }
+    return {
+        runCatching {
+            pickFolder.launch(io.github.jackwener.dsh.core.platform.Workspace.pickerStart(context, workingDirectory))
+        }.onFailure { toast(R.string.workspace_no_files_app) }
+    }
+}
+
 /** First non-null wins: permission card, approval card, question card, composer. */
 @Composable
 fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: Settings, live: SessionLive, conv: Conversation, hero: Boolean,
@@ -283,24 +344,7 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
     val workingDirectory by vm.workingDirectory.collectAsStateWithLifecycle()
     val home = remember { io.github.jackwener.dsh.core.platform.Workspace.home(context) }
     val toast = { res: Int -> android.widget.Toast.makeText(context, res, android.widget.Toast.LENGTH_LONG).show() }
-    val applyFolder = { dir: java.io.File ->
-        // Unreadable: e.g. another app's Android/data.
-        if (!dir.isDirectory || !dir.canRead()) toast(R.string.workdir_unreadable)
-        else vm.setWorkingDirectory(dir.path) { ok -> if (!ok) toast(R.string.workdir_failed) }
-    }
-    val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        when (val picked = io.github.jackwener.dsh.core.platform.Workspace.pickedDir(context, uri)) {
-            null -> toast(R.string.workdir_outside)
-            is io.github.jackwener.dsh.core.platform.Workspace.PickedDir.Home -> applyFolder(picked.dir)
-            // 共享存储：授予 SAF 根，供 file_* 工具使用；工作目录本身仍是 DSH 内。
-            is io.github.jackwener.dsh.core.platform.Workspace.PickedDir.Shared -> {
-                val store = io.github.jackwener.dsh.core.capability.tools.safRootsStore(context)
-                val root = store.grant(uri, io.github.jackwener.dsh.core.capability.tools.SafSource.User, "working directory picker")
-                toast(if (root == null) R.string.set_storage_failed else R.string.set_storage_added)
-            }
-        }
-    }
+    val pickFolder = rememberWorkingDirPicker(vm, workingDirectory, home, toast)
     val send = {
         val text = prepare(composer.outgoingText(context))
         val images = composer.images.map { it.mime to it.base64 }
@@ -365,10 +409,7 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             onAutoTranslate = { vm.setAutoTranslateThinking(!settings.autoTranslateThinking) },
                 onAutomation = onAutomation,
                 // The folder picker browses this phone; a remote conversation starts in its host's directory (#51).
-                onWorkingDirectory = if (remote != null) null else ({
-                    runCatching { pickFolder.launch(io.github.jackwener.dsh.core.platform.Workspace.pickerStart(context, workingDirectory)) }
-                        .onFailure { toast(R.string.workspace_no_files_app) }
-                }),
+                onWorkingDirectory = if (remote != null) null else pickFolder,
                 workingDirectory = workingDirectory?.takeIf { remote == null }?.let { io.github.jackwener.dsh.core.platform.Workspace.displayPath(home.path, it) },
             ),
             showChips = showChips,

@@ -58,12 +58,15 @@ object NetDiagnose {
     /**
      * The provider answered, but in a shape the engine's adapter could not translate (js patch 16:
      * `MALFORMED_RESPONSE`, e.g. `llm-service-lite: could not parse the provider's response:
-     * TypeError: …` or `… stream contains invalid JSON`). Not a network problem and not retried;
+     * TypeError: …` or `… stream contains invalid JSON`), or a tool call whose arguments are not a JSON
+     * object (dsh 0.3's DeepSeek adapter: `INVALID_TOOL_ARGUMENTS`, already retried by the engine; its
+     * message goes on with the whole arguments, left out here). Not a network problem;
      * returns the detail to show after "模型服务返回的数据格式不兼容：", else null.
      */
     fun formatErrorOf(code: String?, message: String): String? {
-        if (code != "MALFORMED_RESPONSE") return null
-        val detail = message.substringAfter(PARSE_MARK, message.removePrefix("llm-service-lite: ")).trim()
+        if (code != "MALFORMED_RESPONSE" && code != "INVALID_TOOL_ARGUMENTS") return null
+        val detail = message.substringAfter(PARSE_MARK, message.removePrefix("llm-service-lite: "))
+            .substringBefore("\n\nReceived arguments:").trim()
         return detail.ifEmpty { code }
     }
 

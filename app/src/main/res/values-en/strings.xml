@@ -575,6 +575,11 @@
     <string name="floating_ball_desc">Tap to summon DSH over any app, long-press to speak a task, double-tap to send it the current screen</string>
     <string name="ball_status_setting">Show status while working</string>
     <string name="ball_status_setting_desc">Shows what the agent is doing next to the ball; the screen edges light up while it operates your screen</string>
+    <string name="ball_size_setting">Floating ball size</string>
+    <string name="ball_size_setting_desc">Scales the ball and the status text beside it together</string>
+    <string name="ball_size_small">Small</string>
+    <string name="ball_size_medium">Medium</string>
+    <string name="ball_size_large">Large</string>
     <string name="default_assistant">Set as default assistant</string>
     <string name="default_assistant_desc">Summon with the power button or gesture, with the current page as context</string>
     <string name="key_connected">Connected</string>
@@ -809,6 +814,7 @@
     <string name="session_archived">Session archived</string>
     <string name="undo">Undo</string>
     <string name="drawer_permissions">Permissions &amp; accessibility</string>
+    <string name="drawer_plugins">Plugins</string>
     <string name="overlay_needed">Needs the “Display over other apps” permission to show the button</string>
     <string name="open_system_settings">Open in system settings</string>
     <string name="perm_denied_forever">Denied with “don\'t ask again”. Turn it on in system settings.</string>

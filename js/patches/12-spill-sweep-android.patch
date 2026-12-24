@@ -1,6 +1,6 @@
 --- a/@deepseek-ai/dsh-spill-local/lib/index.js
 +++ b/@deepseek-ai/dsh-spill-local/lib/index.js
-@@ -154,6 +154,10 @@
+@@ -155,6 +155,10 @@
  async function hasProtectedAncestors(path) {
  	/* v8 ignore next -- POSIX ancestry checks have no Windows ACL equivalent. */
  	if (process.platform === "win32" || process.geteuid === void 0) return true;

@@ -34,7 +34,16 @@ class DrawerMetricsTest {
     @Test fun `very narrow window still leaves a 48 dp conversation sliver`() {
         val m = DrawerMetrics.of(280.dp)
         assertEquals(64f, m.rail.value, 0.01f)
-        assertEquals(232f, m.full.value, 0.01f)
+        assertEquals(240f, m.full.value, 0.01f)
+    }
+
+    @Test fun `page translates only up to the rail and the full overlay leaves it in place`() {
+        val m = DrawerMetrics.of(360.dp) // rail = 64.8, full = 300
+        assertEquals(0f, m.contentOffset(0.dp).value, 0.01f)
+        assertEquals(30f, m.contentOffset(30.dp).value, 0.01f)
+        assertEquals(64.8f, m.contentOffset(64.8.dp).value, 0.01f)
+        assertEquals(64.8f, m.contentOffset(180.dp).value, 0.01f)
+        assertEquals(64.8f, m.contentOffset(300.dp).value, 0.01f)
     }
 
     @Test fun `release settles to the nearest of the three stops`() {

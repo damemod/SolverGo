@@ -97,7 +97,7 @@
   disabled: true
 - id: office-kit
   disabled: true
-- id: tool-office
+- id: tool-document
   disabled: true
 - id: workspace-dependencies
   disabled: true
@@ -135,6 +135,36 @@
   disabled: true
 - id: command-goal
   disabled: true
+# dsh 0.3 lists its own documentation skill (dsh-doc: installing and configuring dsh on a computer)
+# through this row's `customSkillDirs`; the phone's skills are the user's own. Back to the defaults.
+- id: skill-filesystem
+  config: {}
+# dsh 0.3's patch-format editor beside `edit`, on by default there: a second file-writing tool for
+# the same work. Off, as in dsh 0.2.2 (plugin-guard and plugin-mode know it anyway).
+- id: tool-fs
+  config:
+    applyPatch: false
+# dsh 0.3 rows for clients the app is not: clickable cards and plugin / creation recommendations in
+# the reply (the app would show the raw block), inspection and editing of the running plugin tree by
+# the model (`cordis_*`), and the shared MCP server fleet (the app mounts one dsh-mcp-client row per
+# server itself; the manager would also hold `initialize` while its servers connect).
+- id: action-cards
+  disabled: true
+- id: creation-recommendations
+  disabled: true
+- id: plugin-recommendations
+  disabled: true
+- id: cordis-host-runner
+  disabled: true
+- id: tool-cordis
+  disabled: true
+- id: mcp-manager
+  disabled: true
+# Registries that add nothing until a desktop CLI-app plugin registers with them.
+- id: cli-account
+  disabled: true
+- id: upstream-skills
+  disabled: true
 # tmux context is meaningless on Android (no tmux).
 - id: tmux-context
   disabled: true
@@ -150,7 +180,8 @@
 # ── rows dsh-sdk-app mounts ─────────────────────────────────────────────────
 # Current date/time/zone on each request (relative tasks: "alarm tomorrow 7:00", "SMS from the
 # last hour", rule_create epochs). The zone is the process zone: the app sets TZ /
-# DSH_ANDROID_TZ (android-env applies it); SDK prompts carry it as clientTimeZone (patch 11).
+# DSH_ANDROID_TZ (android-env applies it), and dsh stamps it on every SDK prompt that names no
+# `timeZone` of its own.
 # `tool-ask-user` (ask_user_question → user-question/ask) needs nothing here: the app shows
 # tap-to-choose cards; unattended runs get automatic "nobody is available" answers from plugin-guard.
 - id: time-context
@@ -180,7 +211,7 @@
         # Built-ins that mutate state outside the device bridge and therefore ask
         # for approval (no OS sandbox on Android) — except read-only shell commands and
         # write/edit inside HOME/TMPDIR, which plugin-guard allows directly.
-        askTools: [bash, write, edit]
+        askTools: [bash, write, edit, apply_patch]
 
     # Session modes (ENGINE-CONTRACT §2.5): the app sends each conversation's mode with
     # android/session/mode; the plugin hides the tools the mode leaves out (per agent,

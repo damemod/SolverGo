@@ -86,6 +86,9 @@ fun SessionDrawer(
     onDelete: (String) -> Unit,
     /** Remote mode (#51): the workspace switcher (this phone or a computer), shown above the entries. */
     workspace: @Composable () -> Unit = {},
+    /** Existing working-directory picker, shown as 工作区 in the sidebar (null while a remote workspace is selected). */
+    onPickWorkingDirectory: (() -> Unit)? = null,
+    workingDirectoryLabel: String? = null,
     /** A1 full-text search: message-body hits grouped by session (null = not searched yet). */
     searchHits: Map<String, List<SearchHit>>? = null,
     onSearchQuery: (String) -> Unit = {},
@@ -115,6 +118,18 @@ fun SessionDrawer(
             Text(stringResource(R.string.new_session), style = DshType.s14, color = c.labelPrimary)
         }
         workspace()
+        onPickWorkingDirectory?.let { pick ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).pressable(pick, Radius.md).padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DIcon(R.drawable.dsw_folder_open_outline, size = 16.dp, tint = c.labelSecondary)
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.remote_workspace), style = DshType.xxs12, color = c.labelTertiary)
+                    Text(workingDirectoryLabel ?: "~", style = DshType.s14, color = c.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary)
+            }
+        }
+        PanelEntry(R.drawable.dsw_cordis_plugin_outline, stringResource(R.string.drawer_plugins)) { onSettings("Extensions") }
         PanelEntry(R.drawable.dsw_clock_outline, stringResource(R.string.automation), onAutomation)
         PanelEntry(R.drawable.dsw_perm_workspace_write, stringResource(R.string.drawer_permissions)) { onSettings("Phone") }
         // Global privacy settings belong in the drawer; per-session approval records, grants and the

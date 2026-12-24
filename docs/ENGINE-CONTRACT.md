@@ -44,7 +44,7 @@ Environment (set with `Os.setenv` before start):
 | `DSH_ANDROID_PACKAGE` | the app's package name (the sign-in completion page's `intent:` link) |
 | `DSH_ANDROID_LOCALE` | e.g. `zh-CN` (system prompt language hint) |
 | `DSH_PROTECTED_PATHS` | the privacy-folder list, one normalised absolute root per line (`ProtectedPaths.normalizeRoots`). `plugin-guard` refuses structured file tools (`read`, `read_image`, `write`, `edit`, `glob`, `grep`) whose path resolves into one of them, before approval and before any auto-allow. **Shell tools (`bash`, `adb_shell`, `termux_run`) are not covered** — a shell command can still reach these paths, so this is an App/engine logic boundary, not a hard isolation. Read at engine start; the app also follows the setting live for its own gate, so a change restarts the engine when idle (it is part of the profile fingerprint). Both sides collapse `.`/`..`, fold canonical storage aliases (`/sdcard`, `/mnt/sdcard`, `/storage/self/primary` → `/storage/emulated/0`) and compare case-insensitively on a whole-segment boundary (`DCIMX` is not `DCIM`). Path resolving matches each layer's own fs semantics: the app resolves relative paths against the shared-storage root (`externalRoot`) in `ProtectedPaths.normalize`, while the engine's `normalizeProtected` first expands `~` from `homedir()` then resolves against cwd — so `~/..` is judged exactly as dsh's fs layer resolves it. `glob`/`grep` recurse, so they are refused when the target is inside OR AN ABOVE a protected root, and when `path` is omitted the session working directory is judged; `read`/`read_image`/`write`/`edit` touch exactly one file and are refused only when it is inside a protected root (an ancestor is fine). Tests: `js/test/protected-path.test.mjs`, `app/.../tools/ProtectedPathsTest.kt`. |
-| `TZ`, `DSH_ANDROID_TZ` | the device's IANA zone (`TimeZone.getDefault().id`, e.g. `Asia/Shanghai`). Node's ICU finds no zone on Android otherwise (UTC). `android-env.cjs` assigns `process.env.TZ` from `DSH_ANDROID_TZ` when the resolved zone differs, which resets ICU; drives the time context (patch 11), budget day rollover and log times. A zone change needs an engine restart. |
+| `TZ`, `DSH_ANDROID_TZ` | the device's IANA zone (`TimeZone.getDefault().id`, e.g. `Asia/Shanghai`). Node's ICU finds no zone on Android otherwise (UTC). `android-env.cjs` assigns `process.env.TZ` from `DSH_ANDROID_TZ` when the resolved zone differs, which resets ICU; drives the time context (dsh reads the process zone), budget day rollover and log times. A zone change needs an engine restart. |
 | `NODE_EXTRA_CA_CERTS` | `<filesDir>/certs/android-ca.pem`: `AndroidCAStore` (system minus user-disabled, plus user-installed CAs), re-exported when its digest changes |
 | `NODE_COMPILE_CACHE` | `<cacheDir>/node-compile-cache` (V8 code cache) |
 | `NODE_OPTIONS` | `--max-old-space-size=768`; composed only in `EngineRuntimeEnv` (app options + runtime options, de-duplicated) |
@@ -191,8 +191,8 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   else dsh refuses with `session "<id>" already exists`. The app answers that refusal (a session whose events never
   reached it) with `session/resume` and the prompt again (#57, js/test/session-open-engine.test.mjs). A deleted
   conversation's id is never sent again: the engine keeps its log.
-  `session/prompt` also accepts an optional `clientTimeZone` (IANA); the app does not send it, so the engine uses its
-  process `TZ` (patch 11). Each request carries a
+  `session/prompt` also accepts an optional `timeZone` (IANA); the app does not send it, so the engine uses its
+  process `TZ`. Each request carries a
   `dsh-time-context` reading (date, time, zone, elapsed time) so relative requests ("tomorrow 7:00") resolve.
   `session/prompt` takes an optional `mode: 'followup' | 'steer'` (patch 21; default `followup`, dsh's own: a new turn
   after the running one). **插话发送 / 立即发送 send `mode: 'steer'` while the session runs**: dsh's `Agent.steer` puts
@@ -200,7 +200,8 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   the next model request), where it is logged as the turn's next `user/message` (`data.id` = the returned
   `messageId`). The result is `{ messageId, delivery: 'step' | 'turn' }`: `turn` when the session was idle (a new
   turn, as `followup`). A steer that arrives as the turn is ending runs as the next turn, with no idle gap; one left
-  unclaimed by a failed turn runs right after it as a turn of its own. The app
+  unclaimed by a failed turn runs right after it as a turn of its own (a prompt whose turn fails before its first step
+  stays queued in dsh and goes out with the next prompt). The app
   shows the message at once as pending and replaces it with the logged `user/message`; if the request fails it
   moves to the app-side queue (sent after the turn). `session/resume` drops input the dead process never claimed;
   the app hands undelivered steers back to the composer (stop, failure) or queues them (engine-loss continuation).
@@ -238,16 +239,16 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   An edit or retry stands in for its source in the session list while it is not archived or deleted; both show a
   line linking to the other. A failed fork discards the new row and goes back to the source (the edited text returns
   to its composer).
-- `session/working-directory/set { sessionId, path }` → `{ cwd }` (dsh 0.2.2, #76): 工作目录 in the composer (a folder of
-  HOME picked in the system folder picker through the app's documents provider, or one on shared storage). dsh keeps it per session in the log
-  (`working-directory/change`) and tells the model with a `user/message` `source { kind: 'working-directory' }` at its next
-  step (the chat shows it as a quiet 工作目录 line); the agent's own `working_directory` tool changes the same directory. A
+- `session/working-directory/set { sessionId, path }` → `{ cwd }`: 工作目录 in the composer (a folder of
+  HOME picked in the system folder picker through the app's documents provider; shared storage is granted only as a
+  SAF root for file_* tools, never as the engine working directory). dsh keeps it in the log as
+  `workspace-root/change { cwd, host? }` (dsh 0.2.2 wrote `working-directory/change { cwd }`, which the app also reads and
+  plugin-guard's `working-directory.js` carries over once when such a conversation is opened) and tells the model with
+  a `user/message` `source { kind: 'working-directory' }` at its next step (the chat shows it as a quiet 工作目录 line). A
   conversation the engine does not have yet gets it right before its first `session/prompt` (after `android/session/model`).
-  #92: the folder may also be on shared storage (`com.android.externalstorage.documents` tree URIs mapped to real paths:
-  `primary:` → `/storage/emulated/0`, `<uuid>:` → `/storage/<uuid>`), which needs all-files access; HOME, `DSH_HOME` and
-  `TMPDIR` stay in app storage. Before every `session/prompt` the app checks the conversation's directory and, when it is
-  unreachable (no all-files access, SD card out, folder gone), records an `app/error` `kind: 'workdir'` instead of
-  prompting: dsh's `ensure` would otherwise move the session back to HOME in its log and lose the user's choice.
+  Before every `session/prompt` the app checks the conversation's directory is under HOME and exists; if not it records
+  an `app/error` `kind: 'workdir'` instead of prompting, because dsh would otherwise move the session back to HOME in its
+  log and lose the user's choice. HOME, `DSH_HOME` and `TMPDIR` stay in app storage.
 - `android/reasoning/translate { text, targetLanguage }` → `{ text, provider }` | `{ error: { code, message } }`
   (plugin-guard `translate.js`, row `android-translate`, #15): 翻译 under an expanded 思考 row. dsh's `translator`
   service (`@deepseek-ai/dsh-experimental-translator`, row `translator`) sends the text to Bing's anonymous Edge endpoint,
@@ -284,7 +285,7 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   notifications. Also consumes `assistant/live-chunk { sessionId, frame }` (plugin-guard bridges dsh's
   `agent/assistant-stream`; `frame` is `start` / `chunk` / `end` with 40 ms coalescing (about 25 fps) of consecutive text/reasoning deltas):
   the App keeps it in an isolated `SessionStore.liveDraft(sessionId)` StateFlow only, never writes it to Room or `SessionLive`, and clears it on the durable
-  `assistant/message` / `assistant/attempt` or turn-end. plugin-guard adds `argsDigest` (canonical-JSON SHA-256 of the call's arguments) and patch 27
+  `assistant/message` / `assistant/attempt` or turn-end. plugin-guard adds `argsDigest` (canonical-JSON SHA-256 of the call's arguments) and patch 29
   forwards it; the app binds `(sessionId, callId) → (tool, digest, engine generation)` on every allowed decision and
   `capability/invoke` must carry the same digest or it is refused with `approval_mismatch`. A non-read bridge call
   with no binding or empty digest is refused (zero trust); read-only device tools and direct rule steps (no
@@ -379,7 +380,7 @@ interface SessionMode {          // `mode` of android/session/mode; null = unres
   deviceGroups?: string[]        // device ToolGroup ids offered; absent = every group
   tools?: string[]               // built-in categories offered; absent = all
                                  //   shell: bash, pwsh, terminal_*, job_*   files_read: read, read_image, glob, grep
-                                 //   files_write: write, edit   web: web_search, web_fetch
+                                 //   files_write: write, edit, apply_patch   web: web_search, web_fetch
                                  //   subagent: subagent, subagent_fork, list_subagent_models, send_message, interrupt_agent, list_agents,
                                  //     wait_agent, team_task_* (agent teams)
                                  //   extensions: tools of third-party plugins (js patch 19 ownership) and of MCP servers (mcp__*)
@@ -387,7 +388,7 @@ interface SessionMode {          // `mode` of android/session/mode; null = unres
 }
 ```
 
-Tools in no category (ask_user_question, todo_write, goals, working_directory, exit_plan_mode, …) are never hidden.
+Tools in no category (ask_user_question, todo_write, goals, exit_plan_mode, …) are never hidden.
 `extensions` must be listed for a restricted mode to keep plugin and MCP tools: the read-only built-in modes leave it
 out (nothing says a plugin tool only reads); a user mode that lists every built-in category should get it on migration.
 Unknown category ids are ignored; the default mode (`{ id: "default" }`, nothing restricted) changes nothing.
@@ -419,7 +420,7 @@ them schemas. plugin-mode (`deferred.js`) therefore loads definitions on demand,
 - **Deferred**: every device tool, every third-party plugin / MCP tool, and the built-in groups `jobs` (job_*),
   `subagents` (subagent, subagent_fork, list_subagent_models, send_message, interrupt_agent, list_agents, wait_agent,
   team_task_*) and `session`
-  (working_directory, exit_plan_mode). They are hidden with the same per-agent `tools.restrict({ deny })` as excluded
+  (exit_plan_mode). They are hidden with the same per-agent `tools.restrict({ deny })` as excluded
   tools and listed in a per-agent section `android:deferred-tools` (order 160; `# Tools loaded on demand`, one line per
   group: id, short summary, tool names; extension tools with a one-sentence hint). Fewer than 3 deferrable tools are
   simply loaded (no catalog, no loader).
@@ -756,7 +757,7 @@ later, or send an SMS twice after a retry). The rules:
   descriptors; unattended-run context; post-turn reflection for the App 经验库 (`experience.js`: one tool-free call
   with the session's model over a ≤3k-char step trace, metered into the budget ledger); dsh `ctx.logger` warnings/errors mirrored to stderr (`[dsh:<name>] warn: …` in
   engine.log); third-party models' reasoning levels for the composer (`android/models/reasoning`, §2).
-- dsh **0.2.2-rc.5** (pinned exactly in `js/engine/package.json`). The profile keeps dsh-sdk-app's `dsh-time-context` and
+- dsh **0.3.0-rc.5** (pinned exactly in `js/engine/package.json`). The profile keeps dsh-sdk-app's `dsh-time-context` and
   `dsh-tool-ask-user`, and disables `otel` and `llm-pi-ai` (cold start:
   ~1000 → ~500 modules at boot; build-engine prunes the provider SDKs only pi-ai reaches). Third-party models go
   through `llm-service-lite` instead (`@snnh/dsh-llm-service-lite` 0.2.1, MIT, vendored as built in
@@ -765,8 +766,8 @@ later, or send an SMS twice after a retry). The rules:
 - Profile `android`: dsh-base + dsh-sdk-app minus HMR, Office, schedules, the plugin manager's agent tools, desktop-host
   rows (browser connection, uploads, workspaces, file references, `present`) and experimental bundles; shell →
   `/system/bin/sh`; DeepSeek web search on, through DeepSeek Messages search on every route (`web.searchProvider:
-  deepseek-official`; dsh 0.2.2's default for non-DeepSeek routes is the per-search-billed DeepSeek Search API).
-- `patches/`: platform `android` support (flock loader → `DSH_NATIVE_DIR`, require-builtin → `--expose-internals`), `bash -c` → `/system/bin/sh -c`, attachment hard-link → copy fallback, ripgrep path → `PATH`, android profile template, sharp wasm, SDK extension methods, SDK prompt time zone, SDK prompt steer, SDK query routing of plugin commands, tool/command owners, plugin-market fetch hook; sandbox chain: none on android (approval-only). node-pty is not patched (no terminal row is mounted; `libdsh_pty.so` is unused).
+  deepseek-official`; dsh's default for non-DeepSeek routes is the per-search-billed DeepSeek Search API).
+- `patches/`: platform `android` support (flock loader → `DSH_NATIVE_DIR`, require-builtin → `--expose-internals`), `bash -c` → `/system/bin/sh -c`, attachment hard-link → copy fallback, ripgrep path → `PATH`, android profile template, sharp wasm, SDK extension methods, SDK prompt steer, SDK query routing of plugin commands, tool/command owners, plugin-market fetch hook; sandbox chain: none on android (approval-only). node-pty is not patched (no terminal row is mounted; `libdsh_pty.so` is unused).
 
 ## 5. Remote mode: a computer's dsh over SSH (#51)
 

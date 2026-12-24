@@ -138,7 +138,7 @@ fun ExtensionsSubPage(route: Route, onBack: () -> Unit, toSection: () -> Unit, o
         is PluginRoute -> PluginDetailPage(vm, route.name, onBack = onBack, onOpenPanel = { open(io.github.jackwener.dsh.nav.PanelRoute(it)) })
         is MarketEntryRoute -> MarketEntryPage(vm, route.url, route.name, onInstalled = onBack)
         IndexesRoute -> IndexesPage(vm)
-        BuiltinPluginsRoute -> BuiltinPluginsScreen(vm, onBack)
+        BuiltinPluginsRoute -> BuiltinPluginsScreen(vm)
         is McpRoute -> McpEditorPage(vm, route.id, route.npm, onDone = onBack)
         else -> {}
     }
@@ -165,17 +165,15 @@ private fun ExtensionsTabs(vm: ExtensionsViewModel, open: (Route) -> Unit) {
 
 /** 内置插件: real config forms through the same android/ext/config/get|set channel as installed plugins. */
 @Composable
-private fun BuiltinPluginsScreen(vm: ExtensionsViewModel, onBack: () -> Unit) {
+private fun BuiltinPluginsScreen(vm: ExtensionsViewModel) {
     val c = Dsh.colors
     val builtins by vm.builtins.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.loadBuiltins() }
-    SettingsPage(stringResource(R.string.ext_builtin), onBack) {
-        Text(stringResource(R.string.ext_builtin_desc), Modifier.padding(vertical = 8.dp), style = DshType.xs13, color = c.labelTertiary)
-        if (builtins.entries.isEmpty()) EmptyNote(stringResource(R.string.ext_builtin_none))
-        else builtins.entries.forEach { e ->
-            SettingsGroupTitle(e.module)
-            ConfigForm(vm, e.entryId)
-        }
+    Text(stringResource(R.string.ext_builtin_desc), Modifier.padding(vertical = 8.dp), style = DshType.xs13, color = c.labelTertiary)
+    if (builtins.entries.isEmpty()) EmptyNote(stringResource(R.string.ext_builtin_none))
+    else builtins.entries.forEach { e ->
+        SettingsGroupTitle(e.module)
+        ConfigForm(vm, e.entryId)
     }
 }
 

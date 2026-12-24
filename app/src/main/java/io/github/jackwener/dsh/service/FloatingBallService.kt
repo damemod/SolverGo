@@ -38,6 +38,7 @@ import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.capability.AgentScreen
 import io.github.jackwener.dsh.core.capability.CapabilityHub
 import io.github.jackwener.dsh.core.capability.LiveCall
+import io.github.jackwener.dsh.core.data.BallSize
 import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.platform.ActivityStarts
 import io.github.jackwener.dsh.core.platform.Notifications
@@ -82,6 +83,8 @@ class FloatingBallService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var wm: WindowManager
     private var view: ImageView? = null
+    private var ballSize = BallSize.Medium
+    private lateinit var geo: BallGeometry
     private var pulse: ObjectAnimator? = null
     private var capsule: TextView? = null
     /** The conversation the capsule speaks for (tap opens it). */
@@ -114,16 +117,25 @@ class FloatingBallService : Service() {
         }.isSuccess
         if (!fgsOk || !Settings.canDrawOverlays(this)) { stopSelf(); return }
         wm = getSystemService(WindowManager::class.java)
-        val size = (48 * resources.displayMetrics.density).toInt()
-        val margin = (8 * resources.displayMetrics.density).toInt()
-        val screenH = screenSize(wm).second
-        val lp = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        // The ball comes up at its chosen size (a read of the already-loaded settings), not resized a frame later.
+        scope.launch {
+            ballSize = settings.current().ballSize
+            if (!destroyed) addBall()
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun addBall() {
+        geo = BallGeometry(ballSize, resources.displayMetrics.density)
+        val (screenW, screenH) = screenSize(wm)
+        val lp = WindowManager.LayoutParams(geo.window, geo.window, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = screenSize(wm).first - size - margin; y = screenH / 3
+            x = screenW - geo.window - geo.margin; y = screenH / 3
         }
         val v = ImageView(this).apply {
             setImageResource(R.drawable.ic_ball)
+            setPadding(geo.inset, geo.inset, geo.inset, geo.inset)
             alpha = 0.85f
             contentDescription = getString(R.string.app_name)
         }
@@ -162,9 +174,8 @@ class FloatingBallService : Service() {
                         else { lastTap = e.eventTime; v.postDelayed(singleTap, doubleTapMs) }
                     }
                     else {
-                        // Re-read the size on every drop: rotation and fold changes move the far edge.
-                        val screenW = screenSize(wm).first
-                        lp.x = if (lp.x + size / 2 < screenW / 2) margin else screenW - size - margin
+                        // Re-read the screen on every drop: rotation and fold changes move the far edge.
+                        lp.x = geo.snapX(lp.x, screenSize(wm).first)
                         runCatching { wm.updateViewLayout(v, lp) }
                     }
                     placeCapsule(); render()
@@ -183,6 +194,7 @@ class FloatingBallService : Service() {
                 .distinctUntilChanged().collect { (waiting, running) -> show(waiting, running) }
         }
         scope.launch { settings.settings.map { it.ballStatus }.distinctUntilChanged().collect { statusOn = it; render() } }
+        scope.launch { settings.settings.map { it.ballSize }.distinctUntilChanged().collect { if (it != ballSize) { ballSize = it; applySize() } } }
         scope.launch { followStatus() }
         scope.launch { followControl() }
     }
@@ -205,18 +217,43 @@ class FloatingBallService : Service() {
     private fun addCapsule() {
         val c = TextView(this).apply {
             setTextColor(0xFFFFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setSingleLine(); ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(12), 0)
-            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(CAPSULE_FILL) }
+            background = GradientDrawable().apply { setColor(CAPSULE_FILL) }
             visibility = View.GONE
             setOnClickListener { capsuleSession?.let { id -> go(TapTargets.capsule(id, QuickActivity.panelSession(this@FloatingBallService))) } }
         }
-        val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, dp(32), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, 0, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
+        sizeCapsule(c, lp)
         if (runCatching { wm.addView(c, lp) }.isFailure) return
         capsule = c
+        placeCapsule()
+    }
+
+    /** The capsule's text, padding, height and corners for the current [geo]; the text stays in sp (system font size). */
+    private fun sizeCapsule(c: TextView, lp: WindowManager.LayoutParams) {
+        c.setTextSize(TypedValue.COMPLEX_UNIT_SP, ballSize.textSp)
+        c.setPadding(geo.capsulePadH, 0, geo.capsulePadH, 0)
+        lp.height = geo.capsuleHeight(c.lineHeight.toFloat())
+        (c.background as? GradientDrawable)?.cornerRadius = lp.height / 2f
+    }
+
+    /**
+     * Applies [ballSize] (a settings change, or new density / font size) to the live overlays: the ball keeps
+     * its edge and center height, and the capsule follows it.
+     */
+    private fun applySize() {
+        val v = view ?: return
+        val lp = v.layoutParams as? WindowManager.LayoutParams ?: return
+        val old = lp.width
+        geo = BallGeometry(ballSize, resources.displayMetrics.density)
+        val (w, h) = screenSize(wm)
+        val (x, y) = geo.resized(lp.x, lp.y, old, w, h)
+        lp.width = geo.window; lp.height = geo.window; lp.x = x; lp.y = y
+        v.setPadding(geo.inset, geo.inset, geo.inset, geo.inset)
+        runCatching { wm.updateViewLayout(v, lp) }
+        capsule?.let { c -> (c.layoutParams as? WindowManager.LayoutParams)?.let { sizeCapsule(c, it) } }
         placeCapsule()
     }
 
@@ -226,7 +263,7 @@ class FloatingBallService : Service() {
         val ball = view?.layoutParams as? WindowManager.LayoutParams ?: return
         val lp = c.layoutParams as? WindowManager.LayoutParams ?: return
         val w = screenSize(wm).first
-        val gap = dp(6)
+        val gap = geo.capsuleGap
         val onRight = ball.x + ball.width / 2 >= w / 2
         lp.gravity = Gravity.TOP or if (onRight) Gravity.END else Gravity.START
         lp.x = if (onRight) w - ball.x + gap else ball.x + ball.width + gap
@@ -396,15 +433,10 @@ class FloatingBallService : Service() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        val v = view ?: return
-        val lp = v.layoutParams as? WindowManager.LayoutParams ?: return
-        val wm = getSystemService(WindowManager::class.java)
+        if (view == null) return
+        // Rotation / fold re-docks the ball; a density or system font size change re-measures it and the capsule.
+        applySize()
         val (w, h) = screenSize(wm)
-        val margin = (8 * resources.displayMetrics.density).toInt()
-        lp.x = if (lp.x + lp.width / 2 < w / 2) margin else w - lp.width - margin
-        lp.y = lp.y.coerceIn(0, (h - lp.height).coerceAtLeast(0))
-        runCatching { wm.updateViewLayout(v, lp) }
-        placeCapsule()
         border?.let { b -> (b.layoutParams as? WindowManager.LayoutParams)?.let { blp -> blp.width = w; blp.height = h; runCatching { wm.updateViewLayout(b, blp) } } }
     }
 

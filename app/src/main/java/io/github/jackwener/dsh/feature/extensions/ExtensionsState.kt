@@ -14,6 +14,7 @@ import io.github.jackwener.dsh.core.extensions.SkillInfo
 import io.github.jackwener.dsh.core.extensions.SkillPreview
 import io.github.jackwener.dsh.core.extensions.UserError
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,8 +70,15 @@ class ConfigEditor(
                         fields = r.schema?.let { SchemaForm.fields(it, language, overridden) } ?: SchemaForm.inferred(value, overridden))
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: ExtException) {
             State(loading = false, loadError = e.error)
+        } catch (e: Throwable) {
+            // A malformed schema or an unexpected response shape must render as a form error, never
+            // crash the screen (the built-in plugins entry lists every configurable engine row).
+            State(loading = false, loadError = UserError("config-load-failed",
+                e.message ?: e.javaClass.simpleName ?: "config load failed"))
         }
     }
 
@@ -103,8 +111,12 @@ class ConfigEditor(
         _state.update { it.copy(saving = true) }
         val errors: List<FieldError> = try {
             client.configSet(entryId, value).let { if (it.ok) emptyList() else it.errors.ifEmpty { listOf(FieldError("", "invalid")) } }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: ExtException) {
             listOf(FieldError("", e.error.message.ifEmpty { e.error.code }))
+        } catch (e: Throwable) {
+            listOf(FieldError("", e.message ?: e.javaClass.simpleName ?: "save failed"))
         }
         _state.update { s ->
             val merged = errors.associate { normalizePath(it.path) to it.message } + parseErrors

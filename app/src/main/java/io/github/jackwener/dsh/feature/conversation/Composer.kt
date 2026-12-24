@@ -477,13 +477,9 @@ fun Composer(
                         PlusTile(R.drawable.dsw_camera_outline, stringResource(R.string.menu_camera), Modifier.weight(1f)) { plusOpen = false; launchCamera() }
                         if (remoteLabel == null) PlusTile(R.drawable.dsw_paperclip_outline, stringResource(R.string.menu_file), Modifier.weight(1f)) { plusOpen = false; launchFile() }
                     }
-                    if (actions.onWorkingDirectory != null || actions.onUsage != null || actions.onAutoTranslate != null) {
+                    if (actions.onUsage != null || actions.onAutoTranslate != null) {
                         MenuDivider()
                         MenuSectionTitle(stringResource(R.string.sessions))
-                        actions.onWorkingDirectory?.let { onCwd ->
-                            MenuItem(stringResource(R.string.workdir_cmd), { plusOpen = false; onCwd() }, R.drawable.dsw_folder_open_outline,
-                                stringResource(R.string.workdir_cmd_desc, actions.workingDirectory ?: "~"))
-                        }
                         actions.onUsage?.let { onUsage ->
                             MenuItem(stringResource(R.string.usage_cmd), { plusOpen = false; onUsage() }, R.drawable.dsw_gauge_outline, actions.usageSummary)
                         }

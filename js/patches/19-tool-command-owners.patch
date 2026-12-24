@@ -1,6 +1,6 @@
 --- a/@deepseek-ai/dsh-commands/lib/index.js
 +++ b/@deepseek-ai/dsh-commands/lib/index.js
-@@ -265,7 +265,41 @@
+@@ -257,7 +257,41 @@
  		*/
  		register(definition) {
  			const registered = normalizeDefinition(definition);
@@ -45,7 +45,7 @@
  		* Register the sole authority that resolves staged file receipts for command submissions.
 --- a/@deepseek-ai/dsh-tools/lib/index.js
 +++ b/@deepseek-ai/dsh-tools/lib/index.js
-@@ -375,6 +375,25 @@
+@@ -377,6 +377,25 @@
  	};
  }
  //#endregion
@@ -69,51 +69,67 @@
 +}
 +//#endregion
  //#region lib/types/index.js
- /** Tool definitions and scoped dispatch to plugin-owned executors. @module */
- /** One scope's complete tool-registry contribution. */
-@@ -432,16 +451,46 @@
- 	*/
- 	register(definition, options = {}) {
- 		const name = definition.name;
+ /** Scoped tool contributions routed to the selected root registry, which answers lookups and dispatch. @module */
+ /** One scope's complete tool contribution. */
+@@ -480,11 +499,27 @@
+ 			const offered = findToolCandidate(void 0, this.ownLayer()?.includes.values() ?? [], tool.name, void 0);
+ 			if (offered !== void 0) resolveToolCandidate(tool.name, mergeToolCandidate(offered, tool));
+ 		});
 +		// DSH-Android (js patch 19): remember which Loader entry registers each tool, so the
 +		// phone can tell a third-party plugin's tools from built-ins (mode category, approvals).
 +		const owner = registrationOwner(this.ctx);
- 		const output = definition.output;
- 		if (output === void 0 || typeof output !== "object" || typeof output.render !== "function" || output.presentationMeta !== void 0 && typeof output.presentationMeta !== "function") throw new TypeError(`tool "${name}" must declare output { schema, render, presentationMeta? }`);
- 		assertSupportedJsonSchema(output.schema);
- 		const timeoutMs = definition.timeoutMs;
- 		if (timeoutMs !== void 0 && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) throw new TypeError(`tool "${name}" timeoutMs must be a positive finite number`);
- 		if (name === "run_code") throw new Error(`tool name "${RUN_CODE_NAME}" is reserved for the PTC mode presentation transport and cannot be registered or shadowed`);
--		return this.layers.effect(this.ctx, (layer) => layer.tools.insert(name, {
--			definition,
--			when: options.when
--		}), { label: "tools.register()" });
-+		return this.layers.effect(this.ctx, (layer) => {
-+			const undo = layer.tools.insert(name, {
-+				definition,
-+				when: options.when
-+			});
++		const insert = (layer) => {
++			const undo = layer.tools.insert(tool.name, tool);
 +			if (owner === void 0) return undo;
 +			const owners = this.registrationOwners ??= /* @__PURE__ */ new Map();
 +			const record = { ...owner };
-+			owners.set(name, [...owners.get(name) ?? [], record]);
++			owners.set(tool.name, [...owners.get(tool.name) ?? [], record]);
 +			return () => {
-+				const left = (owners.get(name) ?? []).filter((item) => item !== record);
-+				if (left.length === 0) owners.delete(name);
-+				else owners.set(name, left);
++				const left = (owners.get(tool.name) ?? []).filter((item) => item !== record);
++				if (left.length === 0) owners.delete(tool.name);
++				else owners.set(tool.name, left);
 +				undo();
 +			};
-+		}, { label: "tools.register()" });
++		};
+ 		const guidance = tool.guidance;
+-		if (guidance === void 0) return this.layers.effect(this.ctx, (layer) => layer.tools.insert(tool.name, tool), { label: "tools.register()" });
++		if (guidance === void 0) return this.layers.effect(this.ctx, insert, { label: "tools.register()" });
+ 		const section = guidance.section ?? `tool:${tool.name}`;
+ 		return this.ctx.effect(function* () {
+-			yield this.layers.effect(this.ctx, (layer) => layer.tools.insert(tool.name, tool), { label: "tools.register()" });
++			yield this.layers.effect(this.ctx, insert, { label: "tools.register()" });
+ 			const tools = this.guidanceTools.get(section) ?? [];
+ 			this.guidanceTools.set(section, tools);
+ 			tools.push(tool);
+@@ -530,7 +565,35 @@
+ 			const sources = [...layer?.includes.values() ?? [], registry];
+ 			for (const name of new Set(registry.getAll().map((definition) => definition.name))) resolveToolCandidate(name, findToolCandidate(layer?.tools.get(name), sources, name, void 0));
+ 		});
+-		return this.layers.effect(this.ctx, (layer) => layer.includes.append(registry), { label: "tools.include()" });
++		// DSH-Android (js patch 19): the including entry owns the tools it offers this way.
++		const owner = registrationOwner(this.ctx);
++		return this.layers.effect(this.ctx, (layer) => {
++			const undo = layer.includes.append(registry);
++			if (owner === void 0) return undo;
++			const inclusions = this.inclusionOwners ??= /* @__PURE__ */ new Set();
++			const record = { registry, owner };
++			inclusions.add(record);
++			return () => {
++				inclusions.delete(record);
++				undo();
++			};
++		}, { label: "tools.include()" });
 +	}
 +	/**
-+	* DSH-Android (js patch 19): the Loader entry that registered the most recent live tool
-+	* named `name` (`{ entryId, rowId, moduleName }`), or undefined for a tool registered
-+	* outside any Loader entry.
++	* DSH-Android (js patch 19): the Loader entry behind the tool named `name`: the one that registered
++	* the most recent live tool with that name, else the one whose included registry offers it.
 +	* @param name - public tool name.
-+	* @returns the registering entry.
++	* @param scope - the viewing scope (the agent) an included registry is asked for; omitted asks unscoped.
++	* @returns `{ entryId, rowId, moduleName }`, or undefined for a tool contributed outside any Loader entry.
 +	*/
-+	ownerOf(name) {
-+		const record = this.registrationOwners?.get(name)?.at(-1);
++	ownerOf(name, scope) {
++		const record = this.registrationOwners?.get(name)?.at(-1)
++			?? [...this.inclusionOwners ?? []].findLast(({ registry }) => registry.get(name, scope) !== void 0)?.owner;
 +		return record === void 0 ? void 0 : {
 +			entryId: record.entryId,
 +			rowId: record.rowId,
@@ -121,4 +137,4 @@
 +		};
  	}
  	/**
- 	* Restrict global tools for the calling agent scope. Empty filters, unknown
+ 	* The calling scope's existing layer; the global layer for an unscoped context.

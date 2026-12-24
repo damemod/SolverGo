@@ -572,6 +572,11 @@
     <string name="floating_ball_desc">Нажми на него поверх любого App, долгое нажатие — голосовая задача, двойное нажатие отправит DSH текущий экран</string>
     <string name="ball_status_setting">Показывать статус во время работы</string>
     <string name="ball_status_setting_desc">Рядом с плавающим шаром видно, что делает агент; когда он управляет твоим экраном, край экрана подсвечивается</string>
+    <string name="ball_size_setting">Размер плавающего шара</string>
+    <string name="ball_size_setting_desc">Шар и текст статуса рядом с ним масштабируются вместе</string>
+    <string name="ball_size_small">Маленький</string>
+    <string name="ball_size_medium">Средний</string>
+    <string name="ball_size_large">Большой</string>
     <string name="default_assistant">Сделать помощником по умолчанию</string>
     <string name="default_assistant_desc">Вызов долгим нажатием кнопки питания или жестом, плюс чтение текущей страницы</string>
     <string name="key_connected">Подключено</string>
@@ -806,6 +811,7 @@
     <string name="session_archived">Сессия в архиве</string>
     <string name="undo">Отменить</string>
     <string name="drawer_permissions">Разрешения и специальные возможности</string>
+    <string name="drawer_plugins">Плагины</string>
     <string name="overlay_needed">Чтобы показать плавающий шар, нужно разрешение «Поверх других приложений»</string>
     <string name="open_system_settings">Включить в системных настройках</string>
     <string name="perm_denied_forever">Отклонено без повторных запросов — включи в системных настройках.</string>

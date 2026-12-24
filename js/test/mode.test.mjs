@@ -89,8 +89,8 @@ function harness({ deferTools = false, device = DEVICE, builtin = BUILTIN } = {}
         if (scope !== undefined && scope.scope.restrictions.some(r => r.deny.includes(name))) return undefined
         return registered.get(name) ?? { name, description: `${name} does things. More text.` }
       },
-      view: () => ({ restrictableNames: new Set(globalNames()) }),
-      schemas: () => globalNames().map(name => ({ name })),
+      names: () => ({ restrictable: new Set(globalNames()) }),
+      getAll: () => globalNames().map(name => ({ name })),
       guard: g => { guards.push(g); return () => {} },
     },
   }
@@ -220,7 +220,7 @@ test('category extensions: MCP tools and third-party plugin tools; hidden unless
 // ── deferred tools (issue #36) ───────────────────────────────────────────────
 
 const PHONE = { id: 'phone', name: '手机操作', deviceGroups: ['files', 'screen', 'system'], tools: ['files_read', 'web', 'subagent', 'extensions'], skills: true }
-const MORE_BUILTIN = [...BUILTIN, 'job_output', 'subagent_fork', 'working_directory', 'create_goal', 'mcp__gh__issue']
+const MORE_BUILTIN = [...BUILTIN, 'job_output', 'subagent_fork', 'exit_plan_mode', 'create_goal', 'mcp__gh__issue']
 
 test('deferrable tools: device, extensions and a few built-ins; the core stays loaded', () => {
   const of = n => DEVICE[n]
@@ -228,7 +228,7 @@ test('deferrable tools: device, extensions and a few built-ins; the core stays l
   assert.equal(deferredGroup('file_list', of), 'files')
   assert.equal(deferredGroup('job_output'), 'jobs')
   assert.equal(deferredGroup('subagent_fork'), 'subagents')
-  assert.equal(deferredGroup('working_directory'), 'session')
+  assert.equal(deferredGroup('exit_plan_mode'), 'session')
   assert.equal(deferredGroup('mcp__gh__issue'), 'extensions')
   assert.equal(deferredGroup('hello', () => undefined, n => n === 'hello'), 'extensions')
   for (const n of ['bash', 'read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch', 'skill', 'ask_user_question', 'todo_write', 'create_goal', 'some_future_tool', LOADER]) {
@@ -269,7 +269,7 @@ test('a new conversation hides deferred tools behind the catalog; load_tools add
   const root = h.makeAgent('n1')
   h.emit('agent/created', { agent: root })
   const deny = root.scope.restrictions[0].deny
-  assert.deepEqual(deny, ['alarm_set', 'file_list', 'job_list', 'job_output', 'mcp__gh__issue', 'screen_tap', 'subagent', 'subagent_fork', 'working_directory'])
+  assert.deepEqual(deny, ['alarm_set', 'exit_plan_mode', 'file_list', 'job_list', 'job_output', 'mcp__gh__issue', 'screen_tap', 'subagent', 'subagent_fork'])
   const catalog = root.scope.sections.find(s => s.name === 'android:deferred-tools')
   assert.ok(catalog !== undefined && catalog.interpolate === false)
   const sectionText = catalog.text

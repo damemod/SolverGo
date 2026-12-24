@@ -16,9 +16,8 @@ export const RESTORE_LIMIT = 200
 
 let defaultAppend
 async function appendRecord(session, type, data) {
-  defaultAppend ??= import('@deepseek-ai/dsh-session').then(m => m.appendPluginRecord).catch(() => null)
-  const append = await defaultAppend
-  if (typeof append === 'function') append(session, type, data)
+  defaultAppend ??= import('@deepseek-ai/dsh-session-store').then(m => m.appendPluginRecord)
+  ;(await defaultAppend)(session, type, data)
 }
 
 /** The newest recorded observation per file in [session]'s log, newest first, at most [limit]. */

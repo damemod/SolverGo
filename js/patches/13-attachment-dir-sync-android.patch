@@ -8,8 +8,8 @@
 +import { chmod, mkdir, open, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
  import { constants as __dshFsConstants } from "node:fs";
  import { copyFile as __dshCopyFile, link as __dshNodeLink, lstat as __dshLstat, rename as __dshRename, rm as __dshRm } from "node:fs/promises";
- import { createLazyRequire } from "@deepseek-ai/dsh-lazy-require";
-@@ -388,14 +388,42 @@
+ import { brandString } from "@deepseek-ai/dsh-brand";
+@@ -389,14 +389,42 @@
  	/* v8 ignore next -- Windows cannot open directory handles; NTFS metadata journaling owns entry durability there. */
  	if (process.platform === "win32") return;
  	/* v8 ignore start -- Windows cannot exercise directory fsync; POSIX behavior tests enforce this peer. */
@@ -53,7 +53,7 @@
  /**
  * Create one private directory tree and persist every ancestor entry up to a
  * caller-vouched durable boundary. The walk deliberately ignores what mkdir
-@@ -426,13 +454,17 @@
+@@ -427,13 +455,17 @@
  }
  /**
  * Establish this process's proof that one DSH_HOME entry and every ancestor

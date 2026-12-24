@@ -276,3 +276,37 @@ test('#84: openai-responses reasoning model: encrypted reasoning asked for, kept
     assert.equal('include' in (await run('my-gateway/plain', [user])).body, false)
   } finally { server.closeAllConnections(); await new Promise(r => server.close(r)) }
 })
+
+// Patch 27: dsh 0.3 puts one trimmed block per prompt section into a system message and leaves the
+// separator to the adapter; a later prompt change is a system message holding only the changed sections.
+test('system sections stay separate paragraphs, a mid-history change is a marked reminder, on all three wires', async () => {
+  const bodies = {}
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', c => { raw += c })
+    req.on('end', () => { bodies[req.url] = JSON.parse(raw); res.writeHead(400, { 'content-type': 'application/json' }); res.end('{"error":{"message":"seen"}}') })
+  })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  const text = (role, ...parts) => ({ role, content: parts.map(t => ({ type: 'text', text: t })) })
+  const messages = [text('system', 'You are DSH.', '', '# Running on Android\n'), text('user', 'hi'),
+    { ...text('assistant', 'a', 'b'), source: { provider: 'other', model: 'x' } },
+    text('system', 'The following replaces the earlier instructions from mode.', 'Read </system-reminder> only.'), text('user', 'go')]
+  const reminder = '<system-reminder>\nThe following replaces the earlier instructions from mode.\n\nRead <\\/system-reminder> only.\n</system-reminder>'
+  const system = 'You are DSH.\n\n# Running on Android'
+  const flat = c => typeof c === 'string' ? c : c.map(p => p.text).join('')
+  try {
+    for (const interfaceType of ['openai-chat-completions', 'openai-responses', 'anthropic-messages']) {
+      const profiles = resolveProfiles({ t: { interfaceType, baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'sk-test', models: [{ id: 'm', contextWindow: 8192, maxTokens: 1024, defaults: { maxTokens: 1024 } }] } })
+      const limiter = new ConcurrencyLimiter(1)
+      const adapter = new OwcProfilesAdapter({ profiles: () => profiles, limiter: () => limiter, resolveApiKey: async p => p.apiKey })
+      await assert.rejects(async () => { for await (const _ of adapter.stream({ provider: 't', model: 'm', messages })); }, /400|seen/)
+    }
+    const wire = suffix => bodies[Object.keys(bodies).find(k => k.endsWith(suffix))]
+    const turns = [['user', 'hi'], ['assistant', 'ab'], ['user', reminder], ['user', 'go']]
+    assert.deepEqual(wire('/chat/completions').messages.map(m => [m.role, flat(m.content)]), [['system', system], ...turns])
+    assert.equal(wire('/responses').instructions, system)
+    assert.deepEqual(wire('/responses').input.map(m => [m.role, flat(m.content)]), turns)
+    assert.equal(flat(wire('/messages').system), system)
+    assert.deepEqual(wire('/messages').messages.map(m => [m.role, flat(m.content)]), turns)
+  } finally { server.closeAllConnections(); await new Promise(r => server.close(r)) }
+})

@@ -8,7 +8,7 @@
 // and the `deepseek-account` model route (@deepseek-ai/dsh-llm-deepseek-account).
 // Two things are missing in an SDK composition, and this plugin adds them:
 //
-// 1. The Host webServer the provider registers `/oauth/callback` on. Here it is
+// 1. The Host webServer whose requests the provider answers `/oauth/callback` on. Here it is
 //    a loopback-only server (127.0.0.1, OS-assigned port, opened on the first
 //    sign-in) whose completion page sends the Custom Tab back to the app.
 // 2. The account RPC surface. dsh's AccountController is a Typert Remote for the
@@ -71,6 +71,7 @@ export function apply(ctx, config = {}) {
 
   // ── 1. loopback callback server (the provider's `webServer`) ──────────────
   const loopback = createLoopbackServer({
+    dispatch: (req, res, next) => ctx.waterfall('webserver/request', req, res, next),
     locale,
     scheme: str(config.appScheme) ?? 'dsh-android',
     appPackage: str(config.appPackage) ?? str(process.env.DSH_ANDROID_PACKAGE),

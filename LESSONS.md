@@ -14,7 +14,8 @@
 
 **升级上游 `dsh` 或改动 `js/patches/` 后，必跑通 `js/build-engine.sh`（零 fuzz 检验）及全部受影响的 `DSH_STAGE_NM` 引擎测试，不可仅凭局部单测放行。**
 - 升级 `dsh 0.2.2-rc.5`（`37d8b7b`）后接连补修代理直连回退（`c420bcd`）、`dsh-fs-local` 硬链复制回退与补丁零 fuzz 对齐（`6af53d3`）、过滤 `0.2.2` 新增的 web-search 请求记录（`e490359`），以及禁止对应用外部目录 `fsync`（`ec7571c`，`#99`）。
-- Seen 2× (2026-11-24, 2026-12-13).
+- 升级 `dsh 0.3.0-rc.5`（`#120`）时会话测试全绿，但 dsh 已把系统提示改为每节一个文本块、分隔符交给适配器，vendored 适配器直接拼接，各节首尾粘连；检查引擎发出的真实请求体才发现（patch 27）。升级后必须比对新旧引擎的实际模型请求，不能只看回复正常。
+- Seen 3× (2026-11-24, 2026-12-13, 2026-12-24).
 
 **第三方模型网关兼容改动必按厂商/协议精确限定作用域并以真实响应字节 fixture（`js/test/fixtures/gateways/`）锁定，解析异常绝不可伪装为可重试的 `TRANSPORT` 网络错误。**
 - 网关每帧返回 `"usage": null` 曾被 `classifyTransport` 误归为 `TRANSPORT` 重试 ~25s 报断网（patch 16）；OpenAI Responses 推理模型续轮缺 `encrypted_content` 报错（`9df3914`，patch 23）。所有非 Android 专属适配补丁须同步登记 `js/patches/UPSTREAM.md`。

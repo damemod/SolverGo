@@ -38,6 +38,7 @@ import { setupSessionModel } from './session-model.js'
 import { listEngineModels } from './engine-models.js'
 import { setupSessionFork } from './session-fork.js'
 import { setupObservations } from './observations.js'
+import { setupWorkingDirectoryCarry } from './working-directory.js'
 import { argsDigest } from './args-digest.js'
 import { METHOD as QUARANTINE_METHOD, sanitizeUntrusted } from './quarantine.js'
 
@@ -326,7 +327,7 @@ export async function reasoningLevels(llm, models) {
 }
 
 export function apply(ctx, config = {}) {
-  const askTools = new Set(Array.isArray(config.askTools) ? config.askTools : ['bash', 'write', 'edit'])
+  const askTools = new Set(Array.isArray(config.askTools) ? config.askTools : ['bash', 'write', 'edit', 'apply_patch'])
   const prices = { ...DEFAULT_PRICES, ...(config.prices ?? {}) }
   const locale = typeof config.locale === 'string' ? config.locale : (process.env.DSH_ANDROID_LOCALE ?? '')
   const home = process.env.DSH_HOME || join(homedir(), '.dsh')
@@ -581,6 +582,8 @@ export function apply(ctx, config = {}) {
   setupExperience(ctx, { bridge, rootOf: agent => rootSessionId(ctx, agent), meter, withinBudget: root => overBudget(root) === undefined, log })
   // ── 5b. Read-before-edit survives engine restarts (observations.js, #76) ──
   setupObservations(ctx, { log: (level, message) => log(ctx, level, message), ...config.appendRecord === undefined ? {} : { appendRecord: config.appendRecord } })
+  // 工作目录 chosen under dsh 0.2.2 (working-directory.js, #120).
+  setupWorkingDirectoryCarry(ctx, { log: (level, message) => log(ctx, level, message) })
   // ── 6. Long tasks: continuation with open todos, explicit turn-end reasons ──
   const continuation = setupContinuation(ctx, { log, ...config.appendRecord === undefined ? {} : { appendRecord: config.appendRecord } })
   ctx.on('agent/pre-step', async (input, next) => {

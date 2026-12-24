@@ -1,6 +1,6 @@
 --- a/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js
 +++ b/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js
-@@ -243,6 +243,9 @@
+@@ -321,6 +321,9 @@
  	if (descriptor === void 0) return void 0;
  	const builtin = builtinCommandName(descriptor);
  	const rawInput = separator === -1 ? "" : trimmed.slice(separator).replace(/^[^\S \t\r\n]/u, " ");

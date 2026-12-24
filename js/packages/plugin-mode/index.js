@@ -32,7 +32,7 @@ export const inject = ['tools']
 /** Built-in engine tool categories (app `EngineTool` ids) → membership test on a tool name. */
 const SHELL = new Set(['bash', 'pwsh'])
 const FILES_READ = new Set(['read', 'read_image', 'glob', 'grep'])
-const FILES_WRITE = new Set(['write', 'edit'])
+const FILES_WRITE = new Set(['write', 'edit', 'apply_patch'])
 const WEB = new Set(['web_search', 'web_fetch'])
 const SUBAGENT = new Set(['subagent', 'subagent_fork', 'list_subagent_models', 'send_message', 'interrupt_agent', 'list_agents', 'wait_agent'])
 export const CATEGORIES = Object.freeze({
@@ -40,7 +40,7 @@ export const CATEGORIES = Object.freeze({
   files_read: n => FILES_READ.has(n),
   files_write: n => FILES_WRITE.has(n),
   web: n => WEB.has(n),
-  // team_task_*: dsh 0.2.2's agent teams (a shared task list for a subagent tree).
+  // team_task_*: dsh's agent teams (a shared task list for a subagent tree).
   subagent: n => SUBAGENT.has(n) || n.startsWith('team_task_'),
 })
 /** Third-party plugin and MCP tools; membership is dynamic (see categoryOf). */
@@ -181,10 +181,8 @@ export function recordedModeId(session) {
 let defaultAppend
 /** dsh's plugin-record writer (an ignorable, never model-visible log entry), loaded on first use. */
 async function appendRecord(session, type, data) {
-  defaultAppend ??= import('@deepseek-ai/dsh-session').then(m => m.appendPluginRecord).catch(() => null)
-  const append = await defaultAppend
-  if (typeof append !== 'function') return
-  append(session, type, data)
+  defaultAppend ??= import('@deepseek-ai/dsh-session-store').then(m => m.appendPluginRecord)
+  ;(await defaultAppend)(session, type, data)
 }
 
 /** Bounded Map: drops the oldest entries past `max`. */
@@ -226,13 +224,14 @@ export function apply(ctx, config = {}) {
   const catalogOf = (names, mode) => !deferTools ? [] :
     catalogGroups(names.filter(n => !excludes(mode, n, descriptorOf, isExtension)), descriptorOf, isExtension)
 
-  /** Names a restriction on [agent]'s scope may name (dsh rejects unknown ones). */
+  /** Every tool name [agent] inherits, also the ones this plugin's restrictions already hide from it. */
   const restrictable = agent => {
+    // `names` is dsh-internal (no public listing includes restricted names); the engine pins dsh exactly.
     try {
-      const names = ctx.tools.view?.(agent)?.restrictableNames
+      const names = ctx.tools.names?.(agent)?.restrictable
       if (names instanceof Set) return [...names]
     } catch {}
-    try { return ctx.tools.schemas().map(s => s.name) } catch { return [] }
+    try { return ctx.tools.getAll().map(tool => tool.name) } catch { return [] }
   }
 
   const uninstall = agent => {

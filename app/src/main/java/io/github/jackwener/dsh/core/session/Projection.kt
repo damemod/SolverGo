@@ -195,10 +195,16 @@ const val MODEL_SWITCH = "model-selection"
 
 /**
  * [Block.Notice.kind] of dsh's working-directory notice (#76): the `user/message` with this `source.kind` it
- * adds after a conversation's directory changed (the app's 工作目录 or the agent's `working_directory`); the
- * notice's text is the new directory, from the `working-directory/change` record before it.
+ * adds after a conversation's directory changed (the app's 工作目录); the
+ * notice's text is the new directory, from the [WORKDIR_RECORDS] record before it.
  */
 const val WORKDIR_CHANGE = "working-directory"
+
+/**
+ * Event types recording a conversation's directory in `data.cwd`: dsh 0.3's, and the one dsh 0.2.2 wrote,
+ * found in older conversations and on remote computers.
+ */
+val WORKDIR_RECORDS = setOf("workspace-root/change", "working-directory/change")
 
 /**
  * [TurnError.kind] of a prompt the app held back because the conversation's working directory cannot be
@@ -548,7 +554,7 @@ object Projector {
                     if (t.number != null && d.i("turn") != null && d.i("turn") != t.number) return@let
                     t.outcome = TurnOutcome(d.s("reason") ?: "done", TodoCounts.of(d.o("todos")), d.i("nudges") ?: 0, d.s("kind"))
                 }
-                "working-directory/change" -> cwd = d.s("cwd") ?: cwd
+                in WORKDIR_RECORDS -> cwd = d.s("cwd") ?: cwd
                 "compaction/start" -> current(e.time, e.seq).blocks += Block.Compaction("m${d.s("compactionId") ?: e.seq}", true, 0, 0, "", false)
                 "compaction/summary" -> {
                     val key = "m${d.s("compactionId")}"

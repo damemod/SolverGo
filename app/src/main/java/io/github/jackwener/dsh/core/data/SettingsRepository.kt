@@ -46,6 +46,9 @@ private val Context.store by preferencesDataStore("settings")
 
 enum class ThemeMode { System, Light, Dark }
 
+/** Floating ball and its status capsule size (#117): the ball keeps a 48dp touch window and 8dp edge margin. */
+enum class BallSize(val ballDp: Int, val textSp: Float) { Small(40, 12f), Medium(48, 13f), Large(60, 16f) }
+
 /** Whether the app may skip the first-run credential onboarding. Pure, unit-testable — no Android dependency.
  *  A skip is not a credential: [hasCredential] or an enabled provider is the real gate; [skipped] only
  *  suppresses the guide page so a returning user lands on home directly. */
@@ -87,6 +90,7 @@ data class Settings(
     val floatingBall: Boolean = false,
     /** 操作时显示状态: the ball's status capsule, and the border while the agent operates the user's screen. */
     val ballStatus: Boolean = true,
+    val ballSize: BallSize = BallSize.Medium,
     val dailyTokenLimit: Long = 0,
     val sessionTokenLimit: Long = 0,
     val theme: ThemeMode = ThemeMode.System,
@@ -223,6 +227,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val safRoots = stringPreferencesKey("saf_roots_json")
         val ball = booleanPreferencesKey("floating_ball")
         val ballStatus = booleanPreferencesKey("ball_status")
+        val ballSize = stringPreferencesKey("ball_size")
         val dailyTokens = longPreferencesKey("daily_tokens")
         val sessionTokens = longPreferencesKey("session_tokens")
         val theme = stringPreferencesKey("theme")
@@ -294,6 +299,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         safRoots = this[K.safRoots]?.let { runCatching { json.decodeFromString(safRootList, it) }.getOrNull() } ?: emptyList(),
         floatingBall = this[K.ball] ?: false,
         ballStatus = this[K.ballStatus] ?: true,
+        ballSize = this[K.ballSize]?.let { v -> BallSize.entries.firstOrNull { it.name == v } } ?: BallSize.Medium,
         dailyTokenLimit = this[K.dailyTokens] ?: 0,
         sessionTokenLimit = this[K.sessionTokens] ?: 0,
         theme = this[K.theme]?.let { v -> ThemeMode.entries.firstOrNull { it.name == v } } ?: ThemeMode.System,
@@ -398,6 +404,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     }
     suspend fun setFloatingBall(on: Boolean) = context.store.edit { it[K.ball] = on }
     suspend fun setBallStatus(on: Boolean) = context.store.edit { it[K.ballStatus] = on }
+    suspend fun setBallSize(v: BallSize) = context.store.edit { it[K.ballSize] = v.name }
     suspend fun setLimits(daily: Long, session: Long) = context.store.edit {
         it[K.dailyTokens] = daily; it[K.sessionTokens] = session
     }

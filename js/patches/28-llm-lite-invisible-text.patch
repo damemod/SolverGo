@@ -4,7 +4,7 @@
  * @param versions - prepared request versions, keyed by durable attachment id.
  * @returns the protocol part.
  */
-+// DSH-Android (js patch 26): text tool output (a file read, a shell command's output, a web page)
++// DSH-Android (js patch 28): text tool output (a file read, a shell command's output, a web page)
 +// can carry zero-width or bidi control code points that are invisible in the transcript but reorder
 +// or hide text for the model. Strip the same code-point set as the app's InvisibleText before the
 +// result enters a model request; the stored transcript keeps the original bytes.

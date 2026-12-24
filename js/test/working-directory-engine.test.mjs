@@ -1,15 +1,18 @@
-// #76: a conversation's working directory (工作目录) on a built stage tree. The app sends dsh 0.2.2's
+// #76: a conversation's working directory (工作目录) on a built stage tree. The app sends dsh's
 // `session/working-directory/set` right before a new conversation's first `session/prompt` (SessionStore
 // sendPendingWorkingDirectory): the first model request already runs in that folder, the log has the
-// `working-directory/change` record before the turn and dsh's notice (`source.kind: working-directory`,
+// `workspace-root/change` record before the turn and dsh's notice (`source.kind: working-directory`,
 // the chat's 工作目录 line) inside it, and a resumed session keeps the folder.
+// #120: a log written under dsh 0.2.2 records the folder as `working-directory/change`, which dsh 0.3
+// ignores; plugin-guard/working-directory.js carries it over when the conversation is opened.
 //   DSH_STAGE_NM=<WORK_DIR>/stage/node_modules node --test js/test/working-directory-engine.test.mjs
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -132,7 +135,7 @@ test('set before the first prompt: the first request runs there; record before t
   // The system prompt's working-directory context of the first request (messages JSON-encoded twice).
   assert.ok(chats.at(-1).includes(`Current working directory: \\"${blog}\\"`), chats.at(-1).slice(0, 3000))
   const mine = events.filter(e => e.sessionId === sessionId)
-  const change = mine.findIndex(e => e.type === 'working-directory/change')
+  const change = mine.findIndex(e => e.type === 'workspace-root/change')
   const start = mine.findIndex(e => e.type === 'turn/start')
   const notice = mine.findIndex(e => e.type === 'user/message' && e.data?.source?.kind === 'working-directory')
   assert.equal(mine[change]?.data?.cwd, blog, JSON.stringify(mine.map(e => e.type)))
@@ -147,4 +150,46 @@ test('set before the first prompt: the first request runs there; record before t
   // A folder that is not there is refused (the app keeps the old one and says so).
   await assert.rejects(next.sdk.request('session/working-directory/set', { sessionId, path: join(home, 'missing') }))
   await next.stop()
+})
+
+test('a folder chosen under dsh 0.2.2 is carried over once when the conversation is opened', async () => {
+  const sessionId = 'wd-old-1'
+  const old = join(home, 'old-project')
+  mkdirSync(old)
+  const engine = await boot()
+  await engine.sdk.request('session/working-directory/set', { sessionId, path: old })
+  await prompt(engine, sessionId, 'hello')
+  await idle(engine, sessionId)
+  await engine.stop()
+  // The same log as 0.2.2 wrote it: the old event name (its payload was `{ cwd }` as well).
+  const sessions = join(root, 'dsh-home')
+  const file = readdirSync(sessions, { recursive: true }).map(f => join(sessions, f)).find(f => f.endsWith(`/${sessionId}/session.v4.jsonl.zstd`))
+  const read = () => zstdDecompressSync(readFileSync(file)).toString('utf8')
+  const raw = read()
+  const asOld = () => {
+    // dsh wants the header line in a frame of its own.
+    const log = raw.replace('"workspace-root/change"', '"working-directory/change"'), header = log.indexOf('\n') + 1
+    writeFileSync(file, Buffer.concat([zstdCompressSync(log.slice(0, header)), zstdCompressSync(log.slice(header))]))
+    rmSync(join(sessions, 'storages/session_projcache'), { recursive: true, force: true })
+  }
+  assert.equal(raw.split('"workspace-root/change"').length, 2, 'one record')
+  asOld()
+
+  const changes = () => read().split('"workspace-root/change"').length - 1
+  for (const round of ['first open', 'second open']) {
+    const next = await boot()
+    await next.sdk.request('session/resume', { sessionId })
+    assert.deepEqual(await next.sdk.request('session/working-directory/get', { sessionId }), { cwd: old }, round)
+    await next.stop()
+    assert.equal(changes(), 1, `${round}: recorded once`)
+  }
+
+  // The folder is gone: the conversation still opens, in the app's home.
+  asOld()
+  rmSync(old, { recursive: true })
+  const last = await boot()
+  await last.sdk.request('session/resume', { sessionId })
+  assert.deepEqual(await last.sdk.request('session/working-directory/get', { sessionId }), { cwd: home })
+  assert.match(last.stderr, /not carried over/)
+  await last.stop()
 })

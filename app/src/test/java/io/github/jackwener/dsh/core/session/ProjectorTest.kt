@@ -78,6 +78,13 @@ class ProjectorTest {
         assertNull(Projector.conversation(events.take(0), running = false).cwd)
     }
 
+    @Test fun `a folder recorded by dsh 0_2_2 is read, and a later 0_3 record replaces it (#120)`() {
+        val old = ev(0, "working-directory/change", """{"cwd":"/data/home/blog"}""")
+        assertEquals("/data/home/blog", Projector.conversation(listOf(old), running = false).cwd)
+        val moved = ev(1, "workspace-root/change", """{"cwd":"/data/home/site","host":{"id":"local","cwd":"/data/home/site"}}""")
+        assertEquals("/data/home/site", Projector.conversation(listOf(old, moved), running = false).cwd)
+    }
+
     @Test fun `app prompt is not shown as a user message`() {
         val events = listOf(
             ev(0, "turn/start", """{"turn":1}"""),

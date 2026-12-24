@@ -35,7 +35,12 @@ function pluginPkg(name, { rows = ['row-' + name], source, manifest = {}, files 
 }
 
 const HELLO_SRC = toolSource('dsh-hello', 'hello_world', `
-  writeFileSync(process.env.DSH_HOME + '/hello-probe.json', JSON.stringify({ tools: import.meta.resolve('@deepseek-ai/dsh-tools'), tiny: (await import('tiny-dep')).default }))`).replace('export function apply', 'export async function apply')
+  writeFileSync(process.env.DSH_HOME + '/hello-probe.json', JSON.stringify({ tools: import.meta.resolve('@deepseek-ai/dsh-tools'), tiny: (await import('tiny-dep')).default }))
+  // dsh 0.3's second way to offer tools: a registry of the plugin's own, included in the engine's.
+  const { AgentToolRegistry } = await import('@deepseek-ai/dsh-tools/pipeline')
+  const own = new AgentToolRegistry()
+  own.register(defineTool({ name: 'hello_included', description: 'test tool', parameters: {}, output: { schema: { type: 'string' }, render: (_a, r) => r }, execute: async () => 'ok' }))
+  ctx.tools.include(own)`).replace('export function apply', 'export async function apply')
 const CONFIG_SRC = `
 import Schema from '@deepseek-ai/schemastery'
 import { writeFileSync } from 'node:fs'
@@ -173,7 +178,7 @@ test('after a restart: plugins active, tools owned, shared engine instance, noti
   await restart()
   const hello = await plugin('dsh-hello')
   assert.equal(hello.status, 'active', JSON.stringify(hello))
-  assert.deepEqual(hello.tools, ['hello_world'])
+  assert.deepEqual([...hello.tools].sort(), ['hello_included', 'hello_world'])
   const probe = JSON.parse(readFileSync(join(dsh(), 'hello-probe.json'), 'utf8'))
   assert.ok(probe.tools.includes('/engine-a/node_modules/@deepseek-ai/dsh-tools/'), probe.tools)
   assert.equal(probe.tiny, 'tiny')

@@ -6,6 +6,8 @@
 //     `data.id` is the returned messageId;
 //   - without `mode` (dsh's followup) the message still waits for a turn of its own;
 //   - a steer that arrives during a model request that then fails runs as a turn of its own right away;
+//   - a turn that fails before its first step (dsh 0.3 returns its prompt to the queue) is not retried by
+//     itself, however often: the prompt waits for the next one;
 //   - steering an idle session starts a turn (`delivery: 'turn'`); an unknown mode is refused;
 //   - engine killed with a steer still unclaimed: after `session/resume` the next prompt does not run it.
 //   DSH_STAGE_NM=<WORK_DIR>/stage/node_modules node --test js/test/steer.test.mjs
@@ -13,9 +15,9 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const AGENT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -260,6 +262,26 @@ test('a steer left unclaimed by a failed turn runs as a turn of its own', async 
   const users = evs.filter(e => e.type === 'user/message' && e.data.source?.kind === 'user')
   assert.equal(users.at(-1).data.id, r.messageId)
   assert.ok(reqs(id).at(-1).includes('STEERFAIL'))
+})
+
+test('a turn that fails before its first step is not repeated by the wake-up after an error', async () => {
+  const id = 'nostep'
+  const sessionId = `st-${id}-${Date.now()}`
+  const dirs = homeDirs('nostep')
+  // A plugin that refuses every step while it is being prepared.
+  const plugin = join(root, 'refuse.mjs')
+  writeFileSync(plugin, "export const name = 'refuse'\nexport const apply = ctx => ctx.on('agent/pre-step', () => { throw new Error('refused (test)') })\n")
+  appendFileSync(join(dirs[0], 'android/app-layer.patch.yml'), `- insert:\n    - id: refuse\n      name: ${JSON.stringify(pathToFileURL(plugin).href)}\n`)
+  const e = startEngine(...dirs)
+  await ready(e, dirs[1])
+  await e.sdk.request('session/prompt', text(sessionId, `[case:${id}] 你好`))
+  const ends = () => of(sessionId).filter(x => x.type === 'turn/end')
+  await until((async () => { while (ends().length < 1) await sleep(50) })())
+  await sleep(1500)
+  assert.deepEqual(ends().map(x => x.data.reason.kind), ['error'])
+  assert.match(JSON.stringify(ends()[0].data.reason), /refused \(test\)/)
+  assert.equal(of(sessionId).filter(x => x.type === 'step/start').length, 0)
+  assert.equal(reqs(id).length, 0)
 })
 
 test('steering an idle session starts a turn; an unknown mode is refused', async () => {
