@@ -209,14 +209,14 @@ fun DrawerRail(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Whale(width = 24.dp)
-        IconBtn(R.drawable.dsw_new_chat_outline, onNew, size = 36.dp, iconSize = 16.dp,
+        IconBtn(R.drawable.dsw_new_chat_outline, onNew, size = 40.dp, iconSize = 18.dp,
             contentDescription = stringResource(R.string.new_session))
-        IconBtn(R.drawable.dsw_flat_list_outline, onSessions, size = 36.dp, iconSize = 16.dp,
+        IconBtn(R.drawable.dsw_flat_list_outline, onSessions, size = 40.dp, iconSize = 18.dp,
             contentDescription = stringResource(R.string.sessions))
-        IconBtn(R.drawable.dsw_clock_outline, onAutomation, size = 36.dp, iconSize = 16.dp,
+        IconBtn(R.drawable.dsw_clock_outline, onAutomation, size = 40.dp, iconSize = 18.dp,
             contentDescription = stringResource(R.string.automation))
         Spacer(Modifier.weight(1f))
-        IconBtn(R.drawable.dsw_sliders_two_outline, onSettings, size = 36.dp, iconSize = 16.dp,
+        IconBtn(R.drawable.dsw_sliders_two_outline, onSettings, size = 40.dp, iconSize = 18.dp,
             contentDescription = stringResource(R.string.settings))
     }
 }

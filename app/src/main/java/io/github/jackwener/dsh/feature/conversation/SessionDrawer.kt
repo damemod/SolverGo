@@ -116,7 +116,10 @@ fun SessionDrawer(
         }
         workspace()
         PanelEntry(R.drawable.dsw_clock_outline, stringResource(R.string.automation), onAutomation)
-        PanelEntry(R.drawable.dsw_shield_outline, stringResource(R.string.drawer_permissions)) { onSettings("Phone") }
+        PanelEntry(R.drawable.dsw_perm_workspace_write, stringResource(R.string.drawer_permissions)) { onSettings("Phone") }
+        // Global privacy settings belong in the drawer; per-session approval records, grants and the
+        // trajectory stay one tap away inside the conversation (top-bar security menu / view toggle).
+        PanelEntry(R.drawable.dsw_perm_auto_review, stringResource(R.string.set_privacy)) { onSettings("Privacy") }
         if (panels.isNotEmpty()) {
             Text(stringResource(R.string.drawer_panels), Modifier.padding(start = 8.dp, top = 10.dp, bottom = 2.dp), style = DshType.xs13m, color = c.labelTertiary)
             panels.forEach { p -> PanelEntry(PanelIcons.of(p.icon), p.displayTitle) { onPanel(p.id) } }

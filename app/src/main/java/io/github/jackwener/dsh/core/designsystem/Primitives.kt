@@ -141,7 +141,7 @@ fun IconBtn(
 
 enum class BtnVariant { Primary, Outline, Ghost, Danger, Info }
 enum class BtnSize(val height: Dp, val hPad: Dp, val style: TextStyle, val shape: Shape) {
-    Sm(32.dp, 12.dp, DshType.xxs12m, Radius.sm), Md(38.dp, 14.dp, DshType.s14, Radius.md), Lg(44.dp, 16.dp, DshType.s14m, Radius.lg)
+    Sm(36.dp, 14.dp, DshType.xs13m, Radius.sm), Md(42.dp, 16.dp, DshType.s14, Radius.md), Lg(48.dp, 18.dp, DshType.s14m, Radius.lg)
 }
 
 @Composable
@@ -340,7 +340,7 @@ fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
     val c = Dsh.colors
     Text(text, Modifier.clip(CircleShape).background(if (selected) c.buttonPrimaryDimmed else Color.Transparent)
         .border(Hairline, if (selected) Color.Transparent else c.borderL2, CircleShape)
-        .pressable(onClick, CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
+        .pressable(onClick, CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
         style = DshType.xs13m, color = if (selected) c.labelPrimary else c.labelSecondary)
 }
 

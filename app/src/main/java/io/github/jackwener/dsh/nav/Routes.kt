@@ -3,6 +3,8 @@ package io.github.jackwener.dsh.nav
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph
 import androidx.navigation.toRoute
 import io.github.jackwener.dsh.feature.settings.SettingsSection
 import kotlinx.serialization.Serializable
@@ -12,8 +14,9 @@ import kotlinx.serialization.Serializable
  * navigation"). Home is the fixed start destination; every full-screen page (own title + back
  * arrow) is a type-safe route; a page opens its sub-pages with a plain navigate, and its toolbar
  * arrow is the same popBackStack system / predictive Back does. Links from outside the page tree
- * (intents, the drawer, error rows, the sign-in dialog) go through [openSettings], which builds
- * the same stack navigating there by hand would have: home → 设置 → section.
+ * (intents, the drawer, error rows, the sign-in dialog) go through [openSettings], which keeps the
+ * origin in the back stack: a conversation link opens the section directly over home, while a link
+ * opened from inside settings returns to settings.
  */
 
 /** A page of the app (a NavHost destination); feature screens get `open: (Route) -> Unit` to go one level deeper. */
@@ -79,9 +82,11 @@ fun NavController.onboardingOnStack() = has { it.destination.hasRoute(Onboarding
 
 /**
  * Opens 设置 at [section] from anywhere (EXTRA_SECTION intents, share → 扩展, the drawer, error
- * rows, the sign-in dialog) with the stack manual navigation builds: home → 设置 → section. Whatever
- * was above home is replaced (so no stale section survives a new link); already there, nothing
- * changes. false during onboarding (home is not on the stack yet): the link is ignored, as before.
+ * rows, the sign-in dialog). Entry-aware: from a settings page the target is pushed on the settings
+ * stack so Back returns to settings; from the conversation a section lands directly over home so
+ * one Back returns to the conversation (the blank/unknown link shows the settings index over home).
+ * Whatever was above home outside settings is replaced (no stale section survives a link); already
+ * there, nothing changes. false during onboarding (home is not on the stack yet), as before.
  */
 fun NavController.openSettings(section: String?): Boolean {
     if (!homeOnStack()) return false
@@ -92,9 +97,18 @@ fun NavController.openSettings(section: String?): Boolean {
         else -> top?.destination?.hasRoute(SettingsRoute::class) == true
     }
     if (here) return true
+    // Stay inside settings when the link was opened from a settings page: push the target so Back
+    // returns to the exact settings page the user came from.
+    val pages = currentBackStack.value.filter { it.destination !is NavGraph }
+    val below = pages.getOrNull(pages.size - 2)
+    val onIndex = top?.destination?.hasRoute(SettingsRoute::class) == true
+    val inSettings = onIndex || below?.destination?.hierarchy?.any { it.hasRoute(SettingsGraph::class) } == true
+    if (inSettings) {
+        navigate(target)
+        return true
+    }
     popBackStack(HomeRoute, inclusive = false)
-    navigate(SettingsRoute)
-    if (target != SettingsRoute) navigate(target)
+    navigate(target)
     return true
 }
 

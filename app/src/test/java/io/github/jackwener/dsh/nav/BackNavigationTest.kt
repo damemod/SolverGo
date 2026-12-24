@@ -108,38 +108,61 @@ class BackNavigationTest {
         nav.navigate(ProviderRoute())
         val provider = nav.currentBackStackEntry!!
         nav.up(provider)
-        assertEquals(settings + section(SettingsSection.Model), pages())
+        assertEquals(home + section(SettingsSection.Model), pages())
         // A late 完成 / LaunchedEffect from the page that is already gone must not pop another level.
         nav.up(provider)
-        assertEquals(settings + section(SettingsSection.Model), pages())
+        assertEquals(home + section(SettingsSection.Model), pages())
     }
 
-    @Test fun settingsLinksBuildTheParentStack() {
+    @Test fun settingsLinksOpenTheSectionDirectlyOverHome() {
         for (s in SettingsSection.entries) {
             nav.toHome()
             assertTrue(nav.openSettings(s.name))
-            assertEquals(settings + section(s), pages())
-            assertTrue(back()); assertEquals(settings, pages())
+            assertEquals(home + section(s), pages())
+            // One Back returns to the conversation; a normal browse through the index still backs to the index.
             assertTrue(back()); assertEquals(home, pages())
         }
         nav.openSettings(null); assertEquals(settings, pages())
+        assertTrue(back()); assertEquals(home, pages())
         nav.toHome(); nav.openSettings(""); assertEquals(settings, pages())
-        nav.toHome(); nav.openSettings("WebSearch"); assertEquals(settings + section(SettingsSection.Agent), pages())
-        nav.toHome(); nav.openSettings("phone"); assertEquals(settings + section(SettingsSection.Phone), pages())
+        nav.toHome(); nav.openSettings("WebSearch"); assertEquals(home + section(SettingsSection.Agent), pages())
+        nav.toHome(); nav.openSettings("phone"); assertEquals(home + section(SettingsSection.Phone), pages())
+    }
+
+    @Test fun settingsLinksFromInsideSettingsReturnToSettings() {
+        // From the index: section is pushed inside settings and Back returns to the index.
+        nav.toHome(); nav.navigate(SettingsRoute)
+        assertTrue(nav.openSettings("Account"))
+        assertEquals(settings + section(SettingsSection.Account), pages())
+        // From another settings page: Back returns to that page, not to the conversation.
+        assertTrue(nav.openSettings("Model"))
+        assertEquals(settings + section(SettingsSection.Account) + section(SettingsSection.Model), pages())
+        assertTrue(back()); assertEquals(settings + section(SettingsSection.Account), pages())
+        assertTrue(back()); assertEquals(settings, pages())
+        assertTrue(back()); assertEquals(home, pages())
+        // A normal index tap still backs to the index (home → settings → section).
+        nav.navigate(SettingsRoute); nav.navigate(section(SettingsSection.Phone))
+        assertEquals(settings + section(SettingsSection.Phone), pages())
+        assertTrue(back()); assertEquals(settings, pages())
     }
 
     @Test fun aNewLinkReplacesWhateverIsOpenNeverAStaleSection() {
         nav.openSettings("Extensions"); nav.navigate(PluginRoute("a")); nav.navigate(PlatformWebRoute)
+        // Opened from inside settings: the target is pushed and Back returns to the previous settings page.
         nav.openSettings("Phone")
-        assertEquals(settings + section(SettingsSection.Phone), pages())
-        nav.openSettings("About")
-        assertEquals(settings + section(SettingsSection.About), pages())
+        assertEquals(home + section(SettingsSection.Extensions) + PluginRoute("a") + PlatformWebRoute + section(SettingsSection.Phone), pages())
+        // A link from the conversation replaces whatever settings pages are open.
+        nav.toHome(); nav.openSettings("Phone")
+        assertEquals(home + section(SettingsSection.Phone), pages())
+        nav.toHome(); nav.openSettings("About")
+        assertEquals(home + section(SettingsSection.About), pages())
         // Already there (e.g. a share while 扩展 is open): the page stays as it is.
+        nav.toHome()
         nav.openSettings("Extensions")
         val entry = nav.currentBackStackEntry!!.id
         nav.openSettings("Extensions")
         assertEquals(entry, nav.currentBackStackEntry!!.id)
-        assertEquals(settings + section(SettingsSection.Extensions), pages())
+        assertEquals(home + section(SettingsSection.Extensions), pages())
     }
 
     @Test fun onboardingIsTheRootUntilDoneAndIgnoresSettingsLinks() {
@@ -164,7 +187,7 @@ class BackNavigationTest {
         assertTrue(back()); assertEquals(home, pages())
 
         nav.startOnboarding(); nav.finishOnboarding(SectionRoute(SettingsSection.Model))
-        assertEquals(settings + section(SettingsSection.Model), pages())
+        assertEquals(home + section(SettingsSection.Model), pages())
 
         nav.toHome(); nav.startOnboarding(); nav.finishOnboarding()
         assertEquals(home, pages())
@@ -174,10 +197,10 @@ class BackNavigationTest {
         // New provider: picker → editor; 完成 / 取消 return to 模型服务, not the picker.
         nav.openSettings("Model"); nav.navigate(ProviderRoute()); nav.navigate(ProviderRoute(preset = "openrouter"))
         nav.toSection()
-        assertEquals(settings + section(SettingsSection.Model), pages())
+        assertEquals(home + section(SettingsSection.Model), pages())
         // 复制 replaces the mode page.
         nav.openSettings("Modes"); nav.navigate(ModeRoute("a")); nav.replaceMode("b")
-        assertEquals(settings + section(SettingsSection.Modes) + ModeRoute("b"), pages())
+        assertEquals(home + section(SettingsSection.Modes) + ModeRoute("b"), pages())
         // A rule's session / 新建: back to the conversation.
         nav.toHome(); nav.navigate(AutomationRoute); nav.navigate(RuleRoute("1")); nav.toHome()
         assertEquals(home, pages())
@@ -186,7 +209,7 @@ class BackNavigationTest {
     @Test fun platformPageSitsOnTopOfTheCurrentPage() {
         nav.openSettings("Account"); nav.navigate(PlatformWebRoute) { launchSingleTop = true }
         nav.navigate(PlatformWebRoute) { launchSingleTop = true }
-        assertEquals(settings + section(SettingsSection.Account) + PlatformWebRoute, pages())
-        assertTrue(back()); assertEquals(settings + section(SettingsSection.Account), pages())
+        assertEquals(home + section(SettingsSection.Account) + PlatformWebRoute, pages())
+        assertTrue(back()); assertEquals(home + section(SettingsSection.Account), pages())
     }
 }
