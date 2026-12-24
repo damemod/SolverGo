@@ -80,8 +80,6 @@
     <string name="camera_unavailable">没有可用的相机应用</string>
     <string name="cmd_permission">权限</string>
     <string name="cmd_permission_desc">切换权限预设（审批策略）</string>
-    <string name="cmd_model">模型</string>
-    <string name="cmd_model_desc">选择模型与推理等级</string>
     <string name="cmd_trajectory_desc">查看本会话的执行轨迹</string>
     <string name="attached_file">[附件已保存到 %1$s]</string>
     <string name="model">模型</string>

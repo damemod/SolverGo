@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.provider.ModelSearch
+import io.github.jackwener.dsh.core.provider.ModelSources
 import io.github.jackwener.dsh.core.data.Effort
 import io.github.jackwener.dsh.core.designsystem.BtnSize
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
@@ -54,6 +55,7 @@ import io.github.jackwener.dsh.core.designsystem.FilterPill
 import io.github.jackwener.dsh.core.designsystem.Fmt
 import io.github.jackwener.dsh.core.designsystem.IconBtn
 import io.github.jackwener.dsh.core.designsystem.Radius
+import io.github.jackwener.dsh.core.designsystem.ModelSourceTabs
 import io.github.jackwener.dsh.core.designsystem.Segmented
 import io.github.jackwener.dsh.core.designsystem.SettingsCard
 import io.github.jackwener.dsh.core.designsystem.SettingsGroupTitle
@@ -167,41 +169,34 @@ fun DefaultModelCard(vm: SettingsViewModel) {
     val c = Dsh.colors
     val s by vm.settings.collectAsStateWithLifecycle()
     val choice = s.choice
+    val sources = ModelSources.build(s.providers, s.engineCatalog.providers, choice)
+    var activeSource by remember { mutableStateOf(ModelSources.sourceIdOf(choice)) }
+    val active = sources.firstOrNull { it.id == activeSource } ?: sources.first()
     SettingsGroupTitle(stringResource(R.string.set_default_model))
-    val enabled = s.providers.filter { it.enabled }
-    val engineProviders = s.engineCatalog.providers.filter { p ->
-        s.providers.none { it.id == p.id } && p.id !in io.github.jackwener.dsh.core.engine.EngineManager.DEEPSEEK_ROUTES && p.models.isNotEmpty()
-    }
-    // A long list gets a search field (model id, display name, provider); the selected model stays listed.
-    val searchable = ModelSearch.shown(DEEPSEEK_MODELS.size + enabled.sumOf { it.models.size } + engineProviders.sumOf { it.models.size })
+    ModelSourceTabs(sources.map { it.id to it.label }, active.id, onSelect = { activeSource = it })
+    val searchable = ModelSearch.shown(active.models.size)
     var query by remember { mutableStateOf("") }
     val q = if (searchable) query else ""
     if (searchable) DInput(query, { query = it }, Modifier.padding(bottom = 8.dp), placeholder = stringResource(R.string.search_models), minHeight = 36.dp)
     SettingsCard {
-        val deepseek = DEEPSEEK_MODELS.filter { (id, label) -> ModelSearch.matches(q, id, label, "DeepSeek") || (choice.isDeepSeek && choice.model == id) }
-        deepseek.forEachIndexed { i, (id, label) ->
-            SettingsRow(label, stringResource(if (id == "deepseek-flash") R.string.model_flash_desc else R.string.model_pro_desc),
-                onClick = { vm.setModel("", id) }, divider = i > 0,
-                trailing = { if (choice.isDeepSeek && choice.model == id) DIcon(R.drawable.dsw_check_outline, size = 16.dp, tint = c.labelPrimary) })
-        }
         val check by vm.modelCheck.collectAsStateWithLifecycle()
-        enabled.forEach { p ->
-            p.models.filter { m -> ModelSearch.matches(q, m, p.name) || (choice.provider?.id == p.id && choice.model == m) }.forEach { m ->
-                val mine = check?.takeIf { it.provider == p.id && it.model == m }
-                // Picking an untested model tests it first (ModelVerify.kt); a verified one switches at once.
-                SettingsRow(m, p.name, onClick = { vm.checkModel(p, m, select = true) },
-                    trailing = {
-                        if (mine?.busy == true) Spinner(14.dp)
-                        else if (choice.provider?.id == p.id && choice.model == m) DIcon(R.drawable.dsw_check_outline, size = 16.dp, tint = c.labelPrimary)
-                    })
-                mine?.message?.let { CheckMessage(it, mine.ok) }
-            }
-        }
-        engineProviders.forEach { p ->
-            p.models.filter { m -> ModelSearch.matches(q, m.id, m.label, p.label) || (choice.engine?.id == p.id && choice.model == m.id) }.forEach { m ->
-                SettingsRow(m.label, p.label, onClick = { vm.setModel(p.id, m.id) },
-                    trailing = { if (choice.engine?.id == p.id && choice.model == m.id) DIcon(R.drawable.dsw_check_outline, size = 16.dp, tint = c.labelPrimary) })
-            }
+        val visible = active.models.filter { m -> ModelSearch.matches(q, m.id, m.label, m.description) }
+        visible.forEachIndexed { i, m ->
+            val selected = m.isDeepSeek == choice.isDeepSeek && m.isEngine == (choice.engine != null) &&
+                m.routeProvider == choice.routeProvider && m.id == choice.model
+            val desc = if (m.isDeepSeek)
+                stringResource(if (m.id == "deepseek-flash") R.string.model_flash_desc else R.string.model_pro_desc)
+            else active.label
+            val mine = check?.takeIf { it.provider == m.providerId && it.model == m.id }
+            SettingsRow(m.label, desc, onClick = {
+                val p = m.providerId?.let { id -> s.providers.firstOrNull { it.id == id } }
+                if (p != null && p.enabled) vm.checkModel(p, m.id, select = true)
+                else vm.setModel(m.routeProvider, m.id)
+            }, divider = i > 0, trailing = {
+                if (mine?.busy == true) Spinner(14.dp)
+                else if (selected) DIcon(R.drawable.dsw_check_outline, size = 16.dp, tint = c.labelPrimary)
+            })
+            mine?.message?.let { CheckMessage(it, mine.ok) }
         }
         if (choice.isDeepSeek) SettingsRow(stringResource(R.string.effort), stringResource(R.string.effort_desc), stacked = true) {
             Segmented(Effort.entries.map { it.label }, s.effort.ordinal, { vm.setEffort(Effort.entries[it]) })

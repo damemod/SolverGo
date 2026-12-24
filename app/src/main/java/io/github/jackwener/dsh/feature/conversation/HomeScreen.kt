@@ -20,12 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
@@ -33,7 +28,6 @@ import androidx.compose.runtime.getValue
 import io.github.jackwener.dsh.core.designsystem.LocalReducedMotion
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,7 +55,6 @@ import io.github.jackwener.dsh.core.designsystem.Whale
 import io.github.jackwener.dsh.core.session.Conversation
 import io.github.jackwener.dsh.core.session.SessionLive
 import io.github.jackwener.dsh.feature.trajectory.TrajectoryView
-import kotlinx.coroutines.launch
 
 /**
  * The single home screen: the conversation, with the dsh sidebar as a modal drawer and a
@@ -69,15 +62,14 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: () -> Unit, onPanel: (String) -> Unit = {}) {
-    val c = Dsh.colors
-    val drawer = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
+    var drawerStop by remember { mutableStateOf(DrawerStop.Edge) }
+    val closeDrawer = { drawerStop = DrawerStop.Edge }
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val searchHits by vm.searchHits.collectAsStateWithLifecycle()
     val status by vm.rowStatus.collectAsStateWithLifecycle()
     val currentId by vm.currentId.collectAsStateWithLifecycle()
     // Transient layers close before Back leaves home (BackHandlerAllowlistTest): the open drawer.
-    BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
+    BackHandler(drawerStop != DrawerStop.Edge) { closeDrawer() }
     // Back in front with a conversation open (e.g. from the launcher after a background run): it is seen now.
     LifecycleResumeEffect(currentId) { vm.markSeen(); onPauseOrDispose {} }
     // Leaving the app: the floating ball / quick panel continues this conversation (#83); a new empty one is nothing to continue.
@@ -85,35 +77,42 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
         io.github.jackwener.dsh.core.session.PanelSession.leftApp(context, vm.id.takeIf { !vm.conversation.value.isEmpty })
     }
-    ModalNavigationDrawer(
-        drawerState = drawer,
-        scrimColor = c.scrim,
-        drawerContent = {
-            ModalDrawerSheet(Modifier.width(300.dp), drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp),
-                drawerContainerColor = c.sidebar, drawerTonalElevation = 0.dp, windowInsets = androidx.compose.foundation.layout.WindowInsets(0)) {
-                SessionDrawer(
-                    sessions, status, currentId,
-                    onNew = { vm.newSession(null); scope.launch { drawer.close() } },
-                    onOpen = { id, seq -> if (seq != null) vm.openHit(id, seq) else vm.open(id); scope.launch { drawer.close() } },
-                    onAutomation = { scope.launch { drawer.close() }; onAutomation() },
-                    panels = vm.panelPages.collectAsStateWithLifecycle().value,
-                    onPanel = { id -> scope.launch { drawer.close() }; onPanel(id) },
-                    onSettings = { section -> scope.launch { drawer.close() }; onSettings(section) },
-                    onClose = { scope.launch { drawer.close() } },
-                    onRename = vm::rename, onPin = vm::pin, onMute = vm::mute, onArchive = vm::archive, onDelete = vm::delete,
-                    searchHits = searchHits, onSearchQuery = vm::onSearchQuery,
-                    workspace = {
-                        val ws by vm.workspace.collectAsStateWithLifecycle()
-                        val hosts by vm.hosts.collectAsStateWithLifecycle()
-                        val states by vm.remoteStates.collectAsStateWithLifecycle()
-                        WorkspaceSwitcher(ws, hosts, states, onSelect = { vm.setWorkspace(it) },
-                            onManage = { scope.launch { drawer.close() }; onSettings("Remote") })
-                    },
-                )
-            }
+    ProgressiveDrawer(
+        stop = drawerStop,
+        onStopChange = { drawerStop = it },
+        drawerContent = { onClose ->
+            SessionDrawer(
+                sessions, status, currentId,
+                onNew = { vm.newSession(null); onClose() },
+                onOpen = { id, seq -> if (seq != null) vm.openHit(id, seq) else vm.open(id); onClose() },
+                onAutomation = { onClose(); onAutomation() },
+                panels = vm.panelPages.collectAsStateWithLifecycle().value,
+                onPanel = { id -> onClose(); onPanel(id) },
+                onSettings = { section -> onClose(); onSettings(section) },
+                onClose = onClose,
+                onRename = vm::rename, onPin = vm::pin, onMute = vm::mute, onArchive = vm::archive, onDelete = vm::delete,
+                searchHits = searchHits, onSearchQuery = vm::onSearchQuery,
+                workspace = {
+                    val ws by vm.workspace.collectAsStateWithLifecycle()
+                    val hosts by vm.hosts.collectAsStateWithLifecycle()
+                    val states by vm.remoteStates.collectAsStateWithLifecycle()
+                    WorkspaceSwitcher(ws, hosts, states, onSelect = { vm.setWorkspace(it) },
+                        onManage = { onClose(); onSettings("Remote") })
+                },
+            )
+        },
+        railContent = { onExpand ->
+            DrawerRail(
+                onNew = { vm.newSession(null); closeDrawer() },
+                onSessions = onExpand,
+                onAutomation = { closeDrawer(); onAutomation() },
+                onSettings = { closeDrawer(); onSettings("Phone") },
+                onSearch = onExpand,
+                onExpand = onExpand,
+            )
         },
     ) {
-        ConversationPane(vm, onMenu = { scope.launch { drawer.open() } }, onSettings = onSettings, onAutomation = onAutomation)
+        ConversationPane(vm, onMenu = { drawerStop = DrawerStop.Full }, onSettings = onSettings, onAutomation = onAutomation)
     }
 }
 

@@ -81,6 +81,7 @@ import io.github.jackwener.dsh.core.provider.DEEPSEEK_MODELS
 import io.github.jackwener.dsh.core.provider.EngineCatalog
 import io.github.jackwener.dsh.core.provider.ModelChoice
 import io.github.jackwener.dsh.core.provider.ModelSearch
+import io.github.jackwener.dsh.core.provider.ModelSources
 import io.github.jackwener.dsh.core.session.TodoDockMode
 import io.github.jackwener.dsh.core.session.todoDockMode
 import io.github.jackwener.dsh.core.provider.ModelReasoning
@@ -96,6 +97,7 @@ import io.github.jackwener.dsh.core.designsystem.Fmt
 import io.github.jackwener.dsh.core.designsystem.Hairline
 import io.github.jackwener.dsh.core.designsystem.IconBtn
 import io.github.jackwener.dsh.core.designsystem.MenuDivider
+import io.github.jackwener.dsh.core.designsystem.ModelSourceTabs
 import io.github.jackwener.dsh.core.designsystem.MenuItem
 import io.github.jackwener.dsh.core.designsystem.MenuSectionTitle
 import io.github.jackwener.dsh.core.designsystem.Radius
@@ -321,6 +323,7 @@ fun Composer(
     var presetOpen by remember { mutableStateOf(false) }
     var modelOpen by remember { mutableStateOf(false) }
     var modelQuery by remember { mutableStateOf("") }
+    var modelSource by remember(modelOpen) { mutableStateOf(ModelSources.sourceIdOf(model)) }
     androidx.compose.runtime.LaunchedEffect(modelOpen) { if (!modelOpen) modelQuery = "" }
     // A plugin's catalog changes from day to day: the list is the engine's, fetched again each time it opens.
     androidx.compose.runtime.LaunchedEffect(modelOpen) { if (modelOpen) onRefreshModels() }
@@ -377,7 +380,6 @@ fun Composer(
             add(ComposerCommand("permission", stringResource(R.string.cmd_permission), R.drawable.dsw_shield_outline, stringResource(R.string.cmd_permission_desc)) { presetOpen = true })
             if (mode != null) add(ComposerCommand("mode", stringResource(R.string.mode_menu_title), ModeUi.icon(mode),
                 if (modeLocked) stringResource(R.string.mode_locked) else stringResource(R.string.mode_menu_hint)) { modeOpen = true })
-            if (remoteLabel == null) add(ComposerCommand("model", stringResource(R.string.cmd_model), R.drawable.dsw_data_outline, stringResource(R.string.cmd_model_desc)) { modelOpen = true })
         }
         actions.onNewSession?.let { add(ComposerCommand("new", stringResource(R.string.new_session), R.drawable.dsw_new_chat_outline, run = it)) }
         actions.onTrajectory?.let { add(ComposerCommand("trajectory", stringResource(R.string.view_trajectory), R.drawable.dsw_inspect_outline, stringResource(R.string.cmd_trajectory_desc), run = it)) }
@@ -546,18 +548,14 @@ fun Composer(
                 val navBottomDp = if (fallback) with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value } else 0f
                 val menuMaxHeight = ModelPickerMetrics.menuMaxHeightDp(windowHeightDp, imeBottomDp, navBottomDp).dp
                 DMenu(modelOpen, { modelOpen = false }, maxHeight = menuMaxHeight) {
-                    val listed = providers.filter { it.enabled && it.models.isNotEmpty() }
-                    // A long list (many third-party models) gets a search field: model id, display name or provider.
-                    val searchable = ModelSearch.shown(Models.size + listed.sumOf { it.models.size } + engineProviders.sumOf { it.models.size })
+                    val sources = ModelSources.build(providers, engineProviders, model)
+                    val active = sources.firstOrNull { it.id == modelSource } ?: sources.first()
+                    val searchable = ModelSearch.shown(sources.sumOf { it.models.size })
                     if (searchable) DInput(modelQuery, { modelQuery = it }, Modifier.padding(horizontal = 8.dp, vertical = 4.dp).width(232.dp),
                         placeholder = stringResource(R.string.search_models), minHeight = 34.dp)
                     val q = if (searchable) modelQuery else ""
-                    val deepseek = Models.filter { (id, label) -> ModelSearch.matches(q, id, label, "DeepSeek") }
-                    val shown = listed.map { p -> p to p.models.filter { m -> ModelSearch.matches(q, m, p.name) } }.filter { it.second.isNotEmpty() }
-                    // The engine's directory (a plugin's adapters), after the app's own providers: never hand-maintained
-                    // here, and one of these is selected when the conversation runs on a model only the engine lists.
-                    val fromEngine = engineProviders.map { p -> p to p.models.filter { m -> ModelSearch.matches(q, m.id, m.label, p.label) } }
-                        .filter { it.second.isNotEmpty() }
+                    ModelSourceTabs(sources.map { it.id to it.label }, active.id, onSelect = { modelSource = it })
+                    val visible = active.models.filter { m -> ModelSearch.matches(q, m.id, m.label, m.description, active.label) }
                     // DropdownMenu already wraps its content Column in a verticalScroll; nesting an
                     // unconstrained scroll inside it would fight over drags. Constrain the content to the
                     // popup's cap and keep a single scrolling region for the list, so the outer scroll has
@@ -567,25 +565,13 @@ fun Composer(
                         Modifier.heightIn(max = ModelPickerMetrics.listMaxHeightDp(menuMaxHeight.value, searchable).dp)
                             .verticalScroll(rememberScrollState()),
                     ) {
-                        if (deepseek.isNotEmpty()) MenuSectionTitle("DeepSeek")
-                        deepseek.forEach { (id, label) -> MenuItem(label, { modelOpen = false; onModel("", id) }, R.drawable.dsw_data_outline, selected = model.isDeepSeek && id == model.model) }
-                        var any = deepseek.isNotEmpty()
-                        shown.forEachIndexed { i, (p, models) ->
-                            if (any || i > 0) MenuDivider()
-                            MenuSectionTitle(p.name)
-                            models.forEach { m -> MenuItem(m, { modelOpen = false; onModel(p.id, m) }, R.drawable.dsw_data_outline, selected = model.provider?.id == p.id && model.model == m) }
-                            any = true
+                        visible.forEach { m ->
+                            MenuItem(m.label, { modelOpen = false; onModel(m.routeProvider, m.id) },
+                                R.drawable.dsw_data_outline, m.description,
+                                selected = m.isDeepSeek == model.isDeepSeek && m.isEngine == (model.engine != null) &&
+                                    m.routeProvider == model.routeProvider && m.id == model.model)
                         }
-                        fromEngine.forEachIndexed { i, (p, models) ->
-                            if (any || i > 0) MenuDivider()
-                            MenuSectionTitle(p.label)
-                            models.forEach { m ->
-                                MenuItem(m.label, { modelOpen = false; onModel(p.id, m.id) }, R.drawable.dsw_data_outline, m.description,
-                                    selected = model.engine?.id == p.id && model.model == m.id)
-                            }
-                            any = true
-                        }
-                        if (!any) MenuItem(stringResource(R.string.search_models_none), {}, enabled = false)
+                        if (visible.isEmpty()) MenuItem(stringResource(R.string.search_models_none), {}, enabled = false)
                         if (model.isDeepSeek) {
                             MenuDivider()
                             MenuSectionTitle(stringResource(R.string.effort))

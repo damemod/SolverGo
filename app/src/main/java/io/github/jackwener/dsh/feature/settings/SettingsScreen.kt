@@ -69,6 +69,7 @@ import io.github.jackwener.dsh.core.designsystem.DMenu
 import io.github.jackwener.dsh.core.designsystem.DIcon
 import io.github.jackwener.dsh.core.designsystem.DInput
 import io.github.jackwener.dsh.core.designsystem.MenuItem
+import io.github.jackwener.dsh.core.designsystem.ModelSourceTabs
 import io.github.jackwener.dsh.core.designsystem.DSwitch
 import io.github.jackwener.dsh.core.designsystem.DTopBar
 import io.github.jackwener.dsh.core.designsystem.DotKind
@@ -87,6 +88,7 @@ import io.github.jackwener.dsh.core.designsystem.Tone
 import io.github.jackwener.dsh.core.engine.EngineState
 import io.github.jackwener.dsh.core.model.PermissionPreset
 import io.github.jackwener.dsh.core.provider.DEEPSEEK_MODELS
+import io.github.jackwener.dsh.core.provider.ModelSources
 import io.github.jackwener.dsh.core.provider.ReasoningLevels
 import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.feature.conversation.PresetUi
@@ -738,24 +740,19 @@ private fun PrivacySection(onOpenApp: (String) -> Unit, onAppNotes: () -> Unit,
                 SettingsRow(stringResource(R.string.quarantine_model), qLabel, divider = true, onClick = { modelMenu = true },
                     trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
                 DMenu(modelMenu, { modelMenu = false }) {
+                    val sources = io.github.jackwener.dsh.core.provider.ModelSources.build(s.providers, s.engineCatalog.providers)
+                    var qSource by remember(modelMenu) {
+                        mutableStateOf(if (qProvider == null || qProvider.isEmpty()) io.github.jackwener.dsh.core.provider.ModelSources.DEEPSEEK else qProvider)
+                    }
+                    val active = sources.firstOrNull { it.id == qSource } ?: sources.first()
                     MenuItem(stringResource(R.string.quarantine_model_default), { modelMenu = false; vm.setQuarantineModel(null, null) },
                         selected = qProvider == null)
-                    DEEPSEEK_MODELS.forEach { (id, label) ->
-                        MenuItem(label, { modelMenu = false; vm.setQuarantineModel("", id) }, selected = qProvider == "" && qModel == id)
-                    }
-                    s.providers.filter { it.enabled }.forEach { p ->
-                        p.models.forEach { m ->
-                            MenuItem("$m · ${p.name}", { modelMenu = false; vm.setQuarantineModel(p.id, m) },
-                                selected = qProvider == p.id && qModel == m)
-                        }
-                    }
-                    s.engineCatalog.providers.filter { p ->
-                        s.providers.none { it.id == p.id } && p.id !in io.github.jackwener.dsh.core.engine.EngineManager.DEEPSEEK_ROUTES && p.models.isNotEmpty()
-                    }.forEach { p ->
-                        p.models.forEach { m ->
-                            MenuItem("${m.label} · ${p.label}", { modelMenu = false; vm.setQuarantineModel(p.id, m.id) },
-                                selected = qProvider == p.id && qModel == m.id)
-                        }
+                    ModelSourceTabs(sources.map { it.id to it.label }, active.id, onSelect = { qSource = it })
+                    active.models.forEach { m ->
+                        MenuItem(m.label, { modelMenu = false; vm.setQuarantineModel(if (m.isDeepSeek) "" else m.routeProvider, m.id) },
+                            description = m.description,
+                            selected = (m.isDeepSeek && qProvider == "") ||
+                                (!m.isDeepSeek && qProvider == m.routeProvider && qModel == m.id))
                     }
                 }
             }

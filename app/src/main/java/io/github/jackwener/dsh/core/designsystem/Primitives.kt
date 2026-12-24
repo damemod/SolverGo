@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
@@ -345,6 +346,38 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
                     .padding(horizontal = if (compact) 12.dp else 10.dp, vertical = if (compact) 3.dp else 6.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(label, style = DshType.xs13m, color = if (on) c.labelPrimary else c.labelTertiary, maxLines = 1) }
+        }
+    }
+}
+
+/**
+ * Equal-level model source tabs (DeepSeek / workbuddy / workbuddy-global …): one source's list is
+ * visible at a time instead of stacking every provider into one long scrolling menu.
+ * [tabs] is (id, label) pairs; only shown when there is more than one source.
+ */
+@Composable
+fun ModelSourceTabs(
+    tabs: List<Pair<String, String>>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (tabs.size <= 1) return
+    val c = Dsh.colors
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        tabs.forEach { (id, label) ->
+            val on = id == selectedId
+            Text(
+                label,
+                Modifier.clip(Radius.sm)
+                    .then(if (on) Modifier.background(if (c.isDark) c.bgLayer3 else Color.White) else Modifier)
+                    .selectable(on, role = Role.Tab) { onSelect(id) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                style = DshType.xs13m, color = if (on) c.labelPrimary else c.labelTertiary, maxLines = 1,
+            )
         }
     }
 }

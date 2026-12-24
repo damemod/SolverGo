@@ -80,8 +80,6 @@
     <string name="camera_unavailable">Нет приложения камеры</string>
     <string name="cmd_permission">Доступ</string>
     <string name="cmd_permission_desc">Переключить режим доступа (правила подтверждения)</string>
-    <string name="cmd_model">Модель</string>
-    <string name="cmd_model_desc">Выбрать модель и уровень рассуждений</string>
     <string name="cmd_trajectory_desc">Посмотреть хронологию этой сессии</string>
     <string name="attached_file">[Вложение сохранено в %1$s]</string>
     <string name="model">Модель</string>

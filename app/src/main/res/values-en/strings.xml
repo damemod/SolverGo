@@ -80,8 +80,6 @@
     <string name="camera_unavailable">No camera app available</string>
     <string name="cmd_permission">Permission</string>
     <string name="cmd_permission_desc">Switch the permission preset</string>
-    <string name="cmd_model">Model</string>
-    <string name="cmd_model_desc">Select the model and effort</string>
     <string name="cmd_trajectory_desc">Inspect this session\'s trajectory</string>
     <string name="attached_file">[Attachment saved to %1$s]</string>
     <string name="model">Model</string>
