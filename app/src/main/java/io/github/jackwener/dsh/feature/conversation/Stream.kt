@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -240,6 +241,16 @@ fun ChatStream(
                     if (live.running && !handledInTurn) RunningIndicator(live, conv.turns.lastOrNull())
                 }
             }
+        }
+        // Slim turn jump/position rail: tap a tick or drag the thumb; hidden in the quick panel.
+        if (!compact) {
+            TurnScrubber(
+                turns = conv.turns,
+                listState = listState,
+                turnOffset = if (lineage.isEmpty) 0 else 1,
+                onScrubStart = { tailFollow.stopFollowing() },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
         // Scrolling away from the tail hands the viewport over: the way back is offered.
         AnimatedVisibility(!tailFollow.following && !atBottom, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp), enter = fadeIn(), exit = fadeOut()) {

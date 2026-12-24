@@ -809,6 +809,11 @@
     <string name="send_message">Send message</string>
     <string name="stop_generating">Stop generating</string>
     <string name="back_to_bottom">Back to bottom</string>
+    <string name="turn_scrubber">Turn navigation</string>
+    <string name="turn_position">Turn %1$d / %2$d</string>
+    <string name="turn_preview_user">You</string>
+    <string name="turn_preview_reply">Reply</string>
+    <string name="turn_preview_empty">(no text)</string>
     <string name="prev_question">Previous question</string>
     <string name="more_actions">More actions</string>
     <string name="session_archived">Session archived</string>

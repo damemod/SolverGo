@@ -809,6 +809,11 @@
     <string name="send_message">发送消息</string>
     <string name="stop_generating">停止生成</string>
     <string name="back_to_bottom">回到底部</string>
+    <string name="turn_scrubber">轮次导航</string>
+    <string name="turn_position">第 %1$d / %2$d 轮</string>
+    <string name="turn_preview_user">你</string>
+    <string name="turn_preview_reply">回复</string>
+    <string name="turn_preview_empty">（无文本）</string>
     <string name="prev_question">上一题</string>
     <string name="more_actions">更多操作</string>
     <string name="session_archived">会话已归档</string>
