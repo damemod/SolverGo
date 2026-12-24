@@ -38,10 +38,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
@@ -51,9 +53,12 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.text.TextRange
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -74,14 +79,17 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -98,7 +106,8 @@ fun Modifier.hairline(shape: Shape, color: Color) = border(Hairline, color, shap
 /** dsh elevation: a 0.5 px stroke as the first layer plus a very soft shadow. */
 @Composable
 fun Modifier.elevated(shape: Shape, stroke: Color = Dsh.colors.borderL2, elevation: Dp = 6.dp) =
-    shadow(elevation, shape, ambientColor = Color(0x14000000), spotColor = Color(0x14000000)).border(Hairline, stroke, shape)
+    shadow(elevation, shape, ambientColor = if (Dsh.colors.isDark) Color(0x40000000) else Color(0x14000000),
+        spotColor = if (Dsh.colors.isDark) Color(0x40000000) else Color(0x14000000)).border(Hairline, stroke, shape)
 
 @Composable
 fun DIcon(@DrawableRes res: Int, modifier: Modifier = Modifier, size: Dp = 16.dp, tint: Color = LocalContentColor.current, contentDescription: String? = null) =
@@ -132,7 +141,7 @@ fun IconBtn(
 
 enum class BtnVariant { Primary, Outline, Ghost, Danger, Info }
 enum class BtnSize(val height: Dp, val hPad: Dp, val style: TextStyle, val shape: Shape) {
-    Sm(28.dp, 10.dp, DshType.xxs12m, Radius.sm), Md(36.dp, 14.dp, DshType.s14, Radius.md), Lg(44.dp, 16.dp, DshType.s14m, Radius.lg)
+    Sm(32.dp, 12.dp, DshType.xxs12m, Radius.sm), Md(38.dp, 14.dp, DshType.s14, Radius.md), Lg(44.dp, 16.dp, DshType.s14m, Radius.lg)
 }
 
 @Composable
@@ -148,7 +157,7 @@ fun DButton(
     val c = Dsh.colors
     val (bg, fg) = when (variant) {
         BtnVariant.Primary -> c.brandPrimary to c.labelOnPrimary
-        BtnVariant.Info -> c.info to Color.White
+        BtnVariant.Info -> c.info to ThemePacks.onAccent(c.info)
         BtnVariant.Outline -> Color.Transparent to c.labelPrimary
         BtnVariant.Ghost -> Color.Transparent to c.labelSecondary
         BtnVariant.Danger -> c.hoverDanger to c.error
@@ -276,7 +285,7 @@ fun DisclosureRow(
 ) {
     val c = Dsh.colors
     Row(
-        modifier.fillMaxWidth().heightIn(min = 32.dp)
+        modifier.fillMaxWidth().heightIn(min = 36.dp)
             .then(if (onToggle != null) Modifier.pressable(onToggle, Radius.sm) else Modifier)
             .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -313,12 +322,15 @@ fun Tag(text: String, tone: Tone = Tone.Neutral, modifier: Modifier = Modifier, 
     val c = Dsh.colors
     val (bg, fg) = when (tone) {
         Tone.Neutral -> c.selector to c.labelSecondary
-        Tone.Info -> c.businessTertiary to c.business
-        Tone.Success -> c.successTertiary to c.success
-        Tone.Warn -> c.warnTertiary to c.warnLabel
-        Tone.Error -> c.hoverDanger to c.error
+        Tone.Info -> c.businessTertiary to ThemePacks.readableOn(c.businessTertiary, c.business)
+        Tone.Success -> c.successTertiary to ThemePacks.readableOn(c.successTertiary, c.success)
+        Tone.Warn -> c.warnTertiary to ThemePacks.readableOn(c.warnTertiary, c.warnLabel)
+        Tone.Error -> {
+            val bg = lerp(c.bgBase, c.error, if (c.isDark) 0.20f else 0.10f)
+            bg to ThemePacks.readableOn(bg, c.error)
+        }
     }
-    Text(text, modifier.clip(CircleShape).background(bg).padding(horizontal = 7.dp, vertical = 1.dp),
+    Text(text, modifier.clip(CircleShape).background(bg).padding(horizontal = 8.dp, vertical = 2.dp),
         style = if (mono) DshType.mono11.copy(lineHeight = DshType.xxs12.lineHeight) else DshType.xxxs11m.copy(lineHeight = DshType.xxs12.lineHeight), color = fg, maxLines = 1)
 }
 
@@ -343,9 +355,9 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
                 (if (compact) Modifier else Modifier.weight(1f)).clip(Radius.sm)
                     .then(if (on) Modifier.shadow(1.dp, Radius.sm).background(if (c.isDark) c.bgLayer3 else Color.White) else Modifier)
                     .selectable(on, role = Role.Tab) { onSelect(i) }
-                    .padding(horizontal = if (compact) 12.dp else 10.dp, vertical = if (compact) 3.dp else 6.dp),
+                    .padding(horizontal = if (compact) 12.dp else 6.dp, vertical = if (compact) 3.dp else 6.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(label, style = DshType.xs13m, color = if (on) c.labelPrimary else c.labelTertiary, maxLines = 1) }
+            ) { Text(label, style = DshType.xs13m.copy(textAlign = TextAlign.Center), color = if (on) c.labelPrimary else c.labelTertiary, maxLines = 2) }
         }
     }
 }
@@ -404,7 +416,7 @@ fun DMenu(
     val sized = if (maxHeight == Dp.Unspecified) modifier else modifier.heightIn(max = maxHeight)
     DropdownMenu(
         expanded, onDismiss, sized.widthIn(min = 200.dp).padding(horizontal = 4.dp), offset = offset,
-        shape = Radius.lg, containerColor = if (c.isDark) Color(0xFF303136) else Color(0xFFF8F9FA),
+        shape = Radius.lg, containerColor = c.menuFill,
         tonalElevation = 0.dp, shadowElevation = 8.dp,
         border = androidx.compose.foundation.BorderStroke(Hairline, c.borderL2), content = content,
     )
@@ -424,7 +436,7 @@ fun MenuItem(
     val c = Dsh.colors
     val fg = if (danger) c.error else c.labelPrimary
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 40.dp).alpha(if (enabled) 1f else 0.4f).pressable(onClick, Radius.md, enabled).padding(horizontal = 8.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).alpha(if (enabled) 1f else 0.4f).pressable(onClick, Radius.md, enabled).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (icon != null) DIcon(icon, size = 16.dp, tint = if (danger) c.error else c.menuIcon)
@@ -565,12 +577,12 @@ object TextSync {
 @Composable
 fun SettingsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val c = Dsh.colors
-    Column(modifier.fillMaxWidth().clip(Radius.xl).background(c.bgLayer2).border(Hairline, c.borderL4, Radius.xl), content = content)
+    Column(modifier.fillMaxWidth().clip(Radius.xl).background(c.bgLayer2).border(Hairline, c.borderL3, Radius.xl), content = content)
 }
 
 @Composable
 fun SettingsGroupTitle(text: String) =
-    Text(text, Modifier.padding(start = 4.dp, top = 20.dp, bottom = 8.dp), style = DshType.xs13m, color = Dsh.colors.labelTertiary)
+    Text(text, Modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp), style = DshType.xs13m, color = Dsh.colors.labelTertiary)
 
 /**
  * One settings row. On narrow screens dsh stacks the label above the control; short trailing
@@ -589,8 +601,8 @@ fun SettingsRow(
 ) {
     val c = Dsh.colors
     Column {
-        if (divider) Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(Hairline).background(c.borderL2))
-        val base = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 12.dp)
+        if (divider) Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(Hairline).background(c.borderL1))
+        val base = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 10.dp)
         if (stacked) Column(base, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = DshType.s14, color = titleColor)
@@ -610,6 +622,39 @@ fun SettingsRow(
 
 @Composable
 fun HDivider(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().height(Hairline).background(Dsh.colors.borderL2))
+
+/**
+ * Shared modal bottom-sheet frame: consistent 16 dp gutters, window-relative height cap (works in
+ * landscape / split screen too), navigation-bar inset, title row and trailing action slot.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DshSheet(
+    onDismiss: () -> Unit,
+    title: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    contentModifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = Dsh.colors
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismiss, sheetState = sheet, containerColor = c.bgLayer2,
+        shape = Radius.panel.copy(bottomStart = CornerSize(0.dp), bottomEnd = CornerSize(0.dp)),
+        scrimColor = c.scrim, tonalElevation = 0.dp) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val maxSheetHeight = maxHeight * 0.85f
+            Column(Modifier.fillMaxWidth().heightIn(max = maxSheetHeight).navigationBarsPadding()
+                .padding(horizontal = 16.dp).padding(bottom = 16.dp).then(contentModifier),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (title != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, Modifier.weight(1f), style = DshType.base16m, color = c.labelPrimary)
+                    trailing?.invoke()
+                }
+                content()
+            }
+        }
+    }
+}
 
 @Composable
 fun Chevron(modifier: Modifier = Modifier, open: Boolean = false, size: Dp = 14.dp, tint: Color = Dsh.colors.labelTertiary) {

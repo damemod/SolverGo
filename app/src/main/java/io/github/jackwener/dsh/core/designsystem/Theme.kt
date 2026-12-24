@@ -86,9 +86,15 @@ val Hairline = 0.5.dp
 val LocalReducedMotion = staticCompositionLocalOf { false }
 
 @Composable
-fun DshTheme(mode: ThemeMode = ThemeMode.System, content: @Composable () -> Unit) {
+fun DshTheme(
+    mode: ThemeMode = ThemeMode.System,
+    themePack: String? = ThemePacks.DEFAULT_ID,
+    customThemePacks: List<CustomThemePack> = emptyList(),
+    content: @Composable () -> Unit,
+) {
     val dark = when (mode) { ThemeMode.System -> isSystemInDarkTheme(); ThemeMode.Dark -> true; ThemeMode.Light -> false }
-    val colors = if (dark) DarkDsh else LightDsh
+    val pack = ThemePacks.resolve(themePack, customThemePacks)
+    val colors = if (dark) pack.dark else pack.light
     val context = LocalContext.current
     val reduced = remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
     // System-bar icons follow the in-app theme, not the system night mode (enableEdgeToEdge's default).

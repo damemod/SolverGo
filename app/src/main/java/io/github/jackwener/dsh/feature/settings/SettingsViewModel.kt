@@ -179,6 +179,9 @@ class SettingsViewModel @Inject constructor(
     /** The DeepSeek models' prices (#91, the conversation's cost estimate). */
     fun setDeepSeekPrices(prices: Map<String, io.github.jackwener.dsh.core.provider.ModelPrice>) = viewModelScope.launch { repo.setDeepSeekPrices(prices) }
     fun setTheme(t: ThemeMode) = viewModelScope.launch { repo.setTheme(t) }
+    fun setThemePack(id: String) = viewModelScope.launch { repo.setThemePack(id) }
+    fun setCustomThemePacks(packs: List<io.github.jackwener.dsh.core.designsystem.CustomThemePack>) =
+        viewModelScope.launch { repo.setCustomThemePacks(packs) }
     fun setWorkDetails(w: WorkDetails) = viewModelScope.launch { repo.setWorkDetails(w) }
     fun setBusySend(b: BusySend) = viewModelScope.launch { repo.setBusySend(b) }
     fun setPlainApprovals(on: Boolean) = viewModelScope.launch { repo.setPlainApprovals(on) }

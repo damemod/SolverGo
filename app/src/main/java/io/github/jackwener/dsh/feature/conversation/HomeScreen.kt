@@ -46,8 +46,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.data.Settings
 import io.github.jackwener.dsh.core.designsystem.Dsh
+import io.github.jackwener.dsh.core.designsystem.DMenu
 import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.IconBtn
+import io.github.jackwener.dsh.core.designsystem.MenuDivider
+import io.github.jackwener.dsh.core.designsystem.MenuItem
 import io.github.jackwener.dsh.core.designsystem.Segmented
 import io.github.jackwener.dsh.core.designsystem.Tag
 import io.github.jackwener.dsh.core.designsystem.Tone
@@ -101,8 +104,16 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
                 },
             )
         },
+        railContent = { onExpand ->
+            DrawerRail(
+                onNew = { vm.newSession(null); closeDrawer() },
+                onSessions = onExpand,
+                onAutomation = { closeDrawer(); onAutomation() },
+                onSettings = { closeDrawer(); onSettings("Phone") },
+            )
+        },
     ) {
-        ConversationPane(vm, onMenu = { drawerStop = DrawerStop.Open }, onSettings = onSettings, onAutomation = onAutomation)
+        ConversationPane(vm, onMenu = { drawerStop = DrawerStop.Full }, onSettings = onSettings, onAutomation = onAutomation)
     }
 }
 
@@ -116,6 +127,10 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     val prefill by vm.prefill.collectAsStateWithLifecycle()
     val lineage by vm.lineage.collectAsStateWithLifecycle()
     val jump by vm.jump.collectAsStateWithLifecycle()
+    val grants by vm.grants.collectAsStateWithLifecycle()
+    var securityOpen by remember { mutableStateOf(false) }
+    var auditOpen by remember { mutableStateOf(false) }
+    var grantsOpen by remember { mutableStateOf(false) }
     val composer = rememberComposerState(live.sessionId)
     // 编辑 / 重试 / 从这里分叉 (#2): each makes a new conversation (dsh's fork), shown right away.
     val actions = remember(vm, composer) {
@@ -137,13 +152,31 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     val waitingOnUser = live.approval != null || live.question != null || live.permission != null || live.takeover != null
     CompositionLocalProvider(LocalReducedMotion provides (LocalReducedMotion.current || waitingOnUser)) {
     Column(Modifier.fillMaxSize().background(c.bgBase).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (auditOpen) AuditSheet(conv.audit, onDismiss = { auditOpen = false })
+        if (grantsOpen) GrantsSheet(grants, onRevoke = vm::revokeGrant, onRevokeAll = vm::revokeAllGrants, onDismiss = { grantsOpen = false })
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(R.drawable.dsw_panel_left_outline, onMenu, size = 40.dp, iconSize = 18.dp, tint = c.labelPrimary, contentDescription = stringResource(R.string.open_sidebar))
             Text(if (empty) "" else live.title.ifBlank { conv.turns.firstOrNull()?.user?.text?.lineSequence()?.firstOrNull() ?: stringResource(R.string.new_session) },
                 Modifier.weight(1f).padding(horizontal = 4.dp), style = DshType.s14m, color = c.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Remote mode (#51): which computer this conversation runs on, and its link.
             val remote by vm.remote.collectAsStateWithLifecycle()
             remote?.let { RemoteBadge(it, onDisconnect = { vm.disconnectRemote() }, onHostSettings = { onSettings("Remote") }) }
+            // High-frequency security entries stay one tap away inside a conversation.
+            if (!empty) Box {
+                IconBtn(R.drawable.dsw_shield_outline,
+                    { securityOpen = true }, size = 40.dp, iconSize = 18.dp,
+                    tint = if (grants.isNotEmpty() || conv.audit.isNotEmpty()) c.business else c.labelSecondary,
+                    contentDescription = stringResource(R.string.security_menu_title))
+                DMenu(securityOpen, { securityOpen = false }) {
+                    if (conv.audit.isNotEmpty()) MenuItem(stringResource(R.string.audit_cmd), { securityOpen = false; auditOpen = true },
+                        R.drawable.dsw_checklist_outline, stringResource(R.string.audit_cmd_desc, conv.audit.size))
+                    MenuItem(stringResource(R.string.grants_cmd), { securityOpen = false; grantsOpen = true },
+                        R.drawable.dsw_perm_auto_review, stringResource(R.string.grants_cmd_desc, grants.size))
+                    MenuDivider()
+                    MenuItem(stringResource(R.string.set_privacy), { securityOpen = false; onSettings("Privacy") },
+                        R.drawable.dsw_shield_outline, stringResource(R.string.set_privacy))
+                }
+            }
             // 对话 / 轨迹: one icon toggle instead of a segmented control, so the title keeps its room at 360 dp.
             if (!empty) {
                 val traj = view == SessionView.Trajectory
@@ -288,13 +321,6 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
         val subagents by vm.subagentStatus.collectAsStateWithLifecycle()
         UsageSheet(usage, settings, remote = remote != null, subagentStatus = subagents, onPrices = onPrices, onDismiss = { usageOpen = false })
     }
-    // 审批审计 (M4/A-2): read-only ledger from the same session log; empty until a decision is made.
-    var auditOpen by remember { mutableStateOf(false) }
-    if (auditOpen) AuditSheet(conv.audit, onDismiss = { auditOpen = false })
-    // 授权列表: the conversation's active scope grants, with immediate revoke.
-    val grants by vm.grants.collectAsStateWithLifecycle()
-    var grantsOpen by remember { mutableStateOf(false) }
-    if (grantsOpen) GrantsSheet(grants, onRevoke = vm::revokeGrant, onRevokeAll = vm::revokeAllGrants, onDismiss = { grantsOpen = false })
     val cardShown = live.takeover != null || live.permission != null || live.approval != null || live.question != null
     // A summon can land just before the panel switches to its recent session (a new composer, so a new
     // VoiceInput): a request taken in the last moment is replayed on the new one.
@@ -337,10 +363,6 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             usageSummary = if (usage.usage.isEmpty) null else usageSummary(usage),
             autoTranslate = settings.autoTranslateThinking,
             onAutoTranslate = { vm.setAutoTranslateThinking(!settings.autoTranslateThinking) },
-                onAudit = if (conv.audit.isEmpty()) null else ({ auditOpen = true }),
-                auditCount = conv.audit.size,
-                onGrants = ({ grantsOpen = true }),
-                grantCount = grants.size,
                 onAutomation = onAutomation,
                 // The folder picker browses this phone; a remote conversation starts in its host's directory (#51).
                 onWorkingDirectory = if (remote != null) null else ({

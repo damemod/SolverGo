@@ -40,11 +40,11 @@ fun MicButton(voice: VoiceInput) {
     val listening = voice.state as? VoiceState.Listening
     val level by animateFloatAsState(listening?.level ?: 0f, tween(90), label = "mic")
     val label = stringResource(if (listening != null) R.string.voice_stop else R.string.voice_input)
-    Box(Modifier.size(34.dp).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        if (listening != null) Box(Modifier.size(34.dp).scale(0.8f + 0.2f * level).clip(CircleShape).background(c.businessTertiary))
-        Box(Modifier.size(28.dp).clip(CircleShape).background(if (listening != null) c.info else c.selector).pressable({ voice.toggle() }, CircleShape),
+    Box(Modifier.size(36.dp).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        if (listening != null) Box(Modifier.size(36.dp).scale(0.8f + 0.2f * level).clip(CircleShape).background(c.businessTertiary))
+        Box(Modifier.size(32.dp).clip(CircleShape).background(if (listening != null) c.info else c.selector).pressable({ voice.toggle() }, CircleShape),
             contentAlignment = Alignment.Center) {
-            DIcon(R.drawable.dsw_microphone_outline, size = 14.dp, tint = if (listening != null) androidx.compose.ui.graphics.Color.White else c.labelPrimary)
+            DIcon(R.drawable.dsw_microphone_outline, size = 15.dp, tint = if (listening != null) io.github.jackwener.dsh.core.designsystem.ThemePacks.onAccent(c.info) else c.labelPrimary)
         }
     }
 }

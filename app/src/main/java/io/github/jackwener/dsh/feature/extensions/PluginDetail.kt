@@ -79,8 +79,8 @@ fun PluginDetailPage(vm: ExtensionsViewModel, name: String, onBack: () -> Unit, 
         return
     }
     var confirmRemove by remember { mutableStateOf(false) }
+    var readmeOpen by remember { mutableStateOf(false) }
 
-    Spacer(Modifier.height(8.dp))
     SettingsCard {
         SettingsRow(p.displayTitle, statusLine(p), divider = false, leading = { PluginIcon(p.iconDataUrl, statusDot(p)) },
             trailing = { if (name in busy) Spinner(14.dp) else if (p.status != ExtStatus.SUSPENDED) DSwitch(p.enabled, { vm.setEnabled(name, it) }) })
@@ -142,20 +142,24 @@ fun PluginDetailPage(vm: ExtensionsViewModel, name: String, onBack: () -> Unit, 
         }
     }
 
-    // README (dsh's detail: locale meta.detail → README → repository README).
+    Advanced(vm, p)
+
+    // README (dsh's detail: locale meta.detail → README → repository README). Collapsed by default so
+    // configuration, diagnostics and advanced actions stay close to the top of a long plugin page.
     val detail = details[name]
-    SettingsGroupTitle("README")
-    SettingsCard {
-        Box(Modifier.padding(16.dp)) {
-            when {
-                detail == null -> Spinner(14.dp)
-                detail.markdown.isNullOrBlank() -> Text(stringResource(R.string.ext_readme_none), style = DshType.xs13, color = c.labelTertiary)
-                else -> DshMarkdown(detail.markdown.take(60_000))
+    SettingsCard(Modifier.padding(top = 12.dp)) {
+        SettingsRow("README", null, divider = false, onClick = { readmeOpen = !readmeOpen },
+            trailing = { io.github.jackwener.dsh.core.designsystem.Chevron(open = readmeOpen) })
+        io.github.jackwener.dsh.core.designsystem.ExpandBody(readmeOpen) {
+            Box(Modifier.padding(16.dp)) {
+                when {
+                    detail == null -> Spinner(14.dp)
+                    detail.markdown.isNullOrBlank() -> Text(stringResource(R.string.ext_readme_none), style = DshType.xs13, color = c.labelTertiary)
+                    else -> DshMarkdown(detail.markdown.take(60_000))
+                }
             }
         }
     }
-
-    Advanced(vm, p)
 
     if (confirmRemove) DDialog({ confirmRemove = false }, stringResource(R.string.ext_uninstall), buttons = {
         DButton(stringResource(R.string.cancel), { confirmRemove = false }, variant = BtnVariant.Outline)

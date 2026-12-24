@@ -44,6 +44,7 @@ import io.github.jackwener.dsh.core.data.pastOnboarding
 import io.github.jackwener.dsh.core.data.ThemeMode
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshTheme
+import io.github.jackwener.dsh.core.designsystem.CustomThemePack
 import io.github.jackwener.dsh.feature.conversation.HomeViewModel
 import io.github.jackwener.dsh.feature.settings.SettingsSection
 import io.github.jackwener.dsh.core.account.PlatformPage
@@ -65,6 +66,13 @@ import kotlinx.coroutines.launch
 import androidx.lifecycle.lifecycleScope
 import javax.inject.Inject
 
+data class MainBoot(
+    val theme: ThemeMode,
+    val themePack: String,
+    val customThemePacks: List<CustomThemePack>,
+    val pastOnboarding: Boolean,
+)
+
 @HiltViewModel
 class MainViewModel @Inject constructor(settings: SettingsRepository, secrets: SecretStore, account: AccountRepository) : ViewModel() {
     private val deepSeek = secrets.read() != null || account.signedIn
@@ -72,7 +80,8 @@ class MainViewModel @Inject constructor(settings: SettingsRepository, secrets: S
      *  API key, a DeepSeek account login, or an enabled third-party provider — OR the user chose 跳过
      *  (persisted). Skipping never fakes a credential; without one, sending still fails with a clear prompt. */
     val boot = settings.settings.map { s ->
-        s.theme to pastOnboarding(deepSeek, s.providers.any { p -> p.enabled }, s.onboardingSkipped)
+        MainBoot(s.theme, s.themePack, s.customThemePacks,
+            pastOnboarding(deepSeek, s.providers.any { p -> p.enabled }, s.onboardingSkipped))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 }
 
@@ -112,10 +121,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val vm: MainViewModel = hiltViewModel()
             val boot by vm.boot.collectAsStateWithLifecycle()
-            val theme = boot?.first
+            val theme = boot?.theme
             // Until the theme is known and the first page chosen (home / onboarding).
             splash.setKeepOnScreenCondition { theme == null || !navReady }
-            DshTheme(theme ?: ThemeMode.System) {
+            DshTheme(theme ?: ThemeMode.System, boot?.themePack, boot?.customThemePacks.orEmpty()) {
                 val c = Dsh.colors
                 LaunchedEffect(c.isDark) { account.darkTheme = c.isDark }
                 // 用浏览器登录 (#49): the authorization page in a Custom Tab on top of this task.
@@ -133,7 +142,7 @@ class MainActivity : ComponentActivity() {
                 val platformPage by account.page.collectAsStateWithLifecycle()
                 CompositionLocalProvider(LocalAccount provides account) {
                     Box(Modifier.fillMaxSize().background(c.bgBase)) {
-                        boot?.let { AppNav(it.second, platformPage) }
+                        boot?.let { AppNav(it.pastOnboarding, platformPage) }
                         AccountToastHost(account)
                         // The update prompt (AppUpdater), over whatever page is showing.
                         io.github.jackwener.dsh.feature.update.UpdateHost(updater)

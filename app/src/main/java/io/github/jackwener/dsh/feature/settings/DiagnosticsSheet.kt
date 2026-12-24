@@ -40,6 +40,7 @@ import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshType
+import io.github.jackwener.dsh.core.designsystem.DshSheet
 import io.github.jackwener.dsh.core.designsystem.Radius
 import io.github.jackwener.dsh.core.designsystem.copyText
 
@@ -48,27 +49,20 @@ import io.github.jackwener.dsh.core.designsystem.copyText
  * goes through the system chooser; the export adds the redacted engine log tail, [DiagnosticsExport]).
  * Nothing is sent automatically.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiagnosticsSheet(text: String, onDismiss: () -> Unit) {
     val c = Dsh.colors
     val context = LocalContext.current
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var exported by remember { mutableStateOf<String?>(null) }
-    ModalBottomSheet(onDismiss, sheetState = sheet, containerColor = c.bgLayer2,
-        shape = Radius.panel.copy(bottomStart = androidx.compose.foundation.shape.CornerSize(0.dp), bottomEnd = androidx.compose.foundation.shape.CornerSize(0.dp)),
-        scrimColor = c.scrim, tonalElevation = 0.dp) {
-        Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp).navigationBarsPadding().padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.diag_title), style = DshType.s14m, color = c.labelPrimary)
-            Text(stringResource(R.string.diag_note), style = DshType.xxs12, color = c.labelTertiary)
-            SelectionContainer(Modifier.weight(1f, fill = false).fillMaxWidth().clip(Radius.lg).background(c.codeBlock)) {
-                Text(text, Modifier.verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp),
-                    style = DshType.mono11, color = c.labelSecondary)
-            }
-            exported?.let { Text(it, style = DshType.xxs12, color = c.labelSecondary) }
-            Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+    DshSheet(onDismiss, title = stringResource(R.string.diag_title)) {
+        Text(stringResource(R.string.diag_note), style = DshType.xxs12, color = c.labelTertiary)
+        SelectionContainer(Modifier.weight(1f, fill = false).fillMaxWidth().clip(Radius.lg).background(c.codeBlock)) {
+            Text(text, Modifier.verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp),
+                style = DshType.mono11, color = c.labelSecondary)
+        }
+        exported?.let { Text(it, style = DshType.xxs12, color = c.labelSecondary) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 DButton(stringResource(R.string.diag_export), {
                     scope.launch {
                         exported = withContext(Dispatchers.IO) {
@@ -82,7 +76,6 @@ fun DiagnosticsSheet(text: String, onDismiss: () -> Unit) {
                     runCatching { context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }, variant = BtnVariant.Outline, size = BtnSize.Sm)
                 DButton(stringResource(R.string.copy), { copyText(context, text) }, size = BtnSize.Sm)
-            }
         }
     }
 }

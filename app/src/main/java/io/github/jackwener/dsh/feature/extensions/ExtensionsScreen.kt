@@ -148,7 +148,6 @@ fun ExtensionsSubPage(route: Route, onBack: () -> Unit, toSection: () -> Unit, o
 @Composable
 private fun ExtensionsTabs(vm: ExtensionsViewModel, open: (Route) -> Unit) {
     val tab by vm.tab.collectAsStateWithLifecycle()
-    Spacer(Modifier.height(8.dp))
     Segmented(listOf(stringResource(R.string.ext_tab_plugins), stringResource(R.string.ext_tab_skills), stringResource(R.string.ext_tab_mcp)), tab, { vm.tab.value = it })
     SettingsCard(Modifier.padding(top = 8.dp)) {
         SettingsRow(stringResource(R.string.ext_builtin), stringResource(R.string.ext_builtin_desc), divider = false, onClick = { open(BuiltinPluginsRoute) },
@@ -282,7 +281,6 @@ private fun PluginsTab(vm: ExtensionsViewModel, open: (Route) -> Unit) {
             DMenu(menu, { menu = false }) {
                 MenuItem(stringResource(R.string.ext_add_menu_link), { menu = false; linkDialog = true }, icon = R.drawable.dsw_link_outline)
                 MenuItem(stringResource(R.string.ext_add_menu_file), { menu = false; pick.launch(arrayOf("application/gzip", "application/x-gzip", "application/x-tar", "application/zip", "application/octet-stream")) }, icon = R.drawable.dsw_folder_open_outline)
-                MenuItem(stringResource(R.string.ext_add_menu_index), { menu = false; open(IndexesRoute) }, icon = R.drawable.dsw_flat_list_outline)
             }
         }
     }

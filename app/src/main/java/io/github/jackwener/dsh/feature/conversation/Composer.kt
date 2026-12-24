@@ -227,7 +227,7 @@ object SlashCommands {
         query.isEmpty() || id.startsWith(query, ignoreCase = true) || label.contains(query, ignoreCase = true)
 }
 
-/** Actions reachable from the "+" button (the same menu as "/"). */
+/** Actions reachable from "/" commands and the "+" panel (the panel shows the attachment + session subset). */
 data class ComposerActions(
     val onNewSession: (() -> Unit)? = null,
     val onTrajectory: (() -> Unit)? = null,
@@ -238,13 +238,7 @@ data class ComposerActions(
     /** 用量 (#91): opens the conversation's usage sheet; [usageSummary] is its line in the menu. */
     val onUsage: (() -> Unit)? = null,
     val usageSummary: String? = null,
-    /** 审批审计 (M4/A-2): opens the session's read-only approval ledger. */
-    val onAudit: (() -> Unit)? = null,
-    val auditCount: Int = 0,
-    /** opens the conversation's active scope grants (授权列表); [grantCount] is its line. */
-    val onGrants: (() -> Unit)? = null,
-    val grantCount: Int = 0,
-    /** #15: toggle automatic translation of expanded thinking from the conversation's "+" menu. */
+    /** #15: toggle automatic translation of expanded thinking. */
     val autoTranslate: Boolean = false,
     val onAutoTranslate: (() -> Unit)? = null,
 )
@@ -358,24 +352,29 @@ fun Composer(
         if (f != null) scope.launch { try { if (f.length() > 0) addImages(context, state, listOf(Uri.fromFile(f))) } finally { f.delete() } }
     }
 
-    // The "+" menu and the "/" commands are the same list.
-    val commands = buildList {
-        add(ComposerCommand("image", stringResource(R.string.menu_image), R.drawable.dsw_fullscreen_outline, add = true) {
-            pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        })
-        add(ComposerCommand("camera", stringResource(R.string.menu_camera), R.drawable.dsw_camera_outline, add = true) {
-            if (state.images.size + state.pending >= MAX_IMAGES) {
-                android.widget.Toast.makeText(context, context.getString(R.string.images_limit, MAX_IMAGES), android.widget.Toast.LENGTH_SHORT).show()
-                return@ComposerCommand
-            }
+    val launchImages = { pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    val launchFile = { pickFile.launch(arrayOf("*/*")) }
+    val launchCamera = {
+        if (state.images.size + state.pending >= MAX_IMAGES) {
+            android.widget.Toast.makeText(context, context.getString(R.string.images_limit, MAX_IMAGES), android.widget.Toast.LENGTH_SHORT).show()
+        } else {
             val f = newPhotoFile(context)
             photoPath = f.path
             runCatching { takePhoto.launch(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", f)) }.onFailure {
                 photoPath = null
                 android.widget.Toast.makeText(context, R.string.camera_unavailable, android.widget.Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+    // "/" commands: the full command list for typing; the "+" panel below curates the common entries.
+    val commands = buildList {
+        add(ComposerCommand("image", stringResource(R.string.menu_image), R.drawable.dsw_fullscreen_outline, add = true) {
+            launchImages()
         })
-        if (remoteLabel == null) add(ComposerCommand("file", stringResource(R.string.menu_file), R.drawable.dsw_paperclip_outline, add = true) { pickFile.launch(arrayOf("*/*")) })
+        add(ComposerCommand("camera", stringResource(R.string.menu_camera), R.drawable.dsw_camera_outline, add = true) {
+            launchCamera()
+        })
+        if (remoteLabel == null) add(ComposerCommand("file", stringResource(R.string.menu_file), R.drawable.dsw_paperclip_outline, add = true) { launchFile() })
         if (showChips) {
             add(ComposerCommand("permission", stringResource(R.string.cmd_permission), R.drawable.dsw_shield_outline, stringResource(R.string.cmd_permission_desc)) { presetOpen = true })
             if (mode != null) add(ComposerCommand("mode", stringResource(R.string.mode_menu_title), ModeUi.icon(mode),
@@ -384,10 +383,6 @@ fun Composer(
         actions.onNewSession?.let { add(ComposerCommand("new", stringResource(R.string.new_session), R.drawable.dsw_new_chat_outline, run = it)) }
         actions.onTrajectory?.let { add(ComposerCommand("trajectory", stringResource(R.string.view_trajectory), R.drawable.dsw_inspect_outline, stringResource(R.string.cmd_trajectory_desc), run = it)) }
         actions.onUsage?.let { add(ComposerCommand("usage", stringResource(R.string.usage_cmd), R.drawable.dsw_gauge_outline, actions.usageSummary, run = it)) }
-        actions.onAudit?.let { add(ComposerCommand("audit", stringResource(R.string.audit_cmd), R.drawable.dsw_shield_outline,
-            stringResource(R.string.audit_cmd_desc, actions.auditCount), run = it)) }
-        actions.onGrants?.let { add(ComposerCommand("grants", stringResource(R.string.grants_cmd), R.drawable.dsw_shield_outline,
-            stringResource(R.string.grants_cmd_desc, actions.grantCount), run = it)) }
         actions.onWorkingDirectory?.let { add(ComposerCommand("cwd", stringResource(R.string.workdir_cmd), R.drawable.dsw_folder_open_outline,
             stringResource(R.string.workdir_cmd_desc, actions.workingDirectory ?: "~"), run = it)) }
         actions.onAutomation?.let { add(ComposerCommand("automation", stringResource(R.string.automation), R.drawable.dsw_clock_outline, run = it)) }
@@ -467,18 +462,35 @@ fun Composer(
         if (voice != null) io.github.jackwener.dsh.feature.voice.VoiceStrip(voice, toKeyboard)
         Spacer(Modifier.height(10.dp))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // dsh control-row layout: below ~460 px the permission chip drops its label.
+        // dsh control-row layout: below 400 dp the permission chip drops its label.
         val narrow = maxWidth < 400.dp
+        val compactRing = maxWidth < 360.dp
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
-                Box(Modifier.size(28.dp).clip(CircleShape).background(c.selector).pressable({ if (settled()) plusOpen = true }, CircleShape), contentAlignment = Alignment.Center) {
-                    DIcon(R.drawable.dsw_plus_outline, size = 14.dp, tint = c.labelPrimary, contentDescription = stringResource(R.string.plus_hint))
+                Box(Modifier.size(32.dp).clip(CircleShape).background(c.selector).pressable({ if (settled()) plusOpen = true }, CircleShape), contentAlignment = Alignment.Center) {
+                    DIcon(R.drawable.dsw_plus_outline, size = 15.dp, tint = c.labelPrimary, contentDescription = stringResource(R.string.plus_hint))
                 }
-                DMenu(plusOpen, { plusOpen = false }) {
-                    commands.forEachIndexed { i, cmd ->
-                        if (i == 0) MenuSectionTitle(stringResource(R.string.menu_add))
-                        if (i > 0 && commands[i - 1].add && !cmd.add) { MenuDivider(); MenuSectionTitle(stringResource(R.string.menu_commands)) }
-                        MenuItem(cmd.label, { plusOpen = false; cmd.run() }, cmd.icon, cmd.description)
+                // Compact "+" panel: three attachment tiles, then only the session tools that belong here.
+                DMenu(plusOpen, { plusOpen = false }, Modifier.width(268.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        PlusTile(R.drawable.dsw_fullscreen_outline, stringResource(R.string.menu_image), Modifier.weight(1f)) { plusOpen = false; launchImages() }
+                        PlusTile(R.drawable.dsw_camera_outline, stringResource(R.string.menu_camera), Modifier.weight(1f)) { plusOpen = false; launchCamera() }
+                        if (remoteLabel == null) PlusTile(R.drawable.dsw_paperclip_outline, stringResource(R.string.menu_file), Modifier.weight(1f)) { plusOpen = false; launchFile() }
+                    }
+                    if (actions.onWorkingDirectory != null || actions.onUsage != null || actions.onAutoTranslate != null) {
+                        MenuDivider()
+                        MenuSectionTitle(stringResource(R.string.sessions))
+                        actions.onWorkingDirectory?.let { onCwd ->
+                            MenuItem(stringResource(R.string.workdir_cmd), { plusOpen = false; onCwd() }, R.drawable.dsw_folder_open_outline,
+                                stringResource(R.string.workdir_cmd_desc, actions.workingDirectory ?: "~"))
+                        }
+                        actions.onUsage?.let { onUsage ->
+                            MenuItem(stringResource(R.string.usage_cmd), { plusOpen = false; onUsage() }, R.drawable.dsw_gauge_outline, actions.usageSummary)
+                        }
+                        actions.onAutoTranslate?.let { onTranslate ->
+                            MenuItem(stringResource(R.string.auto_translate_thinking), { plusOpen = false; onTranslate() }, R.drawable.dsw_think_outline,
+                                stringResource(if (actions.autoTranslate) R.string.on else R.string.off))
+                        }
                     }
                 }
             }
@@ -513,7 +525,7 @@ fun Composer(
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
             if (showChips && remoteLabel != null) Text(remoteLabel, Modifier.weight(1f, fill = false).padding(horizontal = 6.dp), style = DshType.xs13m,
                 color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (showChips && remoteLabel == null && contextTokens > 0) ContextRing(contextTokens, model.contextWindow, model.contextSource)
+            if (showChips && remoteLabel == null && contextTokens > 0) ContextRing(contextTokens, model.contextWindow, model.contextSource, compact = compactRing)
             if (showChips && remoteLabel == null) Box(Modifier.weight(1f, fill = false)) {
                 // Third-party models: the levels the engine reports for them (#46); the chip names the level in effect.
                 val defaultLabel = stringResource(R.string.effort_default)
@@ -523,7 +535,7 @@ fun Composer(
                 // A DeepSeek model shows its dsh name; anything else the name the engine or the provider gives it.
                 val chipLabel = if (model.isDeepSeek) modelLabel(model.model) else model.label
                 val modelDesc = stringResource(R.string.model_chip_desc, chipLabel, effortLabel)
-                Row(Modifier.heightIn(min = 28.dp).widthIn(max = 200.dp).clip(Radius.sm).pressable({ if (settled()) modelOpen = true }, Radius.sm)
+                Row(Modifier.heightIn(min = 32.dp).widthIn(max = 200.dp).clip(Radius.sm).pressable({ if (settled()) modelOpen = true }, Radius.sm)
                     .semantics(mergeDescendants = true) { contentDescription = modelDesc }.padding(start = 6.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(chipLabel.removePrefix("DeepSeek-"), Modifier.weight(1f, fill = false), style = DshType.xs13m, color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -643,17 +655,28 @@ private fun effortDesc(e: Effort) = when (e) {
     Effort.High -> R.string.effort_high_desc; Effort.Max -> R.string.effort_max_desc
 }
 
-/** Composer chip: height 28, R8, 13/20 weight 500 secondary, 14 dp icon + chevron. */
+/** Composer chip: height 32, R8, 13/20 weight 500 secondary, 14 dp icon + chevron. */
 @Composable
 private fun Chip(@DrawableRes icon: Int, label: String?, onClick: () -> Unit, description: String, tint: Color, background: Color) {
-    Row(Modifier.heightIn(min = 28.dp).clip(Radius.sm).background(background).pressable(onClick, Radius.sm)
-        .semantics(mergeDescendants = true) { contentDescription = description }.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.heightIn(min = 32.dp).clip(Radius.sm).background(background).pressable(onClick, Radius.sm)
+        .semantics(mergeDescendants = true) { contentDescription = description }.padding(start = 7.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         DIcon(icon, size = 14.dp, tint = tint)
         if (label != null) {
             Spacer(Modifier.width(4.dp))
             Text(label, style = DshType.xs13m, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Chevron(Modifier.padding(start = 2.dp), size = 12.dp)
+    }
+}
+
+/** One attachment tile in the "+" panel: icon over label, equal width with its siblings. */
+@Composable
+private fun PlusTile(@DrawableRes icon: Int, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = Dsh.colors
+    Column(modifier.heightIn(min = 64.dp).clip(Radius.md).background(c.selector).pressable(onClick, Radius.md).padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        DIcon(icon, size = 18.dp, tint = c.labelSecondary)
+        Text(label, style = DshType.xxs12m, color = c.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -664,17 +687,18 @@ fun SendButton(running: Boolean, empty: Boolean, onSend: () -> Unit, onStop: () 
     val stop = running && empty
     val enabled = stop || !empty
     val label = stringResource(if (stop) R.string.stop_generating else R.string.send_message)
-    Box(Modifier.size(34.dp).alpha(if (enabled) 1f else 0.4f).clip(CircleShape).background(c.info)
+    val fg = io.github.jackwener.dsh.core.designsystem.ThemePacks.onAccent(c.info)
+    Box(Modifier.size(36.dp).alpha(if (enabled) 1f else 0.4f).clip(CircleShape).background(c.info)
         .pressable({ if (stop) onStop() else if (!empty) onSend() }, CircleShape, enabled)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(16.dp)) {
             if (stop) {
-                drawRoundRect(Color.White, topLeft = Offset(3.dp.toPx(), 3.dp.toPx()), size = Size(10.dp.toPx(), 10.dp.toPx()), cornerRadius = CornerRadius(3.dp.toPx()))
+                drawRoundRect(fg, topLeft = Offset(3.dp.toPx(), 3.dp.toPx()), size = Size(10.dp.toPx(), 10.dp.toPx()), cornerRadius = CornerRadius(3.dp.toPx()))
             } else {
                 val w = 1.6.dp.toPx(); val cx = size.width / 2; val top = 1.5.dp.toPx(); val bottom = size.height - 1.5.dp.toPx()
-                drawLine(Color.White, Offset(cx, top + w / 2), Offset(cx, bottom), w, StrokeCap.Round)
-                drawLine(Color.White, Offset(cx, top), Offset(cx - 5.dp.toPx(), top + 5.dp.toPx()), w, StrokeCap.Round)
-                drawLine(Color.White, Offset(cx, top), Offset(cx + 5.dp.toPx(), top + 5.dp.toPx()), w, StrokeCap.Round)
+                drawLine(fg, Offset(cx, top + w / 2), Offset(cx, bottom), w, StrokeCap.Round)
+                drawLine(fg, Offset(cx, top), Offset(cx - 5.dp.toPx(), top + 5.dp.toPx()), w, StrokeCap.Round)
+                drawLine(fg, Offset(cx, top), Offset(cx + 5.dp.toPx(), top + 5.dp.toPx()), w, StrokeCap.Round)
             }
         }
     }
@@ -682,24 +706,26 @@ fun SendButton(running: Boolean, empty: Boolean, onSend: () -> Unit, onStop: () 
 
 /** dsh ContextMeter: 14 dp ring + percentage; tap for the occupancy panel. */
 @Composable
-fun ContextRing(tokens: Long, window: Long, source: io.github.jackwener.dsh.core.provider.LimitSource? = null) {
+fun ContextRing(tokens: Long, window: Long, source: io.github.jackwener.dsh.core.provider.LimitSource? = null, compact: Boolean = false) {
     val c = Dsh.colors
     var open by remember { mutableStateOf(false) }
     val frac = (tokens.toFloat() / window).coerceIn(0f, 1f)
     val pct = (frac * 100).toInt().coerceAtLeast(if (tokens > 0) 1 else 0)
     Box {
-        Row(Modifier.height(28.dp).clip(Radius.sm).pressable({ open = true }, Radius.sm).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(32.dp).clip(Radius.sm).pressable({ open = true }, Radius.sm).padding(horizontal = if (compact) 4.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Canvas(Modifier.size(14.dp)) {
                 val sw = 2.dp.toPx(); val r = 5.5.dp.toPx()
                 val tl = Offset(center.x - r, center.y - r); val sz = Size(r * 2, r * 2)
                 drawArc(c.borderL3, 0f, 360f, false, tl, sz, style = Stroke(sw))
                 drawArc(c.labelTertiary, -90f, 360f * frac, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
             }
-            Spacer(Modifier.width(4.dp))
-            Text("$pct%", style = DshType.xs13, color = c.labelTertiary)
+            if (!compact) {
+                Spacer(Modifier.width(4.dp))
+                Text("$pct%", style = DshType.xs13, color = c.labelTertiary)
+            }
         }
         DMenu(open, { open = false }) {
-            Column(Modifier.width(240.dp).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.widthIn(min = 220.dp, max = 280.dp).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.context_used), style = DshType.xs13, color = c.labelSecondary)
                     Text(" $pct%", style = DshType.xs13.copy(fontWeight = FontWeight(600)), color = c.labelPrimary)

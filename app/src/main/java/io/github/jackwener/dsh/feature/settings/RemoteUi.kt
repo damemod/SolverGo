@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -351,7 +352,7 @@ fun RemoteHostPage(vm: RemoteViewModel, hostId: String?, onDone: () -> Unit) {
     SettingsCard {
         SettingsRow(fingerprint ?: stringResource(R.string.remote_hostkey_none), stringResource(if (fingerprint != null) R.string.remote_hostkey_desc else R.string.remote_hostkey_none_desc), divider = false)
     }
-    Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
         DButton(stringResource(R.string.remote_test), { runTest() }, variant = BtnVariant.Outline, enabled = problem == null && test != RemoteTest.Running)
         DButton(stringResource(R.string.save), { vm.save(id, draft(), existing, onDone) }, enabled = problem == null)
         if (existing != null) DButton(stringResource(R.string.delete), { confirmDelete = true }, variant = BtnVariant.Danger)

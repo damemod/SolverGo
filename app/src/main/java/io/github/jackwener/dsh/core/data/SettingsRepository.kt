@@ -12,6 +12,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.jackwener.dsh.core.designsystem.CustomThemePack
+import io.github.jackwener.dsh.core.designsystem.ThemePacks
 import io.github.jackwener.dsh.core.extensions.McpServer
 import io.github.jackwener.dsh.core.extensions.RegistryMode
 import io.github.jackwener.dsh.core.model.PermissionPreset
@@ -88,6 +90,10 @@ data class Settings(
     val dailyTokenLimit: Long = 0,
     val sessionTokenLimit: Long = 0,
     val theme: ThemeMode = ThemeMode.System,
+    /** Selected theme pack id (built-in "minimal"/"classic" or a custom id). Unknown ids fall back to Minimal. */
+    val themePack: String = ThemePacks.DEFAULT_ID,
+    /** User-defined theme packs (name + accent seed); stored locally as JSON, never synced. */
+    val customThemePacks: List<CustomThemePack> = emptyList(),
     val workDetails: WorkDetails = WorkDetails.Standard,
     val busySend: BusySend = BusySend.Queue,
     /** Q-35: show a plain-language explanation on approval cards (original parameters stay visible). */
@@ -195,6 +201,7 @@ private val choiceMap = MapSerializer(String.serializer(), String.serializer())
 private val patternMap = MapSerializer(String.serializer(), ListSerializer(String.serializer()))
 private val catalogMap = MapSerializer(String.serializer(), ModelReasoning.serializer())
 private val priceMap = MapSerializer(String.serializer(), ModelPrice.serializer())
+private val customPackList = ListSerializer(CustomThemePack.serializer())
 
 private fun decodePatternMap(raw: String?): Map<String, List<String>> =
     raw?.let { runCatching { json.decodeFromString(patternMap, it) }.getOrNull() } ?: emptyMap()
@@ -219,6 +226,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val dailyTokens = longPreferencesKey("daily_tokens")
         val sessionTokens = longPreferencesKey("session_tokens")
         val theme = stringPreferencesKey("theme")
+        val themePack = stringPreferencesKey("theme_pack")
+        val customThemePacks = stringPreferencesKey("custom_theme_packs")
         val workDetails = stringPreferencesKey("work_details")
         val busySend = stringPreferencesKey("busy_send")
         val plainApprovals = booleanPreferencesKey("plain_approvals")
@@ -288,6 +297,10 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         dailyTokenLimit = this[K.dailyTokens] ?: 0,
         sessionTokenLimit = this[K.sessionTokens] ?: 0,
         theme = this[K.theme]?.let { v -> ThemeMode.entries.firstOrNull { it.name == v } } ?: ThemeMode.System,
+        themePack = this[K.themePack] ?: ThemePacks.DEFAULT_ID,
+        customThemePacks = runCatching {
+            this[K.customThemePacks]?.let { json.decodeFromString(customPackList, it) }
+        }.getOrNull()?.let(ThemePacks::sanitizeCustom) ?: emptyList(),
         workDetails = this[K.workDetails]?.let { v -> WorkDetails.entries.firstOrNull { it.name == v } } ?: WorkDetails.Standard,
         busySend = this[K.busySend]?.let { v -> BusySend.entries.firstOrNull { it.name == v } } ?: BusySend.Queue,
         plainApprovals = this[K.plainApprovals] ?: false,
@@ -389,6 +402,10 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         it[K.dailyTokens] = daily; it[K.sessionTokens] = session
     }
     suspend fun setTheme(mode: ThemeMode) = context.store.edit { it[K.theme] = mode.name }
+    suspend fun setThemePack(id: String) = context.store.edit { it[K.themePack] = id }
+    suspend fun setCustomThemePacks(packs: List<CustomThemePack>) = context.store.edit {
+        it[K.customThemePacks] = json.encodeToString(customPackList, ThemePacks.sanitizeCustom(packs))
+    }
     suspend fun setWorkDetails(v: WorkDetails) = context.store.edit { it[K.workDetails] = v.name }
     suspend fun setBusySend(v: BusySend) = context.store.edit { it[K.busySend] = v.name }
     suspend fun setPlainApprovals(on: Boolean) = context.store.edit { it[K.plainApprovals] = on }

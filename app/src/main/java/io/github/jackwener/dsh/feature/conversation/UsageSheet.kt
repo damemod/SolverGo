@@ -26,6 +26,7 @@ import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshType
+import io.github.jackwener.dsh.core.designsystem.DshSheet
 import io.github.jackwener.dsh.core.designsystem.Fmt
 import io.github.jackwener.dsh.core.designsystem.Radius
 import io.github.jackwener.dsh.core.designsystem.SettingsCard
@@ -58,27 +59,21 @@ private fun modelName(ref: ModelRef?, settings: Settings): String = when {
  * by the controller and keyed by the child path below it. [onPrices] opens those settings (null:
  * not offered).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UsageSheet(cost: SessionCost, settings: Settings, remote: Boolean, subagentStatus: Map<String, RowStatus> = emptyMap(), onPrices: (() -> Unit)?, onDismiss: () -> Unit) {
     val c = Dsh.colors
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val u = cost.usage.total
-    ModalBottomSheet(onDismiss, sheetState = sheet, containerColor = c.bgLayer2,
-        shape = Radius.panel.copy(bottomStart = androidx.compose.foundation.shape.CornerSize(0.dp), bottomEnd = androidx.compose.foundation.shape.CornerSize(0.dp)),
-        scrimColor = c.scrim, tonalElevation = 0.dp) {
-        Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp).verticalScroll(rememberScrollState())
-            .navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.usage_sheet_title), style = DshType.s14m, color = c.labelPrimary)
-            if (cost.usage.isEmpty) {
-                Text(stringResource(R.string.usage_empty), style = DshType.xs13, color = c.labelTertiary)
-                return@Column
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Figure(stringResource(R.string.usage_input), Fmt.tokens(u.input))
-                Figure(stringResource(R.string.usage_cached), Fmt.tokens(u.cacheRead))
-                Figure(stringResource(R.string.usage_output), Fmt.tokens(u.output))
-            }
+    DshSheet(onDismiss, title = stringResource(R.string.usage_sheet_title),
+        contentModifier = Modifier.verticalScroll(rememberScrollState())) {
+        if (cost.usage.isEmpty) {
+            Text(stringResource(R.string.usage_empty), style = DshType.xs13, color = c.labelTertiary)
+            return@DshSheet
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Figure(stringResource(R.string.usage_input), Fmt.tokens(u.input), Modifier.weight(1f))
+            Figure(stringResource(R.string.usage_cached), Fmt.tokens(u.cacheRead), Modifier.weight(1f))
+            Figure(stringResource(R.string.usage_output), Fmt.tokens(u.output), Modifier.weight(1f))
+        }
             val details = listOfNotNull(
                 u.cacheHitRate?.let { stringResource(R.string.usage_cache_hit_short, Fmt.percent(it)) },
                 u.cacheWrite.takeIf { it > 0 }?.let { stringResource(R.string.usage_cache_write, Fmt.tokens(it)) },
@@ -124,12 +119,11 @@ fun UsageSheet(cost: SessionCost, settings: Settings, remote: Boolean, subagentS
             if (onPrices != null && cost.unpriced.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 DButton(stringResource(R.string.usage_set_prices), { onDismiss(); onPrices() }, variant = BtnVariant.Outline, size = BtnSize.Sm)
             }
-        }
     }
 }
 
 @Composable
-private fun Figure(label: String, value: String) = Column {
+private fun Figure(label: String, value: String, modifier: Modifier = Modifier) = Column(modifier) {
     Text(value, style = DshType.l20, color = Dsh.colors.labelPrimary)
     Text(label, style = DshType.xxs12, color = Dsh.colors.labelTertiary)
 }

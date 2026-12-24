@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -417,10 +418,11 @@ private fun TurnHeader(turn: Turn, open: Boolean, onToggle: () -> Unit) {
 private fun UserMessage(u: UserMsg, compact: Boolean, actions: TurnActions?) {
     val c = Dsh.colors
     val context = LocalContext.current
-    val maxW = (LocalConfiguration.current.screenWidthDp * 0.82f).dp
     var menu by remember { mutableStateOf(false) }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val longPress = actions?.let { { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true } }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val maxW = maxWidth * 0.82f
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         Box {
             Column(horizontalAlignment = Alignment.End) {
@@ -453,6 +455,7 @@ private fun UserMessage(u: UserMsg, compact: Boolean, actions: TurnActions?) {
             IconBtn(R.drawable.dsw_copy_outline, { copyText(context, u.text) }, iconSize = 15.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.copy_message))
             if (actions?.enabled == true) IconBtn(R.drawable.dsw_edit_outline, { actions.edit(u) }, iconSize = 15.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.msg_edit))
         }
+    }
     }
 }
 
@@ -500,12 +503,14 @@ private const val USER_FOLD_LINES = 5
 /** A message steered into the running turn that dsh has not logged yet: the user bubble, dimmed, with its state. */
 @Composable
 private fun PendingSteer(m: SteerMessage) {
-    val maxW = (LocalConfiguration.current.screenWidthDp * 0.82f).dp
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val maxW = maxWidth * 0.82f
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).alpha(0.6f), horizontalAlignment = Alignment.End) {
         if (m.images > 0) Tag(stringResource(R.string.images_n, m.images), modifier = Modifier.padding(bottom = 8.dp))
         if (m.text.isNotBlank()) UserBubble(m.text, Modifier.widthIn(max = maxW))
         Spacer(Modifier.height(6.dp))
         Tag(stringResource(R.string.steer_pending), Tone.Neutral)
+    }
     }
 }
 

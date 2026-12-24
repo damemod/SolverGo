@@ -34,6 +34,7 @@ import io.github.jackwener.dsh.core.designsystem.CodeCard
 import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.DIcon
 import io.github.jackwener.dsh.core.designsystem.Dsh
+import io.github.jackwener.dsh.core.designsystem.DshSheet
 import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.Fmt
 import io.github.jackwener.dsh.core.designsystem.KeyValue
@@ -58,45 +59,40 @@ fun InstallSheet(vm: ExtensionsViewModel, onOpenMcp: () -> Unit) {
     val state by vm.install.state.collectAsStateWithLifecycle()
     if (state == InstallFlow.State.Idle) return
     val c = Dsh.colors
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet({ if (state is InstallFlow.State.Installing) vm.install.cancel() else vm.install.dismiss() }, sheetState = sheet, containerColor = c.bgLayer2,
-        shape = Radius.panel.copy(bottomStart = androidx.compose.foundation.shape.CornerSize(0.dp), bottomEnd = androidx.compose.foundation.shape.CornerSize(0.dp)),
-        scrimColor = c.scrim, tonalElevation = 0.dp) {
-        Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp).verticalScroll(rememberScrollState())
-            .navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            when (val s = state) {
-                is InstallFlow.State.Inspecting -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spinner(16.dp); Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text(s.input.spec, style = DshType.s14m, color = c.labelPrimary, maxLines = 2)
-                        ShimmerText(stringResource(R.string.ext_inspecting), DshType.xs13, c.labelTertiary, true)
-                    }
+    DshSheet({ if (state is InstallFlow.State.Installing) vm.install.cancel() else vm.install.dismiss() },
+        contentModifier = Modifier.verticalScroll(rememberScrollState())) {
+        when (val s = state) {
+            is InstallFlow.State.Inspecting -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Spinner(16.dp); Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(s.input.spec, style = DshType.s14m, color = c.labelPrimary, maxLines = 2)
+                    ShimmerText(stringResource(R.string.ext_inspecting), DshType.xs13, c.labelTertiary, true)
                 }
-                is InstallFlow.State.Confirm -> ConfirmCard(vm, s.info, error = null)
-                is InstallFlow.State.Installing -> {
-                    Header(s.info?.titleText ?: s.info?.name ?: s.input.spec, s.info?.version)
-                    val progress by vm.store.progress.collectAsStateWithLifecycle()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Spinner(14.dp); Spacer(Modifier.width(8.dp))
-                        ShimmerText(phaseText(progress[s.requestId]), DshType.xs13, c.labelSecondary, true)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        DButton(stringResource(R.string.cancel), { vm.install.cancel() }, variant = BtnVariant.Outline, size = BtnSize.Sm)
-                    }
-                }
-                is InstallFlow.State.Done -> {
-                    Header(s.info?.titleText ?: s.info?.name.orEmpty(), s.view.version ?: s.info?.version)
-                    Text(stringResource(R.string.ext_installed_done, s.info?.titleText ?: s.info?.name.orEmpty()), style = DshType.s14, color = c.labelPrimary)
-                    Text(stringResource(R.string.ext_installed_restart), style = DshType.xs13, color = c.labelTertiary)
-                    s.view.warnings.forEach { Text(it, style = DshType.xxs12, color = c.warnLabel) }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        DButton(stringResource(R.string.close), { vm.install.dismiss() }, size = BtnSize.Sm)
-                    }
-                }
-                is InstallFlow.State.Failed -> if (s.info != null && s.error.code == "incompatible-version") ConfirmCard(vm, s.info, s.error)
-                    else FailedCard(vm, s, onOpenMcp)
-                InstallFlow.State.Idle -> {}
             }
+            is InstallFlow.State.Confirm -> ConfirmCard(vm, s.info, error = null)
+            is InstallFlow.State.Installing -> {
+                Header(s.info?.titleText ?: s.info?.name ?: s.input.spec, s.info?.version)
+                val progress by vm.store.progress.collectAsStateWithLifecycle()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spinner(14.dp); Spacer(Modifier.width(8.dp))
+                    ShimmerText(phaseText(progress[s.requestId]), DshType.xs13, c.labelSecondary, true)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    DButton(stringResource(R.string.cancel), { vm.install.cancel() }, variant = BtnVariant.Outline, size = BtnSize.Sm)
+                }
+            }
+            is InstallFlow.State.Done -> {
+                Header(s.info?.titleText ?: s.info?.name.orEmpty(), s.view.version ?: s.info?.version)
+                Text(stringResource(R.string.ext_installed_done, s.info?.titleText ?: s.info?.name.orEmpty()), style = DshType.s14, color = c.labelPrimary)
+                Text(stringResource(R.string.ext_installed_restart), style = DshType.xs13, color = c.labelTertiary)
+                s.view.warnings.forEach { Text(it, style = DshType.xxs12, color = c.warnLabel) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    DButton(stringResource(R.string.close), { vm.install.dismiss() }, size = BtnSize.Sm)
+                }
+            }
+            is InstallFlow.State.Failed -> if (s.info != null && s.error.code == "incompatible-version") ConfirmCard(vm, s.info, s.error)
+                else FailedCard(vm, s, onOpenMcp)
+            InstallFlow.State.Idle -> {}
         }
     }
 }

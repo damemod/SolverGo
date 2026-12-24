@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -82,7 +84,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import io.github.jackwener.dsh.feature.settings.isZh
 
-/** The approval-style card frame: warn border, warn strip, scrolling body, right-aligned actions. */
+/** The approval-style card frame: warn border, warn strip, scrolling body, right-aligned wrapping actions. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AttentionCard(strip: String, answered: Boolean, body: @Composable ColumnScope.() -> Unit, actions: @Composable () -> Unit) {
     val c = Dsh.colors
@@ -94,25 +97,27 @@ private fun AttentionCard(strip: String, answered: Boolean, body: @Composable Co
             Text(strip, style = DshType.xs13.copy(lineHeight = DshType.xxs12.lineHeight), color = c.warnLabel)
         }
         Column(Modifier.weight(1f, fill = false).heightIn(max = 336.dp).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = body)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) { actions() }
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) { actions() }
     }
 }
 
-/** Approval argument preview: bounded preview, explicit expand/collapse, single source of the shown text. */
+/** Raw arguments are one explicit disclosure: collapsed in plain mode, expanded by default otherwise. */
 @Composable
 private fun ApprovalArguments(fullArgs: String?, expanded: Boolean, onToggle: () -> Unit) {
     if (fullArgs.isNullOrBlank()) return
     val c = Dsh.colors
     val truncated = fullArgs.length > 1500
-    if (truncated) {
+    Row(Modifier.fillMaxWidth().clip(Radius.sm).pressable(onToggle, Radius.sm).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.approval_raw_params), Modifier.weight(1f), style = DshType.xs13m, color = c.labelSecondary)
         Text(stringResource(if (expanded) R.string.approval_args_collapse else R.string.approval_args_expand),
-            style = DshType.xs13m, color = c.labelSecondary, modifier = Modifier.pressable(onToggle))
-        if (!expanded) Text(stringResource(R.string.approval_args_truncated), style = DshType.xxs12, color = c.labelTertiary)
+            style = DshType.xs13, color = c.link)
     }
-    val text = if (expanded) fullArgs else fullArgs.take(1500)
-    if (expanded) Box(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
-        Text(text, style = DshType.mono13, color = c.labelTertiary)
-    } else Text(text, style = DshType.mono13, color = c.labelTertiary)
+    if (truncated && !expanded) Text(stringResource(R.string.approval_args_truncated), style = DshType.xxs12, color = c.labelTertiary)
+    // The surrounding attention card already scrolls; expanding shows the full text inline (no nested scroll).
+    if (expanded) Text(fullArgs, style = DshType.mono13, color = c.labelTertiary)
 }
 
 /** Fine-grained structured semantic description; clickable in plain mode to reveal raw arguments. */
@@ -166,7 +171,6 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
     val c = Dsh.colors
     val context = LocalContext.current
     var answered by remember(a.requestKey) { mutableStateOf(false) }
-    var expanded by remember(a.requestKey) { mutableStateOf(false) }
     ReenableAfter(answered) { answered = false }
     val info = ToolPresentation.info(a.toolName)
     // A3：审批卡是人类审批人的唯一依据。参数里的 U+202E 等双向覆盖符会把"收件人 / 路径 / URL"
@@ -176,6 +180,11 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
     // C5: render the same semantic projection the store bound to displayedIntentDigest.
     val intent = a.intent ?: io.github.jackwener.dsh.core.session.ApprovalIntent.project(a.toolName, shownArgs)
     val fullArgs = remember(shownArgs) { shownArgs?.takeIf { it.isNotBlank() && it != "{}" }?.let(::prettyJson) }
+    // Plain mode keeps raw arguments folded; standard mode opens short arguments directly. Unparseable
+    // intents always open the raw arguments (they are the only reliable description then).
+    var expanded by remember(a.requestKey) {
+        mutableStateOf(!intent.confidence || (!plain && (fullArgs?.length ?: 0) <= 1500))
+    }
     AttentionCard(stringResource(R.string.waiting_approval), answered, body = {
         Text(shownReason?.takeIf { it.isNotBlank() } ?: stringResource(R.string.approval_headline, stringResource(info.title)),
             style = DshType.s14m.copy(fontSize = DshType.base16.fontSize * 0.94f, lineHeight = DshType.base16.lineHeight), color = c.labelPrimary)
@@ -184,28 +193,27 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
             if (a.risk == Risk.dangerous) Tag(stringResource(R.string.risk_dangerous), Tone.Error)
             else if (a.risk == Risk.sensitive) Tag(stringResource(R.string.risk_sensitive), Tone.Warn)
         }
-        if (plain) {
-            // 简明模式：结构化语义描述为主，默认折叠原始参数；点描述才展开。
-            if (intent.confidence) ApprovalIntentRows(intent, clickable = true, onToggle = { expanded = !expanded })
-            else Text(stringResource(R.string.intent_unparsed), style = DshType.xs13, color = c.error)
-            if (a.outward) Text(stringResource(R.string.approval_plain_outward), style = DshType.xs13, color = c.error)
-            if (a.risk == Risk.sensitive) Text(stringResource(R.string.approval_plain_sensitive), style = DshType.xs13, color = c.error)
-            if (expanded || !intent.confidence) ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
-        } else {
-            if (intent.confidence) ApprovalIntentRows(intent, clickable = false, onToggle = null)
-            else Text(stringResource(R.string.intent_unparsed), style = DshType.xs13, color = c.error)
-            ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
+        val notes = mutableListOf<String>()
+        if (plain && a.outward) notes += stringResource(R.string.approval_plain_outward)
+        if (plain && a.risk == Risk.sensitive) notes += stringResource(R.string.approval_plain_sensitive)
+        if (!a.preflightVerifiable) notes += stringResource(R.string.approval_unverifiable_note)
+        if (a.unrestricted) notes += stringResource(R.string.approval_unrestricted_note)
+        if (a.untrusted) notes += stringResource(R.string.approval_untrusted_note)
+        if (a.risk == Risk.dangerous) notes += stringResource(R.string.approval_dangerous_note)
+        if (notes.isNotEmpty()) Column(Modifier.fillMaxWidth().clip(Radius.md).background(c.warnTertiary).padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            notes.forEach { note -> Text(note, style = DshType.xs13, color = c.warnLabel) }
         }
-        if (!a.preflightVerifiable) Text(stringResource(R.string.approval_unverifiable_note), style = DshType.xs13, color = c.error)
-        if (a.unrestricted) Text(stringResource(R.string.approval_unrestricted_note), style = DshType.xs13, color = c.error)
-        if (a.untrusted) Text(stringResource(R.string.approval_untrusted_note), style = DshType.xs13, color = c.error)
+        // Both modes share one structure: semantic summary first, raw arguments behind one disclosure.
+        if (intent.confidence) ApprovalIntentRows(intent, clickable = false, onToggle = null)
+        else Text(stringResource(R.string.intent_unparsed), style = DshType.xs13, color = c.error)
+        ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
         // say what "始终允许" would cover here, so the grant is never a blind whole-tool switch.
         a.scope?.let { scope ->
             val label = if (scope.resource == io.github.jackwener.dsh.core.session.ScopeKey.ANY)
                 stringResource(R.string.grants_scope_any) else scope.resource
             Text(stringResource(R.string.approval_scope_note, label, a.scopeTtlMinutes), style = DshType.xs13, color = c.labelSecondary)
         }
-        if (a.risk == Risk.dangerous) Text(stringResource(R.string.approval_dangerous_note), style = DshType.xs13, color = c.labelSecondary)
     }) {
         DButton(stringResource(R.string.reject), { answered = true; onAnswer(ApprovalOutcome.Reject) }, variant = BtnVariant.Outline, enabled = !answered)
         DButton(stringResource(R.string.allow_once), { answered = true; onAnswer(ApprovalOutcome.AllowOnce) },

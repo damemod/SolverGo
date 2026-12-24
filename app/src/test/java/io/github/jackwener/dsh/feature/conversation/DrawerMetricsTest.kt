@@ -1,0 +1,50 @@
+package io.github.jackwener.dsh.feature.conversation
+
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** Deterministic checks for the responsive three-stop sidebar widths (no Compose UI test dependency). */
+class DrawerMetricsTest {
+    @Test fun `small phone keeps part of the conversation visible`() {
+        val m = DrawerMetrics.of(320.dp)
+        assertEquals(64f, m.rail.value, 0.01f)
+        assertEquals(272f, m.full.value, 0.01f)
+        assertEquals(0f, m.width(DrawerStop.Closed).value, 0.01f)
+        assertEquals(64f, m.width(DrawerStop.Rail).value, 0.01f)
+        assertEquals(272f, m.width(DrawerStop.Full).value, 0.01f)
+    }
+
+    @Test fun `ordinary phone caps the full drawer at 300 dp`() {
+        val m = DrawerMetrics.of(360.dp)
+        assertEquals(64.8f, m.rail.value, 0.01f)
+        assertEquals(300f, m.full.value, 0.01f)
+    }
+
+    @Test fun `large phone and foldable keep the rail bounded`() {
+        val large = DrawerMetrics.of(412.dp)
+        assertEquals(74.16f, large.rail.value, 0.01f)
+        assertEquals(300f, large.full.value, 0.01f)
+
+        val wide = DrawerMetrics.of(600.dp)
+        assertEquals(80f, wide.rail.value, 0.01f)
+        assertEquals(300f, wide.full.value, 0.01f)
+    }
+
+    @Test fun `very narrow window still leaves a 48 dp conversation sliver`() {
+        val m = DrawerMetrics.of(280.dp)
+        assertEquals(64f, m.rail.value, 0.01f)
+        assertEquals(232f, m.full.value, 0.01f)
+    }
+
+    @Test fun `release settles to the nearest of the three stops`() {
+        val m = DrawerMetrics.of(320.dp) // rail = 64, full = 272
+        assertEquals(DrawerStop.Closed, m.nearest(0.dp))
+        assertEquals(DrawerStop.Closed, m.nearest(31.9.dp))
+        assertEquals(DrawerStop.Rail, m.nearest(32.dp))
+        assertEquals(DrawerStop.Rail, m.nearest(100.dp))
+        assertEquals(DrawerStop.Rail, m.nearest(167.9.dp))
+        assertEquals(DrawerStop.Full, m.nearest(168.dp))
+        assertEquals(DrawerStop.Full, m.nearest(272.dp))
+    }
+}

@@ -1,0 +1,96 @@
+package io.github.jackwener.dsh.core.designsystem
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import kotlinx.serialization.Serializable
+
+/** A user-defined theme pack: a name and one accent seed, derived from the Minimal pack in both modes. */
+@Serializable
+data class CustomThemePack(val id: String, val name: String, val accent: Long)
+
+/**
+ * Theme pack framework. Built-in packs are complete light/dark token sets; a custom pack only stores
+ * a name and an accent seed (persisted in DataStore as JSON), and its palette is derived from Minimal
+ * so adding another pack or editing a color needs no schema change.
+ */
+data class ThemePack(val id: String, val light: DshColors, val dark: DshColors)
+
+object ThemePacks {
+    const val MINIMAL = "minimal"
+    const val CLASSIC = "classic"
+    const val DEFAULT_ID = MINIMAL
+    const val CUSTOM_PREFIX = "custom-"
+    private const val MAX_CUSTOM = 24
+
+    val Minimal = ThemePack(MINIMAL, MinimalLight, MinimalDark)
+    val Classic = ThemePack(CLASSIC, LightDsh, DarkDsh)
+
+    fun builtIns(): List<ThemePack> = listOf(Minimal, Classic)
+
+    /** Unknown ids and deleted custom packs fall back to Minimal; Classic keeps the faithful DSH tokens. */
+    fun resolve(id: String?, custom: List<CustomThemePack>): ThemePack {
+        if (id == CLASSIC) return Classic
+        if (id != null && id.startsWith(CUSTOM_PREFIX)) {
+            sanitizeCustom(custom).firstOrNull { it.id == id }?.let { return custom(it) }
+        }
+        return Minimal
+    }
+
+    fun custom(spec: CustomThemePack): ThemePack {
+        val accent = Color((0xFF000000L or (spec.accent and 0xFFFFFF)).toInt())
+        return ThemePack(spec.id, withAccent(MinimalLight, accent, false), withAccent(MinimalDark, accent, true))
+    }
+
+    private fun withAccent(base: DshColors, accent: Color, dark: Boolean): DshColors = base.copy(
+        business = accent,
+        info = accent,
+        link = accent,
+        businessTertiary = lerp(base.bgBase, accent, if (dark) 0.24f else 0.13f),
+        bubble = lerp(base.bgBase, accent, if (dark) 0.22f else 0.08f),
+    )
+
+    fun sanitizeCustom(list: List<CustomThemePack>): List<CustomThemePack> = list
+        .filter { it.id.startsWith(CUSTOM_PREFIX) && it.id.length <= 80 && it.name.isNotBlank() && it.name.length <= 40 }
+        .map { it.copy(name = it.name.trim(), accent = it.accent and 0xFFFFFF) }
+        .distinctBy { it.id }
+        .take(MAX_CUSTOM)
+
+    /** "RRGGBB" (with or without '#') → 24-bit color, else null. */
+    fun parseAccent(raw: String): Long? {
+        val s = raw.trim().removePrefix("#")
+        if (s.length != 6) return null
+        return s.toLongOrNull(16)?.and(0xFFFFFF)
+    }
+
+    fun accentHex(accent: Long): String = "#%06X".format(accent and 0xFFFFFF)
+
+    /** First unused "custom-N" id. */
+    fun nextCustomId(existing: List<CustomThemePack>): String {
+        val used = existing.map { it.id }.toSet()
+        var n = 1
+        while ("$CUSTOM_PREFIX$n" in used) n++
+        return "$CUSTOM_PREFIX$n"
+    }
+
+    /** Foreground that stays readable on [fill] (accent buttons, send/mic glyphs, Info buttons). */
+    fun onAccent(fill: Color): Color = if (fill.luminance() > 0.55f) Color(0xFF14171C) else Color.White
+
+    /** Keeps [preferred] when it reads on [fill], else moves it toward black/white until it does. */
+    fun readableOn(fill: Color, preferred: Color): Color {
+        val target = if (fill.luminance() > 0.5f) Color.Black else Color.White
+        var ink = preferred
+        var step = 0
+        while (contrast(ink, fill) < 4.5f && step < 4) {
+            ink = lerp(ink, target, 0.25f)
+            step++
+        }
+        return ink
+    }
+
+    private fun contrast(a: Color, b: Color): Float {
+        val la = a.luminance()
+        val lb = b.luminance()
+        return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
+    }
+}

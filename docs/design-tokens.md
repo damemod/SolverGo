@@ -400,3 +400,12 @@ Plus markdown/code styles (h1–h4, base, table, small, code 12/19, codeBlock 11
 **Elevation**: tonal elevation 0; a `Hairline` (0.5dp) `outline` border plus a very soft shadow (≈2–3dp, alpha 3–5%) for menus/dialogs/composer; flat cards: 0.5dp `outline` border, no shadow.
 
 **Motion**: `tween(200, easing = FastOutSlowInEasing)` default; fast 100ms, slow 300ms.
+
+## 9. Android theme packs and layout conventions
+
+- **Built-in packs**: `Minimal` (default, app-specific comfort tuning: slightly off-white surfaces, lighter borders, deeper caption/status text) and `Classic` (the faithful DSH token set above). Both keep the same `DshColors` semantic slots and M3 derivation (`schemeOf`); only token values differ.
+- **Custom packs**: persist `id/name/accent` (hex) locally in DataStore JSON (`custom-N` ids); no network or sync. The light/dark palettes are derived from `Minimal` by replacing `business`/`info`/`link` and tinting `businessTertiary`/`bubble` with the accent. Unknown/deleted ids fall back to `Minimal`. Status/neutral tokens stay stable so success/warn/error keep their meaning.
+- **Contrast**: `ThemePacks.onAccent` picks dark/light glyph ink for accent-filled buttons (send/mic/Info); `ThemePacks.readableOn` darkens/lightens tag foregrounds until 4.5:1 on their tinted container. Prefer these helpers over hardcoded `Color.White` on accent fills.
+- **Theme pack UI**: 设置 → 通用 → 外观 → 主题包 opens one dialog covering built-in selection, custom creation (name + accent hex/swatches), edit and delete; deleting the active custom pack selects `Minimal`.
+- **Shared layout primitives**: `DshSheet` is the only bottom-sheet frame (16 dp gutters, window-relative 85% height cap, nav-bar inset, base-strong-16 title); `Segmented` wraps text to two lines instead of truncating; list-like metadata uses `FlowRow`/horizontal scroll where labels vary by language. Top bars are 56 dp; settings rows are 16/10 dp with hairline `borderL1` separators; settings cards use `borderL3` at R20; `DshSheet`/dialogs use R28.
+- **Theme/color usage**: accents are reserved for selection, links and primary/info actions; status colors only for state tags and risk notes. Prefer `Dsh.colors` slots; do not hardcode neutral surface/menu colors in feature code.

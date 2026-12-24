@@ -113,8 +113,8 @@ enum class SettingsSection(val label: Int, val icon: Int) {
     /** 远程主机 (#51): computers whose dsh the app drives over SSH. */
     Remote(R.string.set_remote, R.drawable.dsw_workspace_tree_outline),
     Modes(R.string.set_modes, R.drawable.dsw_agent_preset_outline),
-    Usage(R.string.set_usage, R.drawable.dsw_gauge_outline), Phone(R.string.set_phone, R.drawable.dsw_shield_outline),
-    Privacy(R.string.set_privacy, R.drawable.dsw_shield_outline),
+    Usage(R.string.set_usage, R.drawable.dsw_gauge_outline), Phone(R.string.set_phone, R.drawable.dsw_perm_workspace_write),
+    Privacy(R.string.set_privacy, R.drawable.dsw_perm_auto_review),
     About(R.string.set_about, R.drawable.dsw_info_outline);
     companion object {
         /** null (blank / unknown) = the section index. 网页搜索 was folded into 能力. */
@@ -132,7 +132,8 @@ fun SettingsPage(title: String, onBack: () -> Unit, content: @Composable () -> U
     Column(Modifier.fillMaxSize().background(Dsh.colors.bgBase).statusBarsPadding()) {
         DTopBar(title, onBack)
         // IME insets first so focused fields and their buttons stay above the keyboard.
-        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding()
+            .padding(horizontal = 16.dp).padding(top = 8.dp).padding(bottom = 24.dp)) {
             content()
         }
     }
@@ -152,7 +153,6 @@ fun SettingsSectionScreen(section: SettingsSection, onBack: () -> Unit, open: (R
         when (section) {
             SettingsSection.Account -> {
                 val hasKey by vm.hasKeyFlow.collectAsStateWithLifecycle()
-                Spacer(Modifier.height(8.dp))
                 io.github.jackwener.dsh.feature.account.AccountSettingsSection(vm.account, usingApiKey = hasKey)
             }
             SettingsSection.General -> GeneralSection(vm) { open(ProviderRoute(preset = it)) }
@@ -195,18 +195,27 @@ fun ModeScreen(route: ModeRoute, onBack: () -> Unit, onReplace: (String) -> Unit
 @Composable
 private fun SettingsIndex(extUpdates: Int, onOpen: (SettingsSection) -> Unit) {
     val c = Dsh.colors
-    Spacer(Modifier.height(8.dp))
-    SettingsCard {
-        SettingsSection.entries.forEachIndexed { i, s ->
-            SettingsRow(stringResource(s.label), divider = i > 0, onClick = { onOpen(s) },
-                leading = { DIcon(s.icon, size = 18.dp, tint = c.labelSecondary) },
-                trailing = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        // 扩展: "N 个可更新" (updates are never automatic, §7.3).
-                        if (s == SettingsSection.Extensions && extUpdates > 0) Tag(stringResource(R.string.ext_updates_badge, extUpdates), Tone.Info)
-                        DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary)
-                    }
-                })
+    // Ordered by how often the entry is used; the groups keep the index scannable without one long card.
+    val groups = listOf(
+        R.string.settings_group_common to listOf(SettingsSection.General, SettingsSection.Model, SettingsSection.Agent, SettingsSection.Modes),
+        R.string.settings_group_device to listOf(SettingsSection.Phone, SettingsSection.Privacy),
+        R.string.settings_group_extensions to listOf(SettingsSection.Extensions, SettingsSection.Remote),
+        R.string.settings_group_account to listOf(SettingsSection.Account, SettingsSection.Usage, SettingsSection.About),
+    )
+    groups.forEach { (title, sections) ->
+        SettingsGroupTitle(stringResource(title))
+        SettingsCard {
+            sections.forEachIndexed { i, s ->
+                SettingsRow(stringResource(s.label), divider = i > 0, onClick = { onOpen(s) },
+                    leading = { DIcon(s.icon, size = 18.dp, tint = c.labelSecondary) },
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // 扩展: "N 个可更新" (updates are never automatic, §7.3).
+                            if (s == SettingsSection.Extensions && extUpdates > 0) Tag(stringResource(R.string.ext_updates_badge, extUpdates), Tone.Info)
+                            DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary)
+                        }
+                    })
+            }
         }
     }
 }
@@ -272,7 +281,6 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
             .onFailure { runCatching { context.startActivity(PermissionCatalog.appDetails(context)) } }
         Unit
     }
-    Spacer(Modifier.height(8.dp))
     SettingsCard {
         SettingsRow(stringResource(R.string.set_permission), stringResource(R.string.set_permission_desc), divider = false, stacked = true) {
             Segmented(PermissionPreset.entries.map { stringResource(PresetUi.label(it)) }, s.defaultPreset.ordinal, { vm.setDefaultPreset(PermissionPreset.entries[it]) })
@@ -282,6 +290,7 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
                 when (s.theme) { ThemeMode.Light -> 0; ThemeMode.Dark -> 1; ThemeMode.System -> 2 },
                 { vm.setTheme(listOf(ThemeMode.Light, ThemeMode.Dark, ThemeMode.System)[it]) })
         }
+        ThemePackSettingsRow(vm)
         // In-app language picker (#40): 跟随系统 + the languages in locales_config (AppLanguage).
         val languages = remember { AppLanguage.supported(context) }
         val language = remember(tick) { AppLanguage.current(context) }
@@ -355,7 +364,6 @@ private fun ModelSection(vm: SettingsViewModel, onProvider: (String) -> Unit) {
     val context = LocalContext.current
     var key by remember { mutableStateOf("") }
     val masked = remember(hasKey) { vm.maskedKey }
-    Spacer(Modifier.height(8.dp))
     // dsh provider card: grey fill, API key field, Cancel / Apply.
     Column(Modifier.fillMaxWidth().clip(Radius.lg).background(c.bgModule).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -571,7 +579,6 @@ private fun AboutSection(vm: SettingsViewModel) {
     val checks by vm.doctor.collectAsStateWithLifecycle()
     val engine by vm.engineState.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.runDoctor() }
-    Spacer(Modifier.height(8.dp))
     SettingsCard {
         SettingsRow("DSH", stringResource(R.string.version, BuildConfig.VERSION_NAME), divider = false,
             leading = { io.github.jackwener.dsh.core.designsystem.Whale(width = 22.dp) })
@@ -721,7 +728,6 @@ private fun PrivacySection(onOpenApp: (String) -> Unit, onAppNotes: () -> Unit,
     val c = Dsh.colors
     val s by vm.settings.collectAsStateWithLifecycle()
     var modelMenu by remember { mutableStateOf(false) }
-    SettingsGroupTitle(stringResource(R.string.set_privacy))
     SettingsCard {
         SettingsRow(stringResource(R.string.dual_llm_isolation), stringResource(R.string.dual_llm_isolation_desc), divider = false,
             trailing = { DSwitch(s.dualLlmIsolation, vm::setDualLlmIsolation) })
