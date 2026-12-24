@@ -18,6 +18,11 @@ current upstream release; the line numbers in our patches are against the versio
 | 27 `llm-lite-system-sections` | `@snnh/dsh-llm-service-lite` 0.2.1 | snnh/dsh-llm-service-lite | no | only if its newer versions still join system blocks without a separator (not checked) |
 | 28 `llm-lite-invisible-text` | `@snnh/dsh-llm-service-lite` 0.2.1 | snnh/dsh-llm-service-lite | no | yes, as is (strip zero-width / bidi control code points from tool results before they enter the model request) |
 | 29 `sdk-approval-args-digest` | `@deepseek-ai/dsh-sdk-jsonrpc-server` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | motivated by the app's approval→execute binding, behaviour is general | yes (carry an optional argsDigest through approval/request) |
+| 30 `engine-boot-cache` | `@deepseek-ai/dsh-app-boot` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | env-gated cache hooks are ours; the cache idea is general | yes (read-only build-time installation scope + parsed bundle patches, validated with a full fallback) |
+| 31 `tool-web-lazy-turndown` | `@deepseek-ai/dsh-tool-web` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | no | yes, as is (load turndown/domino on first HTML conversion) |
+| 32 `tool-fs-lazy-diff` | `@deepseek-ai/dsh-tool-fs` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | no | yes, as is (load `diff` on first hunk computation) |
+| 33 `api-gateway-lazy-ws` | `@deepseek-ai/dsh-api-gateway` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | no | yes, as is (load `ws` when a WebSocket lane is opened) |
+| 34 `util-time-lazy-libraries` | `@deepseek-ai/dsh-util-time` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | no | yes, as is (load Temporal and rrule on first recurrence/time use) |
 
 Patches 15 and 29 target dsh packages; 14, 16, 17, 18, 22, 23, 24, 26, 27 and 28 target the community adapter; dsh's own
 `dsh-llm-deepseek` adapter is not patched. One dsh-side note belongs with 17 (see "dsh core" below).
@@ -294,6 +299,25 @@ the field is absent.
 > arguments exist only in the host's `tool/call` event. A host that executes through another
 > channel keyed by `callId` cannot prove the executed arguments equal the approved ones. Forward an
 > optional `argsDigest` supplied by the approval waterfall, as this patch does.
+
+## 30: boot caches for the installation scope and parsed bundle patches
+
+**What it changes.** `dsh-app-boot` normally walks every installed package manifest to build the
+installation resolution and parses the shipped bundle `cordis.patch.yml` files on each boot (and again
+when the settings document is read). With `DSH_ANDROID_INSTALLATION_SCOPE` / `DSH_ANDROID_PATCH_CACHE`
+set (by the Android entry; desktop runs are unchanged), a validated JSON build artifact replaces the
+walk, and a parsed patch list keyed by the SHA-256 of the YAML text replaces the parse. Paths must stay
+inside the installation root, every record is shape-checked and the anchor pass still runs; anything
+missing, stale or malformed falls back to the original walk / YAML parse. Parsed lists are also cached
+in memory for the rest of the boot, so the repeated profile reads during startup do not re-parse YAML.
+
+## 31–34: lazy-load heavy libraries at first use
+
+**What they change.** Same module versions and behaviour, loaded by `require` on first use instead of
+at boot: `dsh-tool-web` creates its shared turndown converter (and domino) only when HTML is converted;
+`dsh-tool-fs` loads `diff` only for hunk diffs; `dsh-api-gateway` loads `ws` only when a WebSocket lane
+is opened; `dsh-util-time` loads the Temporal polyfill and `rrule` only for time/recurrence calls.
+Boot does not pay for modules a session never uses; the first use pays a one-time load.
 
 ## Not upstream material
 

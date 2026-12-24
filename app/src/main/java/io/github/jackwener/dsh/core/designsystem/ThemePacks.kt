@@ -88,10 +88,13 @@ object ThemePacks {
     }
 
     /** Foreground that stays readable on [fill] (accent buttons, send/mic glyphs, Info buttons). */
-    fun onAccent(fill: Color): Color = if (fill.luminance() > 0.25f) Color(0xFF14171C) else Color.White
+    private val accentInk = java.util.concurrent.ConcurrentHashMap<Color, Color>()
+    fun onAccent(fill: Color): Color = accentInk[fill] ?: (if (fill.luminance() > 0.25f) Color(0xFF14171C) else Color.White).also { accentInk[fill] = it }
 
     /** Keeps [preferred] when it reads on [fill], else moves it toward black/white until it does. */
     fun readableOn(fill: Color, preferred: Color): Color {
+        val key = fill to preferred
+        readableInk[key]?.let { return it }
         val target = if (fill.luminance() > 0.5f) Color.Black else Color.White
         var ink = preferred
         var step = 0
@@ -99,8 +102,9 @@ object ThemePacks {
             ink = lerp(ink, target, 0.25f)
             step++
         }
-        return ink
+        return ink.also { readableInk[key] = it }
     }
+    private val readableInk = java.util.concurrent.ConcurrentHashMap<Pair<Color, Color>, Color>()
 
     private fun contrast(a: Color, b: Color): Float {
         val la = a.luminance()

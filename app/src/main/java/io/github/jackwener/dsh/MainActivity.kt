@@ -60,9 +60,12 @@ import io.github.jackwener.dsh.nav.openSettings
 import androidx.navigation.NavHostController
 import androidx.navigation.NavDestination.Companion.hasRoute
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.lifecycleScope
 import javax.inject.Inject
 
@@ -75,11 +78,15 @@ data class MainBoot(
 
 @HiltViewModel
 class MainViewModel @Inject constructor(settings: SettingsRepository, secrets: SecretStore, account: AccountRepository) : ViewModel() {
-    private val deepSeek = secrets.read() != null || account.signedIn
     /** null = still loading (keeps the splash up). Second = past onboarding: a credential exists — an
      *  API key, a DeepSeek account login, or an enabled third-party provider — OR the user chose 跳过
-     *  (persisted). Skipping never fakes a credential; without one, sending still fails with a clear prompt. */
-    val boot = settings.settings.map { s ->
+     *  (persisted). Skipping never fakes a credential; without one, sending still fails with a clear prompt.
+     *  The stored key is decrypted once off the main thread: Keystore + AES-GCM is too slow to block the
+     *  first frame, and the splash already waits for this flow. */
+    val boot = combine(
+        flow { emit(withContext(Dispatchers.IO) { secrets.read() != null || account.signedIn }) },
+        settings.settings,
+    ) { deepSeek, s ->
         MainBoot(s.theme, s.themePack, s.customThemePacks,
             pastOnboarding(deepSeek, s.providers.any { p -> p.enabled }, s.onboardingSkipped))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)

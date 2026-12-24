@@ -169,6 +169,11 @@ node -e '
   fs.writeFileSync(out, JSON.stringify(names, null, 1) + "\n")
 ' "$NM" "$NM/@dsh-android/plugin-extensions/installation-packages.json"
 
+# Boot caches (patch 30): the installation package scope and the parsed bundle patch lists, so a
+# boot does not walk every package manifest or parse the shipped bundle YAML again. Built after
+# pruning so the scope matches what the zip ships; both are optional hints at runtime.
+log "writing boot caches (installation scope, parsed bundle patches)"
+node "$JS_DIR/scripts/engine-boot-cache.mjs" "$STAGE" || die "boot cache generation failed"
 
 # ── 7. verify ────────────────────────────────────────────────────────────────
 links=$(find "$STAGE" -type l | wc -l)
@@ -203,6 +208,24 @@ grep -q 'executeSessionTitleLlm' "$NM/@deepseek-ai/dsh-session-title-llm/lib/ind
 grep -q 'TRANSLATION_TEXT_LIMIT' "$NM/@deepseek-ai/dsh-experimental-translator/lib/index.js" || die "dsh-experimental-translator missing (plugin-guard translate.js translates reasoning through it)"
 [[ -f "$NM/@dsh-android/bundle-android/main.mjs" ]] || die "engine entry main.mjs missing"
 [[ -f "$NM/@dsh-android/plugin-extensions/pnpmfile.cjs" && -s "$NM/@dsh-android/plugin-extensions/installation-packages.json" ]] || die "plugin-extensions gate missing"
+grep -q 'readAndroidInstallationScope' "$NM/@deepseek-ai/dsh-app-boot/lib/index.js" || die "engine boot cache patch (30) missing"
+grep -q 'turndownFor' "$NM/@deepseek-ai/dsh-tool-web/lib/index.js" || die "tool-web lazy turndown patch (31) missing"
+grep -q 'structuredPatchFor' "$NM/@deepseek-ai/dsh-tool-fs/lib/index.js" || die "tool-fs lazy diff patch (32) missing"
+grep -q 'webSocketLibrariesFor' "$NM/@deepseek-ai/dsh-api-gateway/lib/index.js" || die "api-gateway lazy ws patch (33) missing"
+grep -q 'timeLibrariesFor' "$NM/@deepseek-ai/dsh-util-time/lib/index.js" || die "util-time lazy libraries patch (34) missing"
+[[ -f "$STAGE/android-installation-scope.json" && -f "$STAGE/android-patch-cache.json" ]] || die "boot caches missing"
+node -e '
+  const [stage] = process.argv.slice(1)
+  const fs = require("node:fs"), path = require("node:path")
+  const scope = JSON.parse(fs.readFileSync(path.join(stage, "android-installation-scope.json"), "utf8"))
+  if (scope.version !== 1 || !Array.isArray(scope.packages) || scope.packages.length === 0) throw new Error("bad installation scope")
+  const cache = JSON.parse(fs.readFileSync(path.join(stage, "android-patch-cache.json"), "utf8"))
+  if (cache.version !== 1 || cache.files === null || typeof cache.files !== "object") throw new Error("bad patch cache index")
+  for (const [digest, file] of Object.entries(cache.files)) {
+    if (!/^[0-9a-f]{64}$/.test(digest) || typeof file !== "string" || !file.startsWith("android-patch-cache/")) throw new Error("bad patch cache entry")
+    JSON.parse(fs.readFileSync(path.join(stage, file), "utf8"))
+  }
+' "$STAGE" || die "boot caches invalid"
 grep -q 'js patch 19' "$NM/@deepseek-ai/dsh-tools/lib/index.js" && grep -q 'js patch 19' "$NM/@deepseek-ai/dsh-commands/lib/index.js" || die "tool/command owner patch (19) missing"
 grep -q 'js patch 20' "$NM/@deepseek-ai/dsh-plugin-market/lib/index.js" || die "plugin-market fetch hook patch (20) missing"
 grep -q 'js patch 21' "$NM/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js" || die "SDK prompt steer patch (21) missing"

@@ -53,6 +53,11 @@ Environment (set with `Os.setenv` before start):
 
 `ENGINE_DIR` = `<filesDir>/engine/<first 16 hex chars of engine.sha256>/`, unpacked from the APK asset `engine.zip` (flat tree, **no symlinks**) when its `.installed` marker is missing; other version directories are deleted. The hash only keys the directory; it is not re-verified on the device (the APK signature covers the asset).
 
+`main.mjs` also derives two internal variables from the engine tree when the built caches are present
+(`android-installation-scope.json`, `android-patch-cache.json`; js patch 30): the app never sets them. The
+engine validates both (paths confined to the engine root, patch cache entries keyed by the YAML text's
+SHA-256) and falls back to the original package walk / YAML parse when one is missing, stale or malformed.
+
 ### 1.1 App settings layer (third-party providers)
 
 Before every engine start the app writes `$DSH_HOME/android/app-layer.patch.yml` (atomically, only when the
@@ -759,7 +764,8 @@ later, or send an SMS twice after a retry). The rules:
   engine.log); third-party models' reasoning levels for the composer (`android/models/reasoning`, §2).
 - dsh **0.3.0-rc.5** (pinned exactly in `js/engine/package.json`). The profile keeps dsh-sdk-app's `dsh-time-context` and
   `dsh-tool-ask-user`, and disables `otel` and `llm-pi-ai` (cold start:
-  ~1000 → ~500 modules at boot; build-engine prunes the provider SDKs only pi-ai reaches). Third-party models go
+  ~1000 → ~500 modules at boot, and patches 30–34 take the boot caches plus lazy turndown/domino, diff, ws, Temporal
+  and rrule out of the startup path; build-engine prunes the provider SDKs only pi-ai reaches). Third-party models go
   through `llm-service-lite` instead (`@snnh/dsh-llm-service-lite` 0.2.1, MIT, vendored as built in
   `js/packages/llm-service-lite/`: one ~220 KB module + `eventsource-parser`, no vendor SDK), mounted dormant: no
   route until the user patch layer (§1.1) supplies providers.

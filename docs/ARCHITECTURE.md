@@ -31,6 +31,8 @@ Shizuku 用户服务（shell uid，可选）：ShellUserService
 
 **启动**：`EngineManager` 调 `startForegroundService` 并 `bindService(BIND_IMPORTANT)`（不带 `BIND_AUTO_CREATE`，崩溃后系统不会自行重启服务，重启由 `RestartPolicy` 统一处理）。如果残留的 `:engine` 已经跑过 Node（上一个 `:main` 死了而 `:engine` 还活着），先杀掉再重新绑定。`EngineService.start` 依次：解压、创建管道和 socketpair、轮转 `files/logs/engine.log`、设置环境变量、在 16 MB 栈的线程里调 `NodeRuntime.nativeStart`。Node 退出后服务 `stopSelf` 并杀掉本进程。
 
+引擎启动时优先读取引擎包内的构建期缓存：安装包作用域清单（`android-installation-scope.json`，路径限制在引擎根内）与按 YAML 内容 SHA-256 索引的已解析 bundle patch（`android-patch-cache.json`），避免每次启动都全量遍历 `package.json` 与重复解析 YAML；缓存缺失、过期或畸形时回退原始逻辑。`turndown`/`domino`、`diff`、`ws`、`Temporal`/`rrule` 延迟到首次真正用到时加载（js patches 30–34，[js/README.md](../js/README.md)）。
+
 启动参数：`--expose-internals`、`NODE_OPTIONS` 中的各项、`--require android-env.cjs`、dsh 的 `bin.js --profile android`。zygote 派生的进程带 `AT_SECURE`，Node 会忽略 `NODE_OPTIONS`、`TMPDIR`、`NODE_COMPILE_CACHE`、`NODE_EXTRA_CA_CERTS`，所以选项另外放进 argv，其余由预加载脚本 `android-env.cjs` 从 `process.env` 恢复。
 
 主要环境变量（完整表见契约 §1）：
@@ -64,7 +66,7 @@ Shizuku 用户服务（shell uid，可选）：ShellUserService
 
 ## 两条通道
 
-**SDK 通道**（stdin/stdout）：dsh 原样的 SDK JSON-RPC 2.0，App 是客户端。用到的方法有 `initialize`、`session/prompt`、`session/resume`、`shutdown`、`android/session/permission`、`android/session/mode`，以及 `account/*`。dsh 发来的服务端请求有 `approval/request`、`user-question/ask`。每个 `session.event` 都原样写进 Room 的 `events` 表；对话视图和轨迹视图都是这份日志的投影（`core/session/Projection.kt`）。运行中的 `assistant/live-chunk` 是引擎从 dsh 的 `agent/assistant-stream` 桥来的临时预览（plugin-guard 约 20ms 合并连续文本/思考增量），只进独立的 `SessionStore.liveDraft(sessionId)` StateFlow、不入 Room 与 `SessionLive`，由 `LiveAssistantPreview` 局部收集，在持久 `assistant/message`/`assistant/attempt` 或回合结束时清空。
+**SDK 通道**（stdin/stdout）：dsh 原样的 SDK JSON-RPC 2.0，App 是客户端。用到的方法有 `initialize`、`session/prompt`、`session/resume`、`shutdown`、`android/session/permission`、`android/session/mode`，以及 `account/*`。dsh 发来的服务端请求有 `approval/request`、`user-question/ask`。每个 `session.event` 都原样写进 Room 的 `events` 表；对话视图和轨迹视图都是这份日志的投影（`core/session/Projection.kt`）。运行中的 `assistant/live-chunk` 是引擎从 dsh 的 `agent/assistant-stream` 桥来的临时预览（plugin-guard 约 20ms 合并连续文本/思考增量），只进独立的 `SessionStore.liveDraft(sessionId)` StateFlow、不入 Room 与 `SessionLive`，由 `LiveAssistantPreview` 局部收集，在持久 `assistant/message`/`assistant/attempt` 或回合结束时清空。实时预览只保留最后 16,000 字符，避免超长回复让每个增量都复制并重排整段文字；完整回复仍以持久消息为准。
 
 **能力桥**（`DSH_BRIDGE_FD`，AF_UNIX socketpair，换行分隔的 JSON-RPC）：`plugin-device` 调用 `capability/list` 把每个 `ToolDescriptor` 注册成 dsh 工具，再用 `capability/invoke` 执行。工具描述是静态的，Shizuku 是否可用、权限是否授予都放在调用结果里返回，避免改动描述导致整段缓存的 prompt 重新计费。超时和取消规则见契约 §3.1：每个工具有一个 `timeoutMs`，App 在截止前 5 秒作答；插件超时或本轮中止时发 `capability/cancel`；所有等待在动手前都会再检查一次调用是否仍然有效。
 

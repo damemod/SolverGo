@@ -14,6 +14,8 @@
 //     (libdshnode.so), so dsh's plugin manager installs plugins exactly as on desktop;
 //  4. a crash recorder and the boot journal (`ready` once the tree is up).
 // Extra argv after this script reaches the booted app unchanged (like bin.js's inner args).
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { installCrashRecorder, markBoot, prepareBoot } from '@dsh-android/plugin-extensions/boot.js'
 
 const boot = prepareBoot(process.env)
@@ -22,6 +24,16 @@ const boot = prepareBoot(process.env)
 process.env.DSH_NODE_BIN ||= boot.packageManager.command
 process.env.DSH_ANDROID_ENV_CJS ||= boot.paths.preload
 process.env.DSH_ANDROID_MCP_DIR ||= boot.paths.mcpServers
+// Built engine boot caches, when present (js patch 30): the installation package scope and the
+// parsed bundle patches, written beside the engine tree by js/build-engine.sh. A cache is only
+// a hint: the engine validates it and falls back to walking the tree / parsing the YAML.
+for (const [key, file] of [
+  ['DSH_ANDROID_INSTALLATION_SCOPE', 'android-installation-scope.json'],
+  ['DSH_ANDROID_PATCH_CACHE', 'android-patch-cache.json'],
+]) {
+  const path = join(boot.paths.engineDir, file)
+  if (process.env[key] === undefined && existsSync(path)) process.env[key] = path
+}
 installCrashRecorder(boot.paths)
 let ready = false
 // A stop before the tree is up (the app gave up or the user left) is not a failed boot. Until

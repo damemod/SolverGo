@@ -1,0 +1,123 @@
+--- a/@deepseek-ai/dsh-util-time/lib/index.js
++++ b/@deepseek-ai/dsh-util-time/lib/index.js
+@@ -1,5 +1,13 @@
+-import { Temporal } from "@js-temporal/polyfill";
+-import rrulePackage from "rrule";
++import { createRequire } from "node:module";
++/** DSH-Android (js patch 34): Temporal and rrule are loaded on first use, not at boot. */
++let timeLibraries;
++function timeLibrariesFor() {
++	if (timeLibraries === void 0) {
++		const require = createRequire(import.meta.url);
++		timeLibraries = { Temporal: require("@js-temporal/polyfill").Temporal, ...require("rrule") };
++	}
++	return timeLibraries;
++}
+ //#region lib/types/instant.js
+ /**
+ * Strict instant and local-calendar vocabulary for the boundaries that accept a
+@@ -61,7 +69,7 @@
+ */
+ function plainDateTime(time) {
+ 	try {
+-		return Temporal.PlainDateTime.from(time, { overflow: "reject" });
++		return timeLibrariesFor().Temporal.PlainDateTime.from(time, { overflow: "reject" });
+ 	} catch (error) {
+ 		/* v8 ignore next -- a rejected overflow answers a RangeError, so the false path is unreachable. */
+ 		if (error instanceof RangeError) return void 0;
+@@ -224,7 +232,7 @@
+ * @throws RangeError when `timeZone` is not a known zone or the calendar value does not exist.
+ */
+ function resolveLocalInstant(time, timeZone) {
+-	const local = time instanceof Temporal.PlainDateTime ? time : Temporal.PlainDateTime.from(time, { overflow: "reject" });
++	const local = time instanceof timeLibrariesFor().Temporal.PlainDateTime ? time : timeLibrariesFor().Temporal.PlainDateTime.from(time, { overflow: "reject" });
+ 	const zoned = local.toZonedDateTime(timeZone, { disambiguation: "earlier" });
+ 	return zoned.toPlainDateTime().equals(local) ? zoned.epochMilliseconds : void 0;
+ }
+@@ -362,7 +370,7 @@
+ const CRON_SEARCH_HORIZON_YEARS = 400;
+ /** Project an explicit instant into a calendar date in the rule's zone. */
+ function localDate(epoch, timeZone) {
+-	return Temporal.Instant.fromEpochMilliseconds(epoch).toZonedDateTimeISO(timeZone).toPlainDate();
++	return timeLibrariesFor().Temporal.Instant.fromEpochMilliseconds(epoch).toZonedDateTimeISO(timeZone).toPlainDate();
+ }
+ const CRON_FIELDS = [
+ 	{
+@@ -632,14 +640,14 @@
+ function nextCronTarget(parsed, timeZone, floor) {
+ 	const matches = cronDateMatch(parsed);
+ 	const months = new Set(parsed.months);
+-	const localFloor = Temporal.Instant.fromEpochMilliseconds(floor).toZonedDateTimeISO(timeZone);
++	const localFloor = timeLibrariesFor().Temporal.Instant.fromEpochMilliseconds(floor).toZonedDateTimeISO(timeZone);
+ 	const firstDate = localFloor.toPlainDate();
+ 	let date = firstDate;
+ 	const floorMinute = localFloor.hour * 60 + localFloor.minute;
+ 	const ceiling = localDate(MAX_FOUR_DIGIT_YEAR_MS, "UTC").add({ days: 1 });
+ 	const horizon = date.add({ years: 400 });
+-	const lastDate = Temporal.PlainDate.compare(horizon, ceiling) < 0 ? horizon : ceiling;
+-	while (Temporal.PlainDate.compare(date, lastDate) <= 0) {
++	const lastDate = timeLibrariesFor().Temporal.PlainDate.compare(horizon, ceiling) < 0 ? horizon : ceiling;
++	while (timeLibrariesFor().Temporal.PlainDate.compare(date, lastDate) <= 0) {
+ 		if (!months.has(date.month)) {
+ 			date = date.add({ months: 1 }).with({ day: 1 });
+ 			continue;
+@@ -676,8 +684,8 @@
+ 	let date = localDate(decision, "UTC").add({ days: 1 });
+ 	const floorDate = localDate(MIN_FOUR_DIGIT_YEAR_MS, timeZone);
+ 	const horizon = date.subtract({ years: 400 });
+-	const firstDate = Temporal.PlainDate.compare(horizon, floorDate) > 0 ? horizon : floorDate;
+-	while (Temporal.PlainDate.compare(date, firstDate) >= 0) {
++	const firstDate = timeLibrariesFor().Temporal.PlainDate.compare(horizon, floorDate) > 0 ? horizon : floorDate;
++	while (timeLibrariesFor().Temporal.PlainDate.compare(date, firstDate) >= 0) {
+ 		if (!months.has(date.month)) {
+ 			date = date.with({ day: 1 }).subtract({ days: 1 });
+ 			continue;
+@@ -775,7 +783,6 @@
+ 	if (result.kind === "rejected") throw new RecurrenceInputError("time_zone", "TZID must be UTC or a valid IANA Area/Location name.", { cause: result });
+ 	return result.timeZone;
+ }
+-const { Weekday, rrulestr } = rrulePackage;
+ /** Largest accepted COUNT; a longer finite recurrence uses UNTIL. */
+ const MAX_RRULE_COUNT = 1e3;
+ /** Largest number of occurrences that one FREQ period may generate: every minute of one week. */
+@@ -881,7 +888,7 @@
+ 	const message = `${field} must be a real calendar date and time in years 0100 through 9999.`;
+ 	if (year < MIN_RRULE_YEAR) throw new RecurrenceInputError("syntax", message);
+ 	try {
+-		Temporal.PlainDateTime.from({
++		timeLibrariesFor().Temporal.PlainDateTime.from({
+ 			year,
+ 			month,
+ 			day,
+@@ -1071,7 +1078,7 @@
+ 	if (!lists.has("BYMINUTE")) defaults.set("BYMINUTE", String(date.getUTCMinutes()));
+ 	if (!lists.has("BYSECOND")) defaults.set("BYSECOND", String(date.getUTCSeconds()));
+ 	if (byDay !== void 0 || lists.has("BYMONTHDAY") || lists.has("BYYEARDAY") || lists.has("BYWEEKNO")) return defaults;
+-	if (frequency === "WEEKLY") defaults.set("BYDAY", new Weekday((date.getUTCDay() + 6) % 7).toString());
++	if (frequency === "WEEKLY") defaults.set("BYDAY", new (timeLibrariesFor().Weekday)((date.getUTCDay() + 6) % 7).toString());
+ 	if (frequency === "MONTHLY" || frequency === "YEARLY") defaults.set("BYMONTHDAY", String(date.getUTCDate()));
+ 	if (frequency === "YEARLY" && !lists.has("BYMONTH")) defaults.set("BYMONTH", String(date.getUTCMonth() + 1));
+ 	return defaults;
+@@ -1116,11 +1123,11 @@
+ }
+ /** Express an actual instant as UTC-shaped wall time in a zone. */
+ function wallOf(epoch, timeZone) {
+-	return epoch + Temporal.Instant.fromEpochMilliseconds(epoch).toZonedDateTimeISO(timeZone).offsetNanoseconds / 1e6;
++	return epoch + timeLibrariesFor().Temporal.Instant.fromEpochMilliseconds(epoch).toZonedDateTimeISO(timeZone).offsetNanoseconds / 1e6;
+ }
+ /** Resolve a UTC-shaped wall time to its earlier actual instant, or undefined inside a forward transition. */
+ function instantOf(date, timeZone) {
+-	return resolveLocalInstant(new Temporal.PlainDateTime(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds()), timeZone);
++	return resolveLocalInstant(new (timeLibrariesFor().Temporal.PlainDateTime)(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds()), timeZone);
+ }
+ /** Format UTC-shaped epoch milliseconds as a basic date-time without its Z. */
+ function basic(epoch) {
+@@ -1172,7 +1179,7 @@
+ }
+ /** Build the library rule that enumerates UTC-shaped wall times from a period start. */
+ function libraryRule(prepared, anchor) {
+-	return rrulestr(`DTSTART:${basic(anchor)}Z\n${prepared.recurrence}`);
++	return timeLibrariesFor().rrulestr(`DTSTART:${basic(anchor)}Z\n${prepared.recurrence}`);
+ }
+ /**
+ * Report whether the rule can generate a wall time.

@@ -2,6 +2,8 @@ package io.github.jackwener.dsh.feature.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,6 +85,7 @@ fun ThemePackSettingsRow(vm: SettingsViewModel) {
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun ThemePackDialog(vm: SettingsViewModel, selectedId: String, custom: List<CustomThemePack>, onDismiss: () -> Unit) {
     val c = Dsh.colors
     var editing by remember { mutableStateOf<CustomThemePack?>(null) }
@@ -129,7 +132,7 @@ private fun ThemePackDialog(vm: SettingsViewModel, selectedId: String, custom: L
                 Text(stringResource(R.string.theme_pack_accent), style = DshType.xs13m, color = c.labelSecondary)
                 DInput(accentText, { accentText = it.uppercase().take(7); invalid = false },
                     placeholder = "#3F6FE0", singleLine = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ACCENT_SEEDS.forEach { seed ->
                         val on = accent == seed
                         Box(Modifier.size(30.dp).clip(CircleShape).background(if (on) c.labelPrimary else Color.Transparent)

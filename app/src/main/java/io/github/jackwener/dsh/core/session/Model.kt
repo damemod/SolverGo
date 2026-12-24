@@ -104,6 +104,19 @@ data class LiveDraft(
     val reasoning: String = "",
     val lastIndex: Int = -1,
 ) {
+    companion object {
+        /**
+         * The live preview keeps only the tail of a long reply: the durable assistant/message
+         * replaces it on settlement, while an unbounded preview makes every delta copy and lay out
+         * the whole reply (quadratic memory/CPU on long model output).
+         */
+        const val PREVIEW_LIMIT = 16_000
+        private fun tail(current: String, delta: String, limit: Int = PREVIEW_LIMIT): String {
+            val next = current + delta
+            return if (next.length <= limit) next else next.substring(next.length - limit)
+        }
+    }
+
     /**
      * Append one stream chunk in attempt order. dsh numbers every frame (including block-start /
      * block-end / usage); ordered by [index] so a coalesced text-delta that inherited the last
@@ -115,7 +128,7 @@ data class LiveDraft(
         // with the SAME index is a duplicate — a gap is fine and must not drop the delta.
         if (index < 0 || (lastIndex >= 0 && index <= lastIndex)) return this
         return when (chunk.s("type")) {
-            "text-delta" -> copy(text = text + (chunk.s("text") ?: ""), lastIndex = index)
+            "text-delta" -> copy(text = tail(text, chunk.s("text") ?: ""), lastIndex = index)
             "reasoning-delta" -> copy(reasoning = reasoning + (chunk.s("text") ?: ""), lastIndex = index)
             else -> copy(lastIndex = index)
         }

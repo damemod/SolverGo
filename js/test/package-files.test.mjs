@@ -85,3 +85,20 @@ for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
     }
   })
 }
+
+test('engine boot caches: builder, entry, and generator stay in sync', () => {
+  const generator = fs.readFileSync(path.join(jsDir, 'scripts/engine-boot-cache.mjs'), 'utf8')
+  const entry = fs.readFileSync(path.join(packagesDir, 'bundle-android/main.mjs'), 'utf8')
+  for (const name of ['android-installation-scope.json', 'android-patch-cache.json']) {
+    for (const [where, text] of [['build-engine.sh', buildScript], ['main.mjs', entry], ['engine-boot-cache.mjs', generator]]) {
+      assert.ok(text.includes(name), `${where} must name the boot cache file ${name}`)
+    }
+  }
+  for (const marker of ['readAndroidInstallationScope', 'turndownFor', 'structuredPatchFor', 'webSocketLibrariesFor', 'timeLibrariesFor']) {
+    assert.ok(buildScript.includes(marker), `build-engine.sh must verify the patch marker ${marker}`)
+  }
+  for (const patch of ['30-engine-boot-cache.patch', '31-tool-web-lazy-turndown.patch', '32-tool-fs-lazy-diff.patch', '33-api-gateway-lazy-ws.patch', '34-util-time-lazy-libraries.patch']) {
+    assert.ok(fs.existsSync(path.join(jsDir, 'patches', patch)), `patch ${patch} is missing`)
+  }
+  assert.ok(buildScript.includes('engine-boot-cache.mjs'), 'build-engine.sh must run the boot cache generator')
+})

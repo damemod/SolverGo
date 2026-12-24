@@ -1,0 +1,69 @@
+--- a/@deepseek-ai/dsh-api-gateway/lib/index.js
++++ b/@deepseek-ai/dsh-api-gateway/lib/index.js
+@@ -4,8 +4,20 @@
+ import { MAX_TIMER_DELAY_MS } from "@deepseek-ai/dsh-timeout";
+ import z from "@deepseek-ai/schemastery";
+ import { RemoteError, isRemoteJsonValue, remoteErrorOf, remoteMethods } from "@deepseek-ai/dsh-typert-protocol";
+-import WebSocket, { WebSocketServer } from "ws";
++import { createRequire } from "node:module";
+ import { hasPlainPrototype } from "@deepseek-ai/dsh-util-values";
++/** DSH-Android (js patch 33): ws is only needed when the gateway serves a WebSocket lane. */
++let webSocketLibraries;
++function webSocketLibrariesFor() {
++	if (webSocketLibraries === void 0) {
++		const WebSocket = createRequire(import.meta.url)("ws");
++		webSocketLibraries = {
++			OPEN: WebSocket.OPEN,
++			WebSocketServer: WebSocket.WebSocketServer
++		};
++	}
++	return webSocketLibraries;
++}
+ //#region lib/types/access.js
+ /**
+ * Resource resolution for non-owner access decisions: the resources one call
+@@ -322,7 +334,7 @@
+ 		this.streamInboxBytes = options.streamInboxBytes;
+ 		this.streamOutboxBytes = options.streamOutboxBytes;
+ 		this.compression = options.compression;
+-		this.server = new WebSocketServer({
++		this.server = new (webSocketLibrariesFor().WebSocketServer)({
+ 			noServer: true,
+ 			perMessageDeflate: options.compression ? { zlibDeflateOptions: { level: 1 } } : false
+ 		});
+@@ -377,7 +389,7 @@
+ 		if (this.heartbeatTimer !== void 0) return;
+ 		this.heartbeatTimer = setInterval(() => {
+ 			for (const socket of this.server.clients) {
+-				if (socket.readyState !== WebSocket.OPEN) continue;
++				if (socket.readyState !== webSocketLibrariesFor().OPEN) continue;
+ 				const missed = this.missedHeartbeats.get(socket);
+ 				if (missed >= MAX_MISSED_HEARTBEATS) {
+ 					setImmediate(() => {
+@@ -555,7 +567,7 @@
+ 		}
+ 	}
+ 	async sendFailure(streamId, error) {
+-		if (this.socket.readyState !== WebSocket.OPEN) return;
++		if (this.socket.readyState !== webSocketLibrariesFor().OPEN) return;
+ 		try {
+ 			await this.send({
+ 				type: "error",
+@@ -571,7 +583,7 @@
+ 	* @param signal - the waiting stream's cancellation.
+ 	*/
+ 	async backlogDrained(signal) {
+-		while (this.queuedBytes > this.streamOutboxBytes && this.socket.readyState === WebSocket.OPEN && !signal.aborted) {
++		while (this.queuedBytes > this.streamOutboxBytes && this.socket.readyState === webSocketLibrariesFor().OPEN && !signal.aborted) {
+ 			this.drained ??= Promise.withResolvers();
+ 			const cancelled = Promise.withResolvers();
+ 			const onAbort = () => {
+@@ -602,7 +614,7 @@
+ 			this.drained = void 0;
+ 		};
+ 		const delivery = this.writes.then(() => new Promise((resolve, reject) => {
+-			if (this.socket.readyState !== WebSocket.OPEN) {
++			if (this.socket.readyState !== webSocketLibrariesFor().OPEN) {
+ 				settled();
+ 				reject(/* @__PURE__ */ new Error("api gateway: Remote stream socket is closed"));
+ 				return;

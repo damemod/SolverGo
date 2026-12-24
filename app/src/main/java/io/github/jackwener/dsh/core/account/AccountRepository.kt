@@ -90,8 +90,14 @@ class AccountRepository @Inject constructor(
     @Volatile var useBrowser: Boolean = false
         internal set
 
-    private val _avatar = MutableStateFlow(loadAvatar())
+    private val _avatar = MutableStateFlow<Bitmap?>(null)
     val avatar: StateFlow<Bitmap?> = _avatar.asStateFlow()
+    init {
+        // Decode the cached avatar off the main thread: a large file here otherwise delays the first frame.
+        if (prefs.getBoolean(K_SIGNED_IN, false)) scope.launch(Dispatchers.IO) {
+            loadAvatar()?.let { if (_state.value.signedIn) _avatar.value = it }
+        }
+    }
 
     /** The attempt this UI started (and therefore opens the browser for / returns from). */
     @Volatile private var ownAttempt: String? = null

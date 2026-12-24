@@ -18,11 +18,17 @@ DeepSeek Harness (dsh) **0.3.0-rc.5**, installed unmodified from npm and customi
 | `packages/llm-service-lite/` | vendored `@snnh/dsh-llm-service-lite` 0.2.1 (MIT, snnh): third-party OpenAI-compatible model routes; built `lib/index.js` copied verbatim from the npm tarball (provenance in its `package.json` `//vendored`), Web client dropped. Upgrade = replace `lib/index.js` + note; changes go in `patches/` (14, 16, 17, 18, 22, 23, 24, 26, 27, 28); upstreaming notes in [`patches/UPSTREAM.md`](patches/UPSTREAM.md) |
 | `patches/28-llm-lite-invisible-text.patch` | DSH-Android: strip invisible Unicode controls from tool-result text before it enters the model request (app-side `InvisibleText.kt` / `plugin-device/invisible-text.js` keep the same table). |
 | `patches/29-sdk-approval-args-digest.patch` | DSH-Android: forward the approval waterfall's optional `argsDigest` through `approval/request`, so the app can bind approval to execution arguments. |
+| `patches/30-engine-boot-cache.patch` | Boot-time cache for `dsh-app-boot`: reuse the build-time installation package scope and the parsed bundle patch lists (validated, inside the engine tree; any miss falls back to the original scan/YAML parse). |
+| `patches/31-tool-web-lazy-turndown.patch` | Load `turndown` + its bundled domino DOM on the first HTML fetch conversion instead of at boot. |
+| `patches/32-tool-fs-lazy-diff.patch` | Load `diff` on the first edit/apply hunk computation instead of at boot. |
+| `patches/33-api-gateway-lazy-ws.patch` | Load `ws` only when the gateway serves a WebSocket lane (no such lane on the phone). |
+| `patches/34-util-time-lazy-libraries.patch` | Load the Temporal polyfill and `rrule` on first time/recurrence use instead of at boot. |
 | `patches/*.patch` | unified diffs against `node_modules/`, applied in order with `patch -p1` (dry-run first) |
 | `scripts/fetch-locked.mjs` | installs lockfile-pinned packages `npm ci` skips on the host (sharp's WebAssembly build), sha512-verified |
 | `scripts/unreachable.mjs` | lists packages reachable only through given deps (used to prune pi-ai's provider SDKs) |
 | `scripts/make-zip.py` | deterministic zip (sorted, fixed mtimes, rejects symlinks) |
 | `scripts/bench-cold-start.mjs` | host cold-start benchmark (spawn → `initialize`) |
+| `scripts/engine-boot-cache.mjs` | build-time boot caches: `android-installation-scope.json` and `android-patch-cache.json` + parsed bundle patch lists (consumed by patch 30) |
 | `scripts/measure-prompt.mjs` | first-request size per session mode ("Hi"): system sections and tools by group, through a capture server on `DEEPSEEK_BASE_URL`; `--live` forwards to DeepSeek and adds provider token counts. Input: the app's `capability/list` (`DSH_CAPABILITY_DUMP=<file> ./gradlew testDebugUnitTest --tests '*CapabilityListTest*'`) |
 | `test/hardline.test.mjs` | hardline unit tests: `node --test js/test/hardline.test.mjs` |
 | `test/package-files.test.mjs` | packaging guard: every `js/packages/*` dir is in `build-engine.sh`'s `OUR_PKGS`, every file and export target is listed in `package.json#files`, and `engines.dsh` matches the pinned dsh version: `node --test js/test/package-files.test.mjs` |
@@ -92,6 +98,10 @@ Steps:
    packages, node-pty prebuilds/sources, every `*.node/.dll/.dylib/.exe`, `.bin`, `*.map`, `*.d.ts`, READMEs, and
    package-root `docs|test|tests|examples|benchmark`; in pnpm: node-gyp, the reflink binaries, Windows helpers.
    Then `plugin-extensions/installation-packages.json` lists the shipped `@deepseek-ai/*` packages (the gate peers them).
+   `scripts/engine-boot-cache.mjs` writes the boot caches from the pruned tree: the installation package
+   scope and the parsed patch lists of the `android` profile's bundles (`android-installation-scope.json`,
+   `android-patch-cache.json`, `android-patch-cache/`). They are read-only hints in the engine tree; the
+   engine validates them and falls back to walking the tree / parsing the YAML when one is missing or stale.
 7. Verify: no symlinks, entry points present, patch markers present, the pruned pnpm runs, engines.dsh of our packages = the bundled dsh.
 8. `engine-version.txt` = `<dsh version>-a<10 hex of the sha256 of all inputs>`; deterministic zip; sha256; size report.
 
@@ -99,6 +109,7 @@ Zip layout (= `ENGINE_DIR` on the device):
 
 ```
 package.json  package-lock.json  engine-version.txt
+android-installation-scope.json  android-patch-cache.json  android-patch-cache/
 node_modules/@dsh-android/bundle-android/main.mjs  ← entry point (dsh's lib/bin.js + plugin bookkeeping)
 node_modules/pnpm/bin/pnpm.mjs                     ← run by dsh's plugin manager on the node launcher
 node_modules/@dsh-android/{bundle-android,plugin-device,plugin-guard,plugin-mode,plugin-account,plugin-extensions}/

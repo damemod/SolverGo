@@ -32,13 +32,16 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -272,16 +275,24 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val deepseekPrices = stringPreferencesKey("deepseek_prices_json")
     }
 
-    val settings: Flow<Settings> = context.store.data.map { it.toSettings() }
+    @Volatile private var cached: Settings? = null
+
+    /**
+     * One decoded Settings for the whole process: DataStore emits on every write and toSettings()
+     * parses every JSON column, so a cold flow here repeated that work for each of the dozens of
+     * collectors (engine, capability hub, services, view models, Compose). StateFlow decodes once and
+     * replays the latest value; [filterNotNull] keeps `first()` waiting for the real store, never
+     * returning a default `Settings()` before DataStore has answered.
+     */
+    private val decoded: StateFlow<Settings?> = context.store.data
+        .map { it.toSettings() }
+        .onEach { cached = it } // synchronous access for UI paths that must capture before composition
+        .stateIn(CoroutineScope(SupervisorJob() + Dispatchers.IO), SharingStarted.Eagerly, null)
+
+    val settings: Flow<Settings> = decoded.filterNotNull()
 
     suspend fun current(): Settings = settings.first()
 
-    @Volatile private var cached: Settings? = null
-    init {
-        // Synchronous access for UI paths that must capture the screen before composition
-        // (QuickActivity); refreshed from the single DataStore source.
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { settings.collect { cached = it } }
-    }
     fun currentCached(): Settings? = cached
 
     private fun Preferences.toSettings() = Settings(

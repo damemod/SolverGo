@@ -1,0 +1,116 @@
+--- a/@deepseek-ai/dsh-app-boot/lib/index.js
++++ b/@deepseek-ai/dsh-app-boot/lib/index.js
+@@ -13,7 +13,7 @@
+ import { dshHomePath, dshPath, resolveDshHome } from "@deepseek-ai/dsh-home-paths";
+ import { createLaunchEnvironmentSnapshot } from "@deepseek-ai/dsh-launch-environment";
+ import { INSTALLATION_OWNED_PROFILE_TUPLES, PROFILE_TEMPLATES, RETIRED_BUNDLES } from "@deepseek-ai/dsh-official-bundles";
+-import { randomUUID } from "node:crypto";
++import { createHash, randomUUID } from "node:crypto";
+ import { isWsl } from "@deepseek-ai/dsh-native-command";
+ import semver, { parse } from "semver";
+ import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+@@ -2665,8 +2665,48 @@
+ 		...Object.keys(manifest.optionalDependencies ?? {})
+ 	];
+ }
++/** DSH-Android (js patch 30): the installation scope of a shipped engine never changes at runtime, so
++* the builder records it beside the engine tree and a boot reuses it instead of walking every package
++* manifest. Paths stay relative to the installation root and must resolve inside it; anything
++* unexpected falls back to the full walk. */
++const ANDROID_INSTALLATION_SCOPE_ENV = "DSH_ANDROID_INSTALLATION_SCOPE";
++function readAndroidInstallationScope(installAnchor) {
++	const file = process.env[ANDROID_INSTALLATION_SCOPE_ENV];
++	if (file === void 0 || file === "") return void 0;
++	let manifest;
++	try {
++		manifest = JSON.parse(readFileSync(file, "utf8"));
++	} catch {
++		return void 0;
++	}
++	if (manifest?.version !== 1 || !Array.isArray(manifest.packages)) return void 0;
++	const root = resolve(realModuleDirectory(dirname(installAnchor)), "../../..");
++	const prefix = root.endsWith(sep) ? root : root + sep;
++	const inside = (path) => path === root || path.startsWith(prefix);
++	const links = /* @__PURE__ */ new Map();
++	const declarers = /* @__PURE__ */ new Map();
++	const versions = /* @__PURE__ */ new Map();
++	for (const entry of manifest.packages) {
++		if (typeof entry?.name !== "string" || entry.name === "" || typeof entry.dir !== "string" || typeof entry.declarer !== "string" || typeof entry.version !== "string") return void 0;
++		if (links.has(entry.name) || isAbsolute(entry.dir) || isAbsolute(entry.declarer)) return void 0;
++		const packageDir = resolve(root, entry.dir);
++		const declarer = resolve(root, entry.declarer);
++		if (!inside(packageDir) || !inside(declarer)) return void 0;
++		links.set(entry.name, packageDir);
++		declarers.set(entry.name, declarer);
++		versions.set(entry.name, entry.version);
++	}
++	return {
++		packageNames: new Set(links.keys()),
++		packageDirs: links,
++		declarers,
++		versions
++	};
++}
+ /** Resolve the installation packages that the runtime resolver supplies to every profile. */
+ function collectInstallationScopePackages(installAnchor, skippedBundles) {
++	const recorded = readAndroidInstallationScope(installAnchor);
++	if (recorded !== void 0) return recorded;
+ 	const canonicalAnchor = join(realModuleDirectory(dirname(installAnchor)), basename(installAnchor));
+ 	const appManifest = readPackageManifest(canonicalAnchor);
+ 	const links = /* @__PURE__ */ new Map();
+@@ -5226,9 +5266,42 @@
+ * @param label - what to call this list in errors (`patches`, `overlay`).
+ * @returns the parsed patch list.
+ */
+-function parsePatchList(binName, file, content, label) {
+-	let parsed;
++const patchParseCache = /* @__PURE__ */ new Map();
++let precompiledPatchIndex;
++/** DSH-Android (js patch 30): a bundle patch file shipped in the engine tree may have its parsed
++* patch list recorded at build time (keyed by the SHA-256 of its text). A matching, well-formed
++* record replaces the YAML parse; a missing, stale or malformed one falls back to parsing. */
++function readPrecompiledPatch(content) {
++	const indexFile = process.env.DSH_ANDROID_PATCH_CACHE;
++	if (indexFile === void 0 || indexFile === "") return void 0;
++	const digest = createHash("sha256").update(content).digest("hex");
++	if (precompiledPatchIndex === void 0) {
++		try {
++			const index = JSON.parse(readFileSync(indexFile, "utf8"));
++			precompiledPatchIndex = index?.version === 1 && index.files !== null && typeof index.files === "object" ? index : false;
++		} catch {
++			precompiledPatchIndex = false;
++		}
++	}
++	if (precompiledPatchIndex === false) return void 0;
++	const relativeFile = precompiledPatchIndex.files[digest];
++	if (typeof relativeFile !== "string") return void 0;
++	const root = dirname(resolve(indexFile));
++	const cacheFile = resolve(root, relativeFile);
++	if (cacheFile !== root && !cacheFile.startsWith(root.endsWith(sep) ? root : root + sep)) return void 0;
+ 	try {
++		const parsed = JSON.parse(readFileSync(cacheFile, "utf8"));
++		return Array.isArray(parsed) ? parsed : void 0;
++	} catch {
++		return void 0;
++	}
++}
++function parsePatchList(binName, file, content, label) {
++	const cacheKey = dirname(resolve(file)) + "\0" + content;
++	const remembered = patchParseCache.get(cacheKey);
++	if (remembered !== void 0) return structuredClone(remembered);
++	let parsed = readPrecompiledPatch(content);
++	if (parsed === void 0) try {
+ 		parsed = parseEntryYaml(content);
+ 	} catch (error) {
+ 		throw new Error(`${binName}: failed to parse ${label} ${file}: ${String(error)}`);
+@@ -5237,7 +5310,9 @@
+ 	parsed.forEach((entry, index) => {
+ 		if (typeof entry !== "object" || entry === null || Array.isArray(entry)) throw new Error(`${binName}: ${label} entry ${index + 1} in ${file} must be a mapping (a loader patch entry)`);
+ 	});
+-	return anchorInsertedPluginNames(parsed, file);
++	anchorInsertedPluginNames(parsed, file);
++	patchParseCache.set(cacheKey, parsed);
++	return structuredClone(parsed);
+ }
+ /**
+ * Compose the configured entry list: parse the base config file with the

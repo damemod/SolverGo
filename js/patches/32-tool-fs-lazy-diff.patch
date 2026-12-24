@@ -1,0 +1,33 @@
+--- a/@deepseek-ai/dsh-tool-fs/lib/index.js
++++ b/@deepseek-ai/dsh-tool-fs/lib/index.js
+@@ -2,7 +2,7 @@
+ import { HostUnavailableError, ToolArgsError, ToolContextUnavailableError, defineTool } from "@deepseek-ai/dsh-tools";
+ import { FsError } from "@deepseek-ai/dsh-fs";
+ import { readLangHintForPath as langFromPath } from "@deepseek-ai/dsh-util-code-language";
+-import { structuredPatch } from "diff";
++import { createRequire } from "node:module";
+ import { PatchParseError, applyHunks, parsePatch } from "@deepseek-ai/dsh-fs-patch";
+ import { assertNever } from "@deepseek-ai/dsh-util-values";
+ import { HarnessError } from "@deepseek-ai/dsh-llm";
+@@ -425,6 +425,12 @@
+ 		}
+ 	}));
+ }
++/** JS diff is loaded on first use (js patch 32): a boot with the tool registered does not read it. */
++let sharedStructuredPatch;
++function structuredPatchFor() {
++	if (sharedStructuredPatch === void 0) sharedStructuredPatch = createRequire(import.meta.url)("diff").structuredPatch;
++	return sharedStructuredPatch;
++}
+ /**
+ * Compute one {@link FileDiff} per hunk between `before` and `after`, each carrying the
+ * applied change plus {@link DIFF_CONTEXT} context lines. Pure insertions use `oldText: null`,
+@@ -437,7 +443,7 @@
+ * @returns one diff per applied hunk, in file order; empty when the texts are identical.
+ */
+ function computeHunkDiffs(path, before, after) {
+-	const patch = structuredPatch("", "", before, after, void 0, void 0, { context: 3 });
++	const patch = structuredPatchFor()("", "", before, after, void 0, void 0, { context: 3 });
+ 	const diffs = [];
+ 	for (const hunk of patch.hunks) {
+ 		const oldLines = [];

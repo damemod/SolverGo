@@ -93,8 +93,10 @@ fun DshTheme(
     content: @Composable () -> Unit,
 ) {
     val dark = when (mode) { ThemeMode.System -> isSystemInDarkTheme(); ThemeMode.Dark -> true; ThemeMode.Light -> false }
-    val pack = ThemePacks.resolve(themePack, customThemePacks)
+    val pack = remember(themePack, customThemePacks) { ThemePacks.resolve(themePack, customThemePacks) }
     val colors = if (dark) pack.dark else pack.light
+    val scheme = remember(colors) { schemeOf(colors) }
+    val selection = remember(colors) { TextSelectionColors(colors.business, Color(0x663B82F6)) }
     val context = LocalContext.current
     val reduced = remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
     // System-bar icons follow the in-app theme, not the system night mode (enableEdgeToEdge's default).
@@ -107,9 +109,9 @@ fun DshTheme(
     CompositionLocalProvider(
         LocalDshColors provides colors,
         LocalReducedMotion provides reduced,
-        LocalTextSelectionColors provides TextSelectionColors(colors.business, Color(0x663B82F6)),
+        LocalTextSelectionColors provides selection,
     ) {
-        MaterialTheme(colorScheme = schemeOf(colors), typography = M3Typography, shapes = M3Shapes, content = content)
+        MaterialTheme(colorScheme = scheme, typography = M3Typography, shapes = M3Shapes, content = content)
     }
 }
 
