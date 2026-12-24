@@ -180,6 +180,7 @@ class SettingsViewModel @Inject constructor(
     fun setDeepSeekPrices(prices: Map<String, io.github.jackwener.dsh.core.provider.ModelPrice>) = viewModelScope.launch { repo.setDeepSeekPrices(prices) }
     fun setTheme(t: ThemeMode) = viewModelScope.launch { repo.setTheme(t) }
     fun setThemePack(id: String) = viewModelScope.launch { repo.setThemePack(id) }
+    fun setAutoFoldProcess(enabled: Boolean) = viewModelScope.launch { repo.setAutoFoldProcess(enabled) }
     fun setCustomThemePacks(packs: List<io.github.jackwener.dsh.core.designsystem.CustomThemePack>) =
         viewModelScope.launch { repo.setCustomThemePacks(packs) }
     fun setWorkDetails(w: WorkDetails) = viewModelScope.launch { repo.setWorkDetails(w) }

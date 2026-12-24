@@ -106,8 +106,8 @@ fun Modifier.hairline(shape: Shape, color: Color) = border(Hairline, color, shap
 /** dsh elevation: a 0.5 px stroke as the first layer plus a very soft shadow. */
 @Composable
 fun Modifier.elevated(shape: Shape, stroke: Color = Dsh.colors.borderL2, elevation: Dp = 6.dp) =
-    shadow(elevation, shape, ambientColor = if (Dsh.colors.isDark) Color(0x40000000) else Color(0x14000000),
-        spotColor = if (Dsh.colors.isDark) Color(0x40000000) else Color(0x14000000)).border(Hairline, stroke, shape)
+    shadow(elevation, shape, ambientColor = if (Dsh.colors.isDark) Color(0x26000000) else Color(0x14000000),
+        spotColor = if (Dsh.colors.isDark) Color(0x26000000) else Color(0x14000000)).border(Hairline, stroke, shape)
 
 @Composable
 fun DIcon(@DrawableRes res: Int, modifier: Modifier = Modifier, size: Dp = 16.dp, tint: Color = LocalContentColor.current, contentDescription: String? = null) =
@@ -156,7 +156,7 @@ fun DButton(
 ) {
     val c = Dsh.colors
     val (bg, fg) = when (variant) {
-        BtnVariant.Primary -> c.brandPrimary to c.labelOnPrimary
+        BtnVariant.Primary -> c.glow to ThemePacks.onAccent(c.glow)
         BtnVariant.Info -> c.info to ThemePacks.onAccent(c.info)
         BtnVariant.Outline -> Color.Transparent to c.labelPrimary
         BtnVariant.Ghost -> Color.Transparent to c.labelSecondary
@@ -164,6 +164,7 @@ fun DButton(
     }
     Row(
         modifier.heightIn(min = size.height).alpha(if (enabled) 1f else 0.4f)
+            .then(if (variant == BtnVariant.Primary) Modifier.glow(size.shape, c.glow) else Modifier)
             .clip(size.shape).background(bg)
             .then(if (variant == BtnVariant.Outline) Modifier.border(Hairline, c.borderL3, size.shape) else Modifier)
             .pressable(onClick, size.shape, enabled)
@@ -577,12 +578,12 @@ object TextSync {
 @Composable
 fun SettingsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val c = Dsh.colors
-    Column(modifier.fillMaxWidth().clip(Radius.xl).background(c.bgLayer2).border(Hairline, c.borderL3, Radius.xl), content = content)
+    Column(modifier.fillMaxWidth().clip(Radius.xl).background(c.bgLayer2).border(Hairline, c.borderL4, Radius.xl), content = content)
 }
 
 @Composable
 fun SettingsGroupTitle(text: String) =
-    Text(text, Modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp), style = DshType.xs13m, color = Dsh.colors.labelTertiary)
+    Text(text, Modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp), style = DshType.s14m, color = Dsh.colors.labelSecondary)
 
 /**
  * One settings row. On narrow screens dsh stacks the label above the control; short trailing
@@ -601,7 +602,7 @@ fun SettingsRow(
 ) {
     val c = Dsh.colors
     Column {
-        if (divider) Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(Hairline).background(c.borderL1))
+        if (divider) Box(Modifier.padding(start = 36.dp).fillMaxWidth().height(Hairline).background(c.borderL2))
         val base = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 10.dp)
         if (stacked) Column(base, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

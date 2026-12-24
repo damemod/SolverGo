@@ -69,6 +69,21 @@ class ThemePacksTest {
         assertEquals(Color.White, ThemePacks.onAccent(Color(0xFF3F6FE0)))
     }
 
+    @Test fun `four curated palettes resolve in both modes with readable glow ink`() {
+        val ids = listOf(ThemePacks.INK, ThemePacks.DUSK, ThemePacks.WARM, ThemePacks.BORDERLESS)
+        assertEquals(6, ThemePacks.builtIns().size)
+        ids.forEach { id ->
+            val pack = ThemePacks.resolve(id, emptyList())
+            assertEquals(id, pack.id)
+            assertTrue(!pack.light.isDark && pack.dark.isDark)
+            // Both modes provide a luminous primary glow with readable foreground ink.
+            assertTrue(contrast(ThemePacks.onAccent(pack.light.glow), pack.light.glow) >= 4.5f)
+            assertTrue(contrast(ThemePacks.onAccent(pack.dark.glow), pack.dark.glow) >= 4.5f)
+            assertTrue(pack.light.labelPrimary != pack.light.bgBase)
+            assertTrue(pack.dark.labelPrimary != pack.dark.bgBase)
+        }
+    }
+
     private fun contrast(a: Color, b: Color): Float {
         val la = a.luminance(); val lb = b.luminance()
         return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)

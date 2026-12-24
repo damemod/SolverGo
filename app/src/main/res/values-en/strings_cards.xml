@@ -2,6 +2,8 @@
 <!-- Result cards (docs/RESULT-CARDS.md) -->
 <resources>
     <string name="card_results">Results</string>
+    <string name="card_bar_done">Applied</string>
+    <string name="card_collapse">Collapse ‹</string>
     <string name="card_open">Open</string>
     <string name="card_view">View</string>
     <string name="card_navigate">Directions</string>

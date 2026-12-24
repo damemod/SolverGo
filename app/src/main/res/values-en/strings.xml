@@ -181,6 +181,7 @@
     <string name="close">Close</string>
     <string name="current_page">Current page: %1$s</string>
     <string name="think">Think</string>
+    <string name="fold_think_and_steps">Think &amp; %1$s</string>
     <string name="translation_translate">Translate</string>
     <string name="translation_running">Translating…</string>
     <string name="translation_label">Translation (machine)</string>
@@ -547,6 +548,10 @@
     <string name="theme_pack_desc">Pick a built-in palette, or create your own with one accent color</string>
     <string name="theme_pack_minimal">Minimal</string>
     <string name="theme_pack_classic">Classic</string>
+    <string name="theme_pack_ink">Ink &amp; Paper</string>
+    <string name="theme_pack_dusk">Dusk Glass</string>
+    <string name="theme_pack_warm">Warm Amber</string>
+    <string name="theme_pack_borderless">Borderless</string>
     <string name="theme_pack_new">New custom theme</string>
     <string name="theme_pack_edit">Edit custom theme</string>
     <string name="theme_pack_name">Name</string>
@@ -561,6 +566,8 @@
     <string name="set_language">Language</string>
     <string name="set_language_desc">DSH\'s interface language: follow the system or pick one</string>
     <string name="language_system">System</string>
+    <string name="auto_fold_process">Auto-fold process</string>
+    <string name="auto_fold_process_desc">Fold thinking and tool calls into one line by default; tap to expand</string>
     <string name="set_work_details">Work details</string>
     <string name="set_work_details_desc">How much process detail completed turns keep open</string>
     <string name="details_compact">Compact</string>

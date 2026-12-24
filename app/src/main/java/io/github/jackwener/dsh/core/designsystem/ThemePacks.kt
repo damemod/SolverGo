@@ -19,18 +19,32 @@ data class ThemePack(val id: String, val light: DshColors, val dark: DshColors)
 object ThemePacks {
     const val MINIMAL = "minimal"
     const val CLASSIC = "classic"
+    const val INK = "ink"
+    const val DUSK = "dusk"
+    const val WARM = "warm"
+    const val BORDERLESS = "borderless"
     const val DEFAULT_ID = MINIMAL
     const val CUSTOM_PREFIX = "custom-"
     private const val MAX_CUSTOM = 24
 
     val Minimal = ThemePack(MINIMAL, MinimalLight, MinimalDark)
     val Classic = ThemePack(CLASSIC, LightDsh, DarkDsh)
+    val Ink = ThemePack(INK, InkPaperLight, InkPaperDark)
+    val Dusk = ThemePack(DUSK, DuskGlassLight, DuskGlassDark)
+    val Warm = ThemePack(WARM, WarmPaperLight, WarmPaperDark)
+    val Borderless = ThemePack(BORDERLESS, BorderlessLight, BorderlessDark)
 
-    fun builtIns(): List<ThemePack> = listOf(Minimal, Classic)
+    fun builtIns(): List<ThemePack> = listOf(Minimal, Ink, Dusk, Warm, Borderless, Classic)
 
     /** Unknown ids and deleted custom packs fall back to Minimal; Classic keeps the faithful DSH tokens. */
     fun resolve(id: String?, custom: List<CustomThemePack>): ThemePack {
-        if (id == CLASSIC) return Classic
+        when (id) {
+            CLASSIC -> return Classic
+            INK -> return Ink
+            DUSK -> return Dusk
+            WARM -> return Warm
+            BORDERLESS -> return Borderless
+        }
         if (id != null && id.startsWith(CUSTOM_PREFIX)) {
             sanitizeCustom(custom).firstOrNull { it.id == id }?.let { return custom(it) }
         }
@@ -74,7 +88,7 @@ object ThemePacks {
     }
 
     /** Foreground that stays readable on [fill] (accent buttons, send/mic glyphs, Info buttons). */
-    fun onAccent(fill: Color): Color = if (fill.luminance() > 0.55f) Color(0xFF14171C) else Color.White
+    fun onAccent(fill: Color): Color = if (fill.luminance() > 0.25f) Color(0xFF14171C) else Color.White
 
     /** Keeps [preferred] when it reads on [fill], else moves it toward black/white until it does. */
     fun readableOn(fill: Color, preferred: Color): Color {

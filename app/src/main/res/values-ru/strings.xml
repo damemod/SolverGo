@@ -178,6 +178,7 @@
     <string name="close">Закрыть</string>
     <string name="current_page">Текущий экран: %1$s</string>
     <string name="think">Размышления</string>
+    <string name="fold_think_and_steps">Размышления и %1$s</string>
     <string name="translation_translate">Перевести</string>
     <string name="translation_running">Перевод…</string>
     <string name="translation_label">Перевод (машинный)</string>
@@ -544,6 +545,10 @@
     <string name="theme_pack_desc">Выберите встроенную палитру или создайте свою с одним акцентным цветом</string>
     <string name="theme_pack_minimal">Минимал</string>
     <string name="theme_pack_classic">Классика</string>
+    <string name="theme_pack_ink">Чернила и бумага</string>
+    <string name="theme_pack_dusk">Сумерки</string>
+    <string name="theme_pack_warm">Тёплый янтарь</string>
+    <string name="theme_pack_borderless">Без рамок</string>
     <string name="theme_pack_new">Новая тема</string>
     <string name="theme_pack_edit">Изменить тему</string>
     <string name="theme_pack_name">Название</string>
@@ -558,6 +563,8 @@
     <string name="set_language">Язык</string>
     <string name="set_language_desc">Язык интерфейса DSH: как в системе или выбранный вручную</string>
     <string name="language_system">Как в системе</string>
+    <string name="auto_fold_process">Сворачивать шаги</string>
+    <string name="auto_fold_process_desc">По умолчанию сворачивать размышления и вызовы инструментов в одну строку</string>
     <string name="set_work_details">Детализация шагов</string>
     <string name="set_work_details_desc">Сколько подробностей сохранять в завершённых раундах</string>
     <string name="details_compact">Кратко</string>

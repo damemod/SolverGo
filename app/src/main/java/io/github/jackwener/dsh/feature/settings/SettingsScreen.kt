@@ -292,6 +292,10 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
                 { vm.setTheme(listOf(ThemeMode.Light, ThemeMode.Dark, ThemeMode.System)[it]) })
         }
         ThemePackSettingsRow(vm)
+        SettingsRow(stringResource(R.string.auto_fold_process), stringResource(R.string.auto_fold_process_desc),
+            onClick = { vm.setAutoFoldProcess(!s.autoFoldProcess) }) {
+            io.github.jackwener.dsh.core.designsystem.DSwitch(s.autoFoldProcess, { vm.setAutoFoldProcess(it) })
+        }
         // In-app language picker (#40): 跟随系统 + the languages in locales_config (AppLanguage).
         val languages = remember { AppLanguage.supported(context) }
         val language = remember(tick) { AppLanguage.current(context) }

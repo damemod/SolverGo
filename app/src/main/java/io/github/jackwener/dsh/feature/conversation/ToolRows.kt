@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.capability.ShotStore
@@ -36,6 +38,8 @@ import io.github.jackwener.dsh.core.designsystem.DisclosureRow
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshMarkdown
 import io.github.jackwener.dsh.core.designsystem.DshType
+import io.github.jackwener.dsh.core.designsystem.DshFoldRow
+import io.github.jackwener.dsh.core.designsystem.DshFoldBody
 import io.github.jackwener.dsh.core.designsystem.ExpandBody
 import io.github.jackwener.dsh.core.designsystem.Hairline
 import io.github.jackwener.dsh.core.designsystem.InOutCard
@@ -56,7 +60,7 @@ import io.github.jackwener.dsh.core.session.MODEL_SWITCH
 import io.github.jackwener.dsh.core.session.WORKDIR_CHANGE
 import io.github.jackwener.dsh.core.session.ToolState
 import io.github.jackwener.dsh.core.capability.Card
-import io.github.jackwener.dsh.feature.conversation.cards.ResultCard
+import io.github.jackwener.dsh.feature.conversation.cards.ResultEntry
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -69,7 +73,7 @@ fun prettyJson(raw: String?): String = raw?.let {
     runCatching { Pretty.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), Json.parseToJsonElement(it)) }.getOrDefault(it)
 } ?: ""
 
-/** Thinking row (dsh ReasoningRow): collapsed to 思考 · first-line preview; expanded body is compact markdown indented 22, then 翻译 (#15). */
+/** Thinking row: a compact fold row; tapping opens compact markdown and 翻译 (#15). */
 @Composable
 fun ReasoningRow(b: Block.Reasoning, live: Boolean) {
     var open by rememberSaveable(b.key) { mutableStateOf(false) }
@@ -77,9 +81,9 @@ fun ReasoningRow(b: Block.Reasoning, live: Boolean) {
     val display = translated ?: b.text
     val preview = remember(display) { display.lineSequence().map { it.trim().trimStart('#', '*', '-', ' ') }.firstOrNull { it.isNotBlank() } ?: "" }
     Column {
-        DisclosureRow(R.drawable.dsw_think_outline, stringResource(R.string.think), preview, open, { open = !open }, live = live)
+        DshFoldRow(R.drawable.dsw_think_outline, preview.ifBlank { stringResource(R.string.think) }, open, { open = !open }, live = live, think = true)
         ExpandBody(open) {
-            Column(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) {
+            DshFoldBody {
                 DshMarkdown(display, compact = true)
                 ReasoningTranslation(b.key, b.text, live = live, onTranslated = { translated = it })
             }
@@ -115,8 +119,12 @@ fun ToolRow(t: Block.Tool, sessionId: String, onInspect: (String) -> Unit, showC
         value = if (t.state == ToolState.Done) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ShotStore.files(context, sessionId, t.callId) } else emptyList()
     }
     Column {
-        DisclosureRow(info.icon, stringResource(info.title), summary, open, { open = !open }, live = live, summaryColor = color,
-            trailing = if (shots.isNotEmpty() && !open) ({ DIcon(R.drawable.dsw_fullscreen_outline, size = 12.dp, tint = c.labelCaption) }) else null)
+        DshFoldRow(info.icon, stringResource(info.title), open, { open = !open }, live = live,
+            trailing = {
+                if (summary != null) Text(summary, style = DshType.xxs12, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 140.dp))
+                else if (shots.isNotEmpty() && !open) DIcon(R.drawable.dsw_fullscreen_outline, size = 12.dp, tint = c.labelCaption)
+            })
         ExpandBody(open) {
             Column(Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 ToolBody(t, info.body)
@@ -124,11 +132,71 @@ fun ToolRow(t: Block.Tool, sessionId: String, onInspect: (String) -> Unit, showC
                 InspectPill { onInspect(t.callId) }
             }
         }
-        if (showCard && t.card != null) Box(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) { ResultCard(t, turnEnd) }
+        if (showCard && t.card != null) Box(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) { ResultEntry(t, turnEnd) }
         // Screenshots are the point of capture tools: keep them visible without expanding (a Media card shows them now).
         else if (!open && shots.isNotEmpty() && info.body == BodyKind.Screen && t.card !is Card.Media) Box(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) { Screenshot(shots.first(), maxHeight = 200.dp) }
         // Images the result carries (#102: read_image, a plugin's sticker): shown without expanding.
         if (t.images.isNotEmpty()) AttachmentImages(t.images, Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp), maxHeight = 200.dp)
+    }
+}
+
+private fun isLiveBlock(b: Block, segmentLive: Boolean): Boolean = when (b) {
+    is Block.Reasoning -> segmentLive
+    is Block.Tool -> b.state == ToolState.Running
+    else -> false
+}
+
+private fun foldTitle(context: android.content.Context, blocks: List<Block>, live: Boolean): String {
+    val tools = blocks.filterIsInstance<Block.Tool>()
+    val hasThink = blocks.any { it is Block.Reasoning }
+    val steps = if (tools.isNotEmpty()) ToolPresentation.groupTitle(context, tools, live) else ""
+    return when {
+        steps.isEmpty() -> context.getString(R.string.think)
+        hasThink -> context.getString(R.string.fold_think_and_steps, steps)
+        else -> steps
+    }
+}
+
+/**
+ * Streaming-friendly auto-fold run: completed reasoning + adjacent completed tools collapse together
+ * into one row; the still-running tail stays a separate live row. Expanding either row reveals each
+ * individual step, and each step can be expanded again to inspect its concrete arguments and output.
+ */
+@Composable
+fun AutoFoldRun(
+    key: String,
+    blocks: List<Block>,
+    sessionId: String,
+    onInspect: (String) -> Unit,
+    cards: Set<String>,
+    turnEnd: Long? = null,
+    live: Boolean = false,
+) {
+    val context = LocalContext.current
+    val done = remember(blocks, live) { blocks.filter { !isLiveBlock(it, live) } }
+    val active = remember(blocks, live) { blocks.filter { isLiveBlock(it, live) } }
+    var doneOpen by rememberSaveable("$key/done") { mutableStateOf(false) }
+    var activeOpen by rememberSaveable("$key/active") { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (done.isNotEmpty()) {
+            DshFoldRow(R.drawable.dsw_flat_list_outline, foldTitle(context, done, false), doneOpen, { doneOpen = !doneOpen })
+            ExpandBody(doneOpen) {
+                DshFoldBody {
+                    done.forEach { StepBlock(it, false, sessionId, onInspect, cards, turnEnd) }
+                }
+            }
+            if (!doneOpen) done.filterIsInstance<Block.Tool>().filter { it.callId in cards && it.card != null }
+                .forEach { Box(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) { ResultEntry(it, turnEnd) } }
+        }
+        if (active.isNotEmpty()) {
+            DshFoldRow(R.drawable.dsw_sparkle, foldTitle(context, active, true), activeOpen, { activeOpen = !activeOpen },
+                live = true, think = active.any { it is Block.Reasoning })
+            ExpandBody(activeOpen) {
+                DshFoldBody {
+                    active.forEach { StepBlock(it, true, sessionId, onInspect, cards, turnEnd) }
+                }
+            }
+        }
     }
 }
 
@@ -235,7 +303,7 @@ fun StepGroup(key: String, blocks: List<Block>, live: Boolean, sessionId: String
         }
         // Folded, the group still shows its calls' cards: they are what the steps produced.
         if (!expanded) tools.filter { it.callId in cards && it.card != null }.forEach { t ->
-            Box(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) { ResultCard(t, turnEnd) }
+            Box(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) { ResultEntry(t, turnEnd) }
         }
     }
 }

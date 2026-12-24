@@ -49,7 +49,21 @@ private val ACCENT_SEEDS = listOf(0x3F6FE0L, 0x2F9E68L, 0x4B8FA8L, 0x9B6BD6L, 0x
 @Composable
 fun themePackName(id: String, custom: List<CustomThemePack>): String = when {
     id == ThemePacks.CLASSIC -> stringResource(R.string.theme_pack_classic)
+    id == ThemePacks.INK -> stringResource(R.string.theme_pack_ink)
+    id == ThemePacks.DUSK -> stringResource(R.string.theme_pack_dusk)
+    id == ThemePacks.WARM -> stringResource(R.string.theme_pack_warm)
+    id == ThemePacks.BORDERLESS -> stringResource(R.string.theme_pack_borderless)
     id.startsWith(ThemePacks.CUSTOM_PREFIX) -> custom.firstOrNull { it.id == id }?.name ?: stringResource(R.string.theme_pack_minimal)
+    else -> stringResource(R.string.theme_pack_minimal)
+}
+
+@Composable
+private fun builtInPackName(id: String): String = when (id) {
+    ThemePacks.CLASSIC -> stringResource(R.string.theme_pack_classic)
+    ThemePacks.INK -> stringResource(R.string.theme_pack_ink)
+    ThemePacks.DUSK -> stringResource(R.string.theme_pack_dusk)
+    ThemePacks.WARM -> stringResource(R.string.theme_pack_warm)
+    ThemePacks.BORDERLESS -> stringResource(R.string.theme_pack_borderless)
     else -> stringResource(R.string.theme_pack_minimal)
 }
 
@@ -132,7 +146,7 @@ private fun ThemePackDialog(vm: SettingsViewModel, selectedId: String, custom: L
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 ThemePacks.builtIns().forEach { pack ->
                     PackChoiceRow(
-                        name = stringResource(if (pack.id == ThemePacks.CLASSIC) R.string.theme_pack_classic else R.string.theme_pack_minimal),
+                        name = builtInPackName(pack.id),
                         preview = pack, selected = selectedId == pack.id,
                         onClick = { vm.setThemePack(pack.id); onDismiss() },
                     )
@@ -191,14 +205,17 @@ private fun PackChoiceRow(
     }
 }
 
-/** Four quiet dots (surface · border · accent · success) from the mode the app is currently in. */
+/** Dual light/dark four-dot preview (surface · accent · success · warn) for a theme pack. */
 @Composable
 private fun PackDots(pack: ThemePack) {
-    val p = if (Dsh.colors.isDark) pack.dark else pack.light
-    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(p.bgBase).border(Hairline, p.borderL4, CircleShape))
-        Box(Modifier.size(10.dp).clip(CircleShape).background(p.business))
-        Box(Modifier.size(10.dp).clip(CircleShape).background(p.success))
-        Box(Modifier.size(10.dp).clip(CircleShape).background(p.warn))
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        listOf(pack.light, pack.dark).forEach { p ->
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(p.bgBase).border(Hairline, p.borderL4, CircleShape))
+                Box(Modifier.size(9.dp).clip(CircleShape).background(p.business))
+                Box(Modifier.size(9.dp).clip(CircleShape).background(p.success))
+                Box(Modifier.size(9.dp).clip(CircleShape).background(p.warn))
+            }
+        }
     }
 }

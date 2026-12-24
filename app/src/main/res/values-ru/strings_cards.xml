@@ -2,6 +2,8 @@
 <!-- Result cards (docs/RESULT-CARDS.md) -->
 <resources>
     <string name="card_results">Результаты</string>
+    <string name="card_bar_done">Применено</string>
+    <string name="card_collapse">Свернуть ‹</string>
     <string name="card_open">Открыть</string>
     <string name="card_view">Смотреть</string>
     <string name="card_navigate">Маршрут</string>

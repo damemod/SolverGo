@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
@@ -61,6 +62,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -70,6 +72,7 @@ import io.github.jackwener.dsh.core.data.WorkDetails
 import io.github.jackwener.dsh.core.designsystem.BtnSize
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.Chevron
+import io.github.jackwener.dsh.core.designsystem.ConversationMetrics
 import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshMarkdown
@@ -92,7 +95,7 @@ import io.github.jackwener.dsh.core.session.Block
 import io.github.jackwener.dsh.core.session.CardRules
 import io.github.jackwener.dsh.feature.conversation.cards.CardHost
 import io.github.jackwener.dsh.feature.conversation.cards.LocalCardHost
-import io.github.jackwener.dsh.feature.conversation.cards.ResultCard
+import io.github.jackwener.dsh.feature.conversation.cards.ResultEntry
 import io.github.jackwener.dsh.core.session.CommandState
 import io.github.jackwener.dsh.core.session.Conversation
 import io.github.jackwener.dsh.core.session.EndReason
@@ -151,6 +154,8 @@ fun ChatStream(
     cards: CardHost? = null,
     /** Isolated live stream preview; deltas never re-compose the whole conversation. */
     draftFlow: StateFlow<io.github.jackwener.dsh.core.session.LiveDraft?>? = null,
+    /** Default-fold thinking and tool steps while streaming; can be disabled in Settings. */
+    autoFoldProcess: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     // Persist the follow decision across config changes / process restore (#76): returning to the
@@ -221,9 +226,10 @@ fun ChatStream(
         LocalImageScope provides imageScope,
         LocalCardHost provides cardHost,
         LocalOverscrollFactory provides null,
-    ) { Box(modifier) {
+    ) { androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val metrics = remember(maxWidth) { ConversationMetrics.of(maxWidth) }
         LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, listState),
-            state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
+            state = listState, contentPadding = PaddingValues(horizontal = metrics.gutter, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
             // Forking needs the conversation at rest (no turn running, no fork being made).
             val turnActions = actions?.takeIf { !live.running }
@@ -231,7 +237,7 @@ fun ChatStream(
                 val isLast = turn === conv.turns.last()
                 TurnView(turn, isLast, live, details, onInspect, onRetry, onOpenSettings, onContinue, compact,
                     actions?.let { a -> TurnActions(a, conv.turns, turn, enabled = turnActions != null) },
-                    draftFlow, onContentGrowth)
+                    draftFlow, onContentGrowth, autoFoldProcess, metrics)
             }
             // Sent into the running turn, not logged yet: the logged user/message takes its place.
             items(live.steers, key = { "steer/${it.id}" }) { PendingSteer(it) }
@@ -279,15 +285,18 @@ private fun TurnView(
     actions: TurnActions?,
     draftFlow: StateFlow<io.github.jackwener.dsh.core.session.LiveDraft?>?,
     onContentGrowth: () -> Unit,
+    autoFoldProcess: Boolean = true,
+    metrics: ConversationMetrics = ConversationMetrics.of(360.dp),
 ) {
     val running = turn.status == TurnStatus.Running
     val process = turn.process
-    val defaultOpen = when (details) {
+    val defaultOpen = if (autoFoldProcess) false else when (details) {
         WorkDetails.Compact -> false
         WorkDetails.Standard -> isLast
         WorkDetails.Detailed -> true
     }
     var open by rememberSaveable(turn.key) { mutableStateOf(defaultOpen) }
+    var infoOpen by rememberSaveable("${turn.key}/info") { mutableStateOf(false) }
     turn.command?.let { cmd ->
         Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).onSizeChanged { onContentGrowth() }) {
             turn.user?.let { UserMessage(it, compact, null) }
@@ -305,14 +314,17 @@ private fun TurnView(
         if (process.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             if (!running) TurnHeader(turn, open) { open = !open }
-            if (running || open) {
+            if (autoFoldProcess || open) {
                 Spacer(Modifier.height(if (running) 0.dp else 12.dp))
-                ProcessBlocks(turn.key, process, running, live.sessionId, onInspect, inlineCards, turnEnd)
+                ProcessBlocks(turn.key, process, running, live.sessionId, onInspect, inlineCards, turnEnd, autoFoldProcess)
             }
         }
         turn.reply?.let { reply ->
             Spacer(Modifier.height(12.dp))
-            AssistantText(reply, selectable = true)
+            Box(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = { infoOpen = !infoOpen }) }) {
+                AssistantText(reply, selectable = true)
+            }
+            if (infoOpen && !running) TurnInfoRow(turn)
         }
         // While the run streams, keep the running indicator ABOVE the live text: the answer grows
         // below it instead of appearing to emerge upward from the thinking line. The durable
@@ -325,7 +337,7 @@ private fun TurnView(
                 LiveAssistantPreview(draftFlow)
             }
         }
-        if (outcomes.isNotEmpty()) TurnResults(outcomes, turnEnd)
+        if (outcomes.isNotEmpty()) TurnResults(outcomes, turnEnd, metrics.resultMaxWidth)
         val end = turn.endReason
         if (turn.status == TurnStatus.Stopped && turn.error == null && !running && end != EndReason.Budget) {
             Spacer(Modifier.height(8.dp)); Tag(stringResource(R.string.stopped), Tone.Neutral)
@@ -339,7 +351,7 @@ private fun TurnView(
 /** Process rows: thinking/tool runs become step groups; interim assistant text renders as markdown. */
 @Composable
 private fun ProcessBlocks(turnKey: String, blocks: List<Block>, live: Boolean, sessionId: String, onInspect: (String) -> Unit,
-                          cards: Set<String>, turnEnd: Long?) {
+                          cards: Set<String>, turnEnd: Long?, autoFoldProcess: Boolean = true) {
     val segments = remember(blocks) {
         val out = mutableListOf<List<Block>>()
         var run = mutableListOf<Block>()
@@ -357,7 +369,8 @@ private fun ProcessBlocks(turnKey: String, blocks: List<Block>, live: Boolean, s
                 is Block.Text -> Box(Modifier.padding(vertical = 8.dp)) { AssistantText(b, selectable = false) }
                 is Block.Compaction -> CompactionRow(b)
                 is Block.Notice -> NoticeRow(b)
-                else -> StepGroup("$turnKey/$i", seg, segLive, sessionId, onInspect, cards, turnEnd)
+                else -> if (autoFoldProcess) AutoFoldRun("$turnKey/$i", seg, sessionId, onInspect, cards, turnEnd, segLive)
+                else StepGroup("$turnKey/$i", seg, segLive, sessionId, onInspect, cards, turnEnd)
             }
         }
     }
@@ -369,10 +382,13 @@ private fun ProcessBlocks(turnKey: String, blocks: List<Block>, live: Boolean, s
  */
 @Composable
 private fun TurnResults(tools: List<Block.Tool>, turnEnd: Long?) {
-    val c = Dsh.colors
+    TurnResults(tools, turnEnd, 520.dp)
+}
+
+@Composable
+private fun TurnResults(tools: List<Block.Tool>, turnEnd: Long?, maxWidth: androidx.compose.ui.unit.Dp) {
     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.card_results), Modifier.semantics { heading() }, style = DshType.xxs12m, color = c.labelTertiary)
-        tools.forEach { ResultCard(it, turnEnd) }
+        tools.forEach { ResultEntry(it, turnEnd, Modifier.widthIn(max = maxWidth)) }
     }
 }
 
@@ -537,13 +553,31 @@ private fun TailActions(turn: Turn, actions: TurnActions?) {
             IconBtn(R.drawable.dsw_branch_outline, { a.fork() }, iconSize = 17.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.msg_fork))
         } }
         if (!turn.usage.isEmpty) {
-            Spacer(Modifier.width(4.dp))
-            val hit = turn.usage.cacheHitRate?.let { " · " + stringResource(R.string.usage_cache_hit_short, Fmt.percent(it)) }.orEmpty()
-            Text("↑${Fmt.tokens(turn.usage.input)} ↓${Fmt.tokens(turn.usage.output)}$hit", Modifier.clip(Radius.sm).background(c.selector).padding(horizontal = 8.dp, vertical = 1.dp),
-                style = DshType.xxs12, color = c.labelTertiary)
         }
-        Spacer(Modifier.width(8.dp))
-        turn.endTime?.let { Text(Fmt.stamp(context, it), style = DshType.xxs12, color = c.labelCaption) }
+    }
+}
+
+/** Turn meta & token usage: hidden by default, revealed only when the user taps the assistant reply itself. */
+@Composable
+private fun TurnInfoRow(turn: Turn) {
+    val c = Dsh.colors
+    val context = LocalContext.current
+    val parts = buildList {
+        add(Fmt.stamp(context, turn.startTime))
+        val elapsed = turn.endTime?.let { it - turn.startTime }
+        if (elapsed != null && elapsed > 0) add(Fmt.shortDuration(elapsed))
+        if (!turn.usage.isEmpty) {
+            val hit = turn.usage.cacheHitRate?.let { " · " + stringResource(R.string.usage_cache_hit_short, Fmt.percent(it)) }.orEmpty()
+            add("↑${Fmt.tokens(turn.usage.input)} ↓${Fmt.tokens(turn.usage.output)}$hit")
+        }
+    }
+    if (parts.isEmpty()) return
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp).border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, Radius.sm)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(parts.joinToString(" · "), style = DshType.xxs12, color = c.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

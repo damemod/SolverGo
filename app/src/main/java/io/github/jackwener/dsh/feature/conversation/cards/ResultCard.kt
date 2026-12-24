@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
@@ -21,6 +23,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,10 +43,15 @@ import io.github.jackwener.dsh.core.designsystem.BtnSize
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.DIcon
+import io.github.jackwener.dsh.core.designsystem.DshTile
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.Hairline
 import io.github.jackwener.dsh.core.designsystem.Radius
+import io.github.jackwener.dsh.core.designsystem.Chevron
+import io.github.jackwener.dsh.core.designsystem.Tag
+import io.github.jackwener.dsh.core.designsystem.Tone
+import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.session.Block
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -59,8 +67,65 @@ fun ResultCard(t: Block.Tool, turnEnd: Long?, modifier: Modifier = Modifier, und
     ResultCard(card, t.callId, t.undone, turnEnd, modifier, undo)
 }
 
+/**
+ * Unified result presentation: state changes start as a one-line bar and expand into a card on tap;
+ * content products (file / media / list / link / place / screen) show the card directly.
+ * Light and dark share the same structure.
+ */
 @Composable
-fun ResultCard(card: Card, callId: String, undone: Boolean, turnEnd: Long?, modifier: Modifier = Modifier, undo: Boolean = true) {
+fun ResultEntry(t: Block.Tool, turnEnd: Long?, modifier: Modifier = Modifier, undo: Boolean = true) {
+    val card = t.card ?: return
+    ResultEntry(card, t.callId, t.undone, turnEnd, modifier, undo)
+}
+
+@Composable
+fun ResultEntry(card: Card, callId: String, undone: Boolean, turnEnd: Long?, modifier: Modifier = Modifier, undo: Boolean = true) {
+    val barKind = CardText.isBarKind(card)
+    var expanded by rememberSaveable(callId) { mutableStateOf(!barKind) }
+    if (expanded) ResultCard(card, callId, undone, turnEnd, modifier, undo, collapsible = barKind) { expanded = false }
+    else ResultBar(card, callId, undone, modifier) { expanded = true }
+}
+
+/** Default folded state for a state-change result: one quiet row with title, value, status and chevron. */
+@Composable
+private fun ResultBar(card: Card, callId: String, undone: Boolean, modifier: Modifier = Modifier, onExpand: () -> Unit) {
+    val c = Dsh.colors
+    val context = LocalContext.current
+    val description = remember(card, undone) { CardText.describe(context, card, undone) }
+    val title = when (card) {
+        is Card.Change -> card.item
+        is Card.Event -> card.title
+        is Card.Facts -> card.title
+        is Card.Message -> stringResource(R.string.card_message_to, card.to)
+        else -> CardText.summary(context, card)
+    }
+    val value = CardText.barValue(context, card)
+    val status = CardText.barStatus(card, undone)
+    Row(
+        modifier.fillMaxWidth().widthIn(max = 520.dp).heightIn(min = 40.dp)
+            .pressable(onExpand, Radius.md).background(c.hoverSolid)
+            .semantics { contentDescription = description }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        DshTile(CardText.icon(card), tint = if (status == CardText.Status.Done) c.success else c.labelSecondary,
+            background = if (status == CardText.Status.Done) c.successTertiary else c.selector)
+        Text(title, style = DshType.xs13m, color = c.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (value != null) Text(value, style = DshType.xs13, color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        when (status) {
+            CardText.Status.Done -> Tag(stringResource(R.string.card_bar_done), Tone.Success)
+            CardText.Status.Warn -> Tag(if (undone) stringResource(R.string.card_undone) else stringResource(R.string.card_msg_failed), Tone.Warn)
+            CardText.Status.None -> Unit
+        }
+        Spacer(Modifier.weight(1f))
+        Chevron(open = false, size = 12.dp, tint = c.labelTertiary)
+    }
+}
+
+@Composable
+fun ResultCard(card: Card, callId: String, undone: Boolean, turnEnd: Long?, modifier: Modifier = Modifier, undo: Boolean = true,
+               collapsible: Boolean = false, onCollapse: (() -> Unit)? = null) {
     val c = Dsh.colors
     val context = LocalContext.current
     val description = remember(card, undone) { CardText.describe(context, card, undone) }
@@ -85,6 +150,10 @@ fun ResultCard(card: Card, callId: String, undone: Boolean, turnEnd: Long?, modi
             }
         }
         CardActionRow(card, callId, undone, turnEnd, undo) { viewer = true }
+        if (collapsible && onCollapse != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
+            Text(stringResource(R.string.card_collapse), Modifier.clip(Radius.sm).pressable(onCollapse, Radius.sm).padding(horizontal = 8.dp, vertical = 2.dp),
+                style = DshType.xxs12, color = c.labelTertiary)
+        }
     }
 }
 

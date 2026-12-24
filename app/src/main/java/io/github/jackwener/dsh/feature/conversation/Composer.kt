@@ -103,6 +103,7 @@ import io.github.jackwener.dsh.core.designsystem.MenuSectionTitle
 import io.github.jackwener.dsh.core.designsystem.Radius
 import io.github.jackwener.dsh.core.designsystem.RiskConfirmDialog
 import io.github.jackwener.dsh.core.designsystem.elevated
+import io.github.jackwener.dsh.core.designsystem.glow
 import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.model.PermissionPreset
 import io.github.jackwener.dsh.core.model.SessionMode
@@ -684,7 +685,7 @@ fun SendButton(running: Boolean, empty: Boolean, onSend: () -> Unit, onStop: () 
     val enabled = stop || !empty
     val label = stringResource(if (stop) R.string.stop_generating else R.string.send_message)
     val fg = io.github.jackwener.dsh.core.designsystem.ThemePacks.onAccent(c.info)
-    Box(Modifier.size(36.dp).alpha(if (enabled) 1f else 0.4f).clip(CircleShape).background(c.info)
+    Box(Modifier.size(36.dp).alpha(if (enabled) 1f else 0.4f).glow(CircleShape, c.glow).clip(CircleShape).background(c.glow)
         .pressable({ if (stop) onStop() else if (!empty) onSend() }, CircleShape, enabled)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(16.dp)) {
@@ -700,7 +701,7 @@ fun SendButton(running: Boolean, empty: Boolean, onSend: () -> Unit, onStop: () 
     }
 }
 
-/** dsh ContextMeter: 14 dp ring + percentage; tap for the occupancy panel. */
+/** dsh ContextMeter: layered ring (outer halo · track · soft fill · progress arc) with no chip background. */
 @Composable
 fun ContextRing(tokens: Long, window: Long, source: io.github.jackwener.dsh.core.provider.LimitSource? = null, compact: Boolean = false) {
     val c = Dsh.colors
@@ -708,17 +709,18 @@ fun ContextRing(tokens: Long, window: Long, source: io.github.jackwener.dsh.core
     val frac = (tokens.toFloat() / window).coerceIn(0f, 1f)
     val pct = (frac * 100).toInt().coerceAtLeast(if (tokens > 0) 1 else 0)
     Box {
-        Row(Modifier.height(32.dp).clip(Radius.sm).pressable({ open = true }, Radius.sm).padding(horizontal = if (compact) 4.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 32.dp).pressable({ open = true }, CircleShape).padding(horizontal = if (compact) 2.dp else 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Canvas(Modifier.size(14.dp)) {
-                val sw = 2.dp.toPx(); val r = 5.5.dp.toPx()
+                val sw = 1.8.dp.toPx()
+                val r = 5.3.dp.toPx()
                 val tl = Offset(center.x - r, center.y - r); val sz = Size(r * 2, r * 2)
+                drawCircle(c.glow.copy(alpha = 0.10f), radius = 6.9.dp.toPx(), style = Stroke(0.5.dp.toPx()))
+                drawCircle(c.glow.copy(alpha = 0.06f), radius = 4.4.dp.toPx())
                 drawArc(c.borderL3, 0f, 360f, false, tl, sz, style = Stroke(sw))
-                drawArc(c.labelTertiary, -90f, 360f * frac, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
+                drawArc(c.glow, -90f, (360f * frac).coerceAtLeast(2f), false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
             }
-            if (!compact) {
-                Spacer(Modifier.width(4.dp))
-                Text("$pct%", style = DshType.xs13, color = c.labelTertiary)
-            }
+            Text("$pct%", style = DshType.xxs12, color = c.labelTertiary)
         }
         DMenu(open, { open = false }) {
             Column(Modifier.widthIn(min = 220.dp, max = 280.dp).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

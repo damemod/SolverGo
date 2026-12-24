@@ -77,6 +77,8 @@ data class DshColors(
     val kindSystem: Color,
     val kindTools: Color,
     val kindMessages: Color,
+    /** Soft luminous accent for high-attention primary actions (consent send). Defaults to [info]. */
+    val glow: Color = info,
 )
 
 val LightDsh = DshColors(
@@ -164,6 +166,59 @@ val MinimalDark = DshColors(
     warnTertiary = Color(0xFF302A1E), amber = Color(0xFFD9A85C), idle = Color(0xFF4A4D54),
     diffAdded = Color(0x1F47B77F), diffDeleted = Color(0x1FF07676), scrim = Color(0x80000000),
     kindSystem = Color(0xFF8E949E), kindTools = Color(0xFFA497E8), kindMessages = Color(0xFF6A96EC),
+)
+
+// Four curated palettes (each is a complete light + dark pair, matching the visual design board).
+// All derive from Minimal so every semantic slot stays defined; custom user packs still derive from Minimal.
+val InkPaperLight = MinimalLight.copy(glow = Color(0xFF5B8CF5))
+val InkPaperDark = MinimalDark.copy(glow = Color(0xFF8FB4FF))
+
+val DuskGlassLight = MinimalLight.copy(
+    bgBase = Color(0xFFF6F8FC), bgModule = Color(0xFFE9EFFA), selector = Color(0xFFE9EFFA),
+    borderL2 = Color(0x1A1E40AF), borderL3 = Color(0x261E40AF),
+    info = Color(0xFF3B6FE8), business = Color(0xFF3B6FE8), link = Color(0xFF3B6FE8),
+    businessTertiary = Color(0xFFDCE8FE), bubble = Color(0xFFE4EDFD), glow = Color(0xFF6BA0FF),
+)
+val DuskGlassDark = MinimalDark.copy(
+    bgBase = Color(0xFF0F141F), bgLayer1 = Color(0xFF171E2C), bgLayer2 = Color(0xFF1F283B), bgLayer3 = Color(0xFF283349),
+    bgModule = Color(0xFF1E2A40), sidebar = Color(0xFF131A28), sidebarActive = Color(0xFF26324A),
+    borderL2 = Color(0x24A0C8FF), borderL3 = Color(0x30A0C8FF), borderL4 = Color(0x3AA0C8FF),
+    labelPrimary = Color(0xFFE8EFFC), labelSecondary = Color(0xFFAEBED8), labelTertiary = Color(0xFF7E8FA9),
+    info = Color(0xFF7AAAFF), business = Color(0xFF7AAAFF), link = Color(0xFF7AAAFF),
+    businessTertiary = Color(0xFF24375A), bubble = Color(0xFF1E2A40), glow = Color(0xFF7AAAFF),
+)
+
+val WarmPaperLight = MinimalLight.copy(
+    isDark = false, bgBase = Color(0xFFFBF9F5), bgModule = Color(0xFFF5EFE5), selector = Color(0xFFF3E9DA),
+    borderL2 = Color(0x1A503E28), borderL3 = Color(0x26503E28),
+    brandPrimary = Color(0xFF2B2622), labelOnPrimary = Color(0xFFF8F4ED),
+    info = Color(0xFFB56A1B), business = Color(0xFFB56A1B), link = Color(0xFF946017),
+    businessTertiary = Color(0xFFF7ECD9), bubble = Color(0xFFF3E9DA), glow = Color(0xFFD9A85C),
+)
+val WarmPaperDark = MinimalDark.copy(
+    bgBase = Color(0xFF171512), bgLayer1 = Color(0xFF221F1B), bgLayer2 = Color(0xFF26221D), bgLayer3 = Color(0xFF302A22),
+    bgModule = Color(0xFF2F2922), sidebar = Color(0xFF1C1916), sidebarActive = Color(0xFF332C23),
+    borderL2 = Color(0x1FD9B88C), borderL3 = Color(0x2BD9B88C),
+    labelPrimary = Color(0xFFF0EAE0), labelSecondary = Color(0xFFBEB3A5), labelTertiary = Color(0xFF908679),
+    brandPrimary = Color(0xFFECE4D8), labelOnPrimary = Color(0xFF1C1916),
+    info = Color(0xFFD9A85C), business = Color(0xFFD9A85C), link = Color(0xFFD9A85C),
+    businessTertiary = Color(0xFF3A2E20), bubble = Color(0xFF2F2922), glow = Color(0xFFE5BA63),
+)
+
+val BorderlessLight = MinimalLight.copy(
+    bgBase = Color(0xFFFFFFFF), bgLayer1 = Color(0xFFF7F8FA), bgLayer2 = Color(0xFFF7F8FA), bgLayer3 = Color(0xFFF1F3F6),
+    bgModule = Color(0xFFF1F3F6), selector = Color(0xFFF1F3F6),
+    borderL1 = Color(0x00000000), borderL2 = Color(0x00000000), borderL3 = Color(0x0A0F1115), borderL4 = Color(0x140F1115),
+    brandPrimary = Color(0xFF14171C), info = Color(0xFF14171C), business = Color(0xFF14171C), link = Color(0xFF0E3074),
+    bubble = Color(0xFFF1F3F6), glow = Color(0xFF3F6FE0),
+)
+val BorderlessDark = MinimalDark.copy(
+    bgBase = Color(0xFF101012), bgLayer1 = Color(0xFF1A1A1D), bgLayer2 = Color(0xFF1A1A1D), bgLayer3 = Color(0xFF222226),
+    bgModule = Color(0xFF1E1E22), selector = Color(0xFF1E1E22),
+    borderL1 = Color(0x00000000), borderL2 = Color(0x0AFFFFFF), borderL3 = Color(0x14FFFFFF), borderL4 = Color(0x1CFFFFFF),
+    brandPrimary = Color(0xFFF2F2F4), labelOnPrimary = Color(0xFF101012),
+    info = Color(0xFFF2F2F4), business = Color(0xFFF2F2F4), link = Color(0xFF8FB4FF),
+    bubble = Color(0xFF1E1E22), glow = Color(0xFF8FB4FF),
 )
 
 internal fun schemeOf(c: DshColors) = if (c.isDark) darkColorScheme(

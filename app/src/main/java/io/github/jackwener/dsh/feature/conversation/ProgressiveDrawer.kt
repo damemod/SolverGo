@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
@@ -155,7 +156,7 @@ fun ProgressiveDrawer(
         if (current > 0.dp) {
             Box(
                 Modifier.fillMaxHeight().width(current)
-                    .clip(RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp))
+                    .clip(io.github.jackwener.dsh.core.designsystem.Radius.xl.copy(topStart = androidx.compose.foundation.shape.CornerSize(0.dp), bottomStart = androidx.compose.foundation.shape.CornerSize(0.dp)))
                     .background(c.sidebar),
             ) {
                 // Fixed widths keep the rail / full content from reflowing while the drawer reveals;
@@ -211,18 +212,18 @@ private fun Modifier.drawerDrag(
     }
 }
 
-/** Slim edge grip (thumb-reachable), independent of the sidebar list. */
+/** Slim edge rail (thumb-reachable), sharing the conversation rail's quiet 1px line + 5dp dots. */
 @Composable
 private fun EdgeHandle(modifier: Modifier = Modifier, showGrip: Boolean = true) {
     val c = Dsh.colors
     Box(modifier, contentAlignment = Alignment.CenterStart) {
         if (showGrip) {
             Column(
-                Modifier.height(48.dp).padding(start = 6.dp),
+                Modifier.height(64.dp).padding(start = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                repeat(5) { Box(Modifier.width(2.dp).height(2.dp).clip(RoundedCornerShape(1.dp)).background(c.labelCaption)) }
+                repeat(5) { Box(Modifier.size(4.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.labelCaption.copy(alpha = 0.65f))) }
             }
         }
     }

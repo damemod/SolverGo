@@ -2,6 +2,8 @@
 <!-- Result cards (docs/RESULT-CARDS.md) -->
 <resources>
     <string name="card_results">本轮结果</string>
+    <string name="card_bar_done">已生效</string>
+    <string name="card_collapse">收起 ‹</string>
     <string name="card_open">打开</string>
     <string name="card_view">查看</string>
     <string name="card_navigate">导航</string>

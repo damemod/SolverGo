@@ -48,6 +48,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.data.Settings
 import io.github.jackwener.dsh.core.designsystem.Dsh
+import io.github.jackwener.dsh.core.designsystem.ConversationMetrics
+import io.github.jackwener.dsh.core.designsystem.DshHeroArt
 import io.github.jackwener.dsh.core.designsystem.DMenu
 import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.IconBtn
@@ -232,6 +234,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                             jumpSeq = jump?.takeIf { it.first == sid }?.second,
                             onJumpConsumed = { vm.consumeJump(sid) },
                             draftFlow = vm.liveDraft,
+                            autoFoldProcess = settings.autoFoldProcess,
                             cards = remember(paneLive.sessionId, paneLive.hostId, composer) {
                                 vm.cardHost(paneLive.sessionId, paneLive.hostId != null, { composer.text = listOf(composer.text, it).filter(String::isNotBlank).joinToString("\n") }, onAutomation)
                             })
@@ -251,25 +254,25 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     }
 }
 
-/** dsh EmptyHero: centered whale + 探索未至之境 + 预览版 pill, composer below. No suggestion chips. */
+/** dsh EmptyHero: original whale in a soft circular anchor + 探索未至之境 + composer below. No suggestion chips. */
 @Composable
 private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Settings, live: SessionLive, conv: Conversation, onAutomation: () -> Unit, onSettings: (String?) -> Unit) {
     val c = Dsh.colors
-    Column(Modifier.fillMaxSize().imePadding().navigationBarsPadding().padding(horizontal = 8.dp).padding(bottom = 32.dp),
-        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-            Whale(width = 34.dp)
-            Spacer(Modifier.width(10.dp))
-            Text(stringResource(R.string.hero_title), style = DshType.xl24.copy(fontSize = DshType.xl24.fontSize * 1.08f, fontWeight = androidx.compose.ui.text.font.FontWeight(500)),
-                color = c.labelPrimary, textAlign = TextAlign.Center)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val metrics = remember(maxWidth) { ConversationMetrics.of(maxWidth) }
+        Column(Modifier.fillMaxSize().imePadding().navigationBarsPadding().padding(horizontal = metrics.gutter).padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            DshHeroArt(metrics.heroArt)
+            Spacer(Modifier.height(22.dp))
+            Text(stringResource(R.string.hero_title), style = DshType.xl24, color = c.labelPrimary, textAlign = TextAlign.Center)
+            // Remote mode (#51): the new conversation runs on this computer.
+            val remote by vm.remote.collectAsStateWithLifecycle()
+            remote?.host?.let { h ->
+                Text(stringResource(R.string.remote_hero, h.name), Modifier.padding(top = 8.dp), style = DshType.xs13, color = c.labelTertiary)
+            }
+            Spacer(Modifier.height(28.dp))
+            ComposerSlot(vm, composer, settings, live, conv, hero = true, onAutomation = onAutomation, onManageModes = { onSettings("Modes") })
         }
-        // Remote mode (#51): the new conversation runs on this computer.
-        val remote by vm.remote.collectAsStateWithLifecycle()
-        remote?.host?.let { h ->
-            Text(stringResource(R.string.remote_hero, h.name), Modifier.padding(top = 8.dp), style = DshType.xs13, color = c.labelTertiary)
-        }
-        Spacer(Modifier.height(28.dp))
-        ComposerSlot(vm, composer, settings, live, conv, hero = true, onAutomation = onAutomation, onManageModes = { onSettings("Modes") })
     }
 }
 
@@ -416,8 +419,8 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             canSendEmpty = canSendEmpty,
             // A computer's dsh has no android/ext (#51): its plugins' commands are not listed here.
             pluginCommands = if (remote == null) pluginCommands else emptyList(),
-            onSlash = vm::refreshPluginCommands,
-            modelChangePending = modelChangePending,
+                            onSlash = vm::refreshPluginCommands,
+                            modelChangePending = modelChangePending,
             // A computer's dsh (#51) has no session modes (plugin-mode is the phone engine's).
             mode = if (remote == null) settings.mode(live.modeId) else null,
             modes = settings.allModes,

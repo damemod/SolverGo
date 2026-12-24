@@ -181,6 +181,7 @@
     <string name="close">关闭</string>
     <string name="current_page">当前页面：%1$s</string>
     <string name="think">思考</string>
+    <string name="fold_think_and_steps">思考与 %1$s</string>
     <string name="translation_translate">翻译</string>
     <string name="translation_running">正在翻译…</string>
     <string name="translation_label">译文（机器翻译）</string>
@@ -547,6 +548,10 @@
     <string name="theme_pack_desc">选择内置配色，或仅用强调色创建自己的主题</string>
     <string name="theme_pack_minimal">简约</string>
     <string name="theme_pack_classic">经典</string>
+    <string name="theme_pack_ink">墨与纸</string>
+    <string name="theme_pack_dusk">夜航玻璃</string>
+    <string name="theme_pack_warm">暖纸琥珀</string>
+    <string name="theme_pack_borderless">极简无框</string>
     <string name="theme_pack_new">新建自定义主题</string>
     <string name="theme_pack_edit">编辑自定义主题</string>
     <string name="theme_pack_name">名称</string>
@@ -561,6 +566,8 @@
     <string name="set_language">语言</string>
     <string name="set_language_desc">DSH 的界面语言，跟随系统或固定为某种语言</string>
     <string name="language_system">跟随系统</string>
+    <string name="auto_fold_process">自动折叠过程</string>
+    <string name="auto_fold_process_desc">默认把思考与工具调用折叠为一行，可随时点开</string>
     <string name="set_work_details">工作步骤展示</string>
     <string name="set_work_details_desc">已完成的轮次保留多少过程细节</string>
     <string name="details_compact">简洁</string>

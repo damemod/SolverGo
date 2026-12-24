@@ -2,11 +2,46 @@ package io.github.jackwener.dsh.feature.conversation.cards
 
 import android.content.Context
 import android.text.format.DateUtils
+import androidx.annotation.DrawableRes
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.capability.Card
 
 /** Words for cards: when an event is, the one-line summary (floating ball), the accessibility description. */
 object CardText {
+    @DrawableRes fun icon(card: Card): Int = when (card) {
+        is Card.Facts -> R.drawable.dsw_gauge_outline
+        is Card.Items -> R.drawable.dsw_flat_list_outline
+        is Card.Media -> R.drawable.dsw_fullscreen_outline
+        is Card.File -> if (card.mime == "inode/directory") R.drawable.dsw_folder_open_outline else R.drawable.dsw_deliver_doc
+        is Card.Place -> R.drawable.dsw_goal_outline
+        is Card.Event -> if (card.at != null && card.location == null && card.time?.length == 5) R.drawable.dsw_alarm_clock_outline else R.drawable.dsw_clock_outline
+        is Card.Change -> R.drawable.dsw_sliders_two_outline
+        is Card.Message -> R.drawable.dsw_paper_plane_outline
+        is Card.Link -> R.drawable.dsw_globe_outline
+        is Card.Screen -> R.drawable.dsw_user_outline
+    }
+
+    /** Which cards start as a one-line bar (state changes) vs a full content card. */
+    fun isBarKind(card: Card): Boolean = card is Card.Change || card is Card.Event || card is Card.Message || card is Card.Facts
+
+    /** Compact primary value shown on the folded bar (e.g. "关 → 开"). */
+    fun barValue(context: Context, card: Card): String? = when (card) {
+        is Card.Change -> listOfNotNull(card.from, card.to).joinToString(" → ")
+        is Card.Event -> card.time ?: whenOf(context, card)
+        is Card.Facts -> card.emphasis
+        is Card.Message -> card.text
+        else -> null
+    }
+
+    /** Small status tag on the folded bar; null when neutral. */
+    fun barStatus(card: Card, undone: Boolean): Status = when {
+        undone || (card is Card.Message && card.status == "failed") -> Status.Warn
+        card is Card.Change || card is Card.Event || card is Card.Message -> Status.Done
+        else -> Status.None
+    }
+
+    enum class Status { None, Done, Warn }
+
     fun whenOf(context: Context, e: Card.Event): String? = listOfNotNull(
         e.at?.let { DateUtils.formatDateTime(context, it, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_ALL) },
         e.time?.takeIf { e.at == null || it.length > 5 },

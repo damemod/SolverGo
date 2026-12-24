@@ -56,6 +56,7 @@ import io.github.jackwener.dsh.core.designsystem.Spinner
 import io.github.jackwener.dsh.core.designsystem.Tag
 import io.github.jackwener.dsh.core.designsystem.Tone
 import io.github.jackwener.dsh.core.designsystem.elevated
+import io.github.jackwener.dsh.core.designsystem.glow
 import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.model.Risk
 import io.github.jackwener.dsh.core.session.ApprovalOutcome
@@ -84,20 +85,25 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import io.github.jackwener.dsh.feature.settings.isZh
 
-/** The approval-style card frame: warn border, warn strip, scrolling body, right-aligned wrapping actions. */
+/** The approval-style card frame: a comfortable luminous blue hairline border, neutral header, separated actions. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AttentionCard(strip: String, answered: Boolean, body: @Composable ColumnScope.() -> Unit, actions: @Composable () -> Unit) {
     val c = Dsh.colors
     val settled = rememberSettled(400)
-    Column(Modifier.fillMaxWidth().ignoreTapsUntil(settled).elevated(Radius.xl, c.warnSecondary, 6.dp).border(1.dp, c.warnSecondary, Radius.xl).clip(Radius.xl).background(c.inputMajor)) {
-        Row(Modifier.fillMaxWidth().background(c.warnTertiary).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (answered) Spinner(10.dp, c.warn) else Box(Modifier.size(6.dp).clip(CircleShape).background(c.warn))
+    val border = c.glow.copy(alpha = if (c.isDark) 0.55f else 0.65f)
+    Column(
+        Modifier.fillMaxWidth().ignoreTapsUntil(settled)
+            .glow(Radius.xl, c.glow.copy(alpha = 0.22f))
+            .border(1.dp, border, Radius.xl).clip(Radius.xl).background(c.inputMajor),
+    ) {
+        Row(Modifier.fillMaxWidth().background(c.hoverSolid).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (answered) Spinner(10.dp, c.warn) else Box(Modifier.size(6.dp).clip(CircleShape).background(c.warnSecondary))
             Spacer(Modifier.width(8.dp))
-            Text(strip, style = DshType.xs13.copy(lineHeight = DshType.xxs12.lineHeight), color = c.warnLabel)
+            Text(strip, style = DshType.xs13.copy(lineHeight = DshType.xxs12.lineHeight), color = c.labelSecondary)
         }
         Column(Modifier.weight(1f, fill = false).heightIn(max = 336.dp).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = body)
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        FlowRow(Modifier.fillMaxWidth().border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1).padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             verticalArrangement = Arrangement.spacedBy(6.dp)) { actions() }
     }
