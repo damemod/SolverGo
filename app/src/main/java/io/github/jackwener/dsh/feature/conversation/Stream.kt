@@ -46,7 +46,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
@@ -235,9 +237,19 @@ fun ChatStream(
             val turnActions = actions?.takeIf { !live.running }
             items(conv.turns, key = { it.key }) { turn ->
                 val isLast = turn === conv.turns.last()
-                TurnView(turn, isLast, live, details, onInspect, onRetry, onOpenSettings, onContinue, compact,
-                    actions?.let { a -> TurnActions(a, conv.turns, turn, enabled = turnActions != null) },
-                    draftFlow, onContentGrowth, autoFoldProcess, metrics)
+                val c = Dsh.colors
+                // 淡导轨 1px + 5px 中性消息节点：会话的纵向秩序感；紧凑面板不画以保留宽度。
+                Box(Modifier.fillMaxWidth().let { m ->
+                    if (compact) m else m.drawBehind {
+                        val x = 5.dp.toPx()
+                        drawLine(c.borderL2, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+                        drawCircle(c.labelTertiary.copy(alpha = 0.65f), radius = 2.5.dp.toPx(), center = Offset(x, 18.dp.toPx()))
+                    }.padding(start = 14.dp)
+                }) {
+                    TurnView(turn, isLast, live, details, onInspect, onRetry, onOpenSettings, onContinue, compact,
+                        actions?.let { a -> TurnActions(a, conv.turns, turn, enabled = turnActions != null) },
+                        draftFlow, onContentGrowth, autoFoldProcess, metrics)
+                }
             }
             // Sent into the running turn, not logged yet: the logged user/message takes its place.
             items(live.steers, key = { "steer/${it.id}" }) { PendingSteer(it) }

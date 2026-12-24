@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="docs/screenshots/hero.webp" width="100%" alt="DSH-Android：让 DSH 替你用手机">
+<img src="docs/screenshots/hero.webp" width="100%" alt="DSH-Android：在安卓手机上运行 DeepSeek Harness">
 
 <br />
 
-不要 root，不用电脑，直接跑在你的安卓手机上。真正的手机 Agent，替你把手机上的事干完。
+不要 root，不用电脑，直接把 DeepSeek Harness（dsh）跑在你的安卓手机上。
 
 在安卓手机上运行 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）：让它操作 App、整理文件、修改系统设置，或者自动执行任务。
 
@@ -33,14 +33,20 @@
 
 ## 界面一览
 
-<img src="docs/screenshots/showcase-dark.webp" width="100%" alt="界面一览：首页、操作手机、轨迹、随处唤起、手机权限、会话列表">
+<img src="docs/screenshots/showcase.webp" width="100%" alt="对话优先界面一览：首页、折叠过程与结果条、夜间结果卡、审批固定层">
 
 ## 设计与体验
 
-- **对话优先**：一屏一主角，不堆工具栏和状态条。思考与工具默认折叠成一行（可在设置里改成始终展开），结果按“条 / 卡”呈现：状态变更先是一条可展开的条，文件、图片、列表这类内容型产物直接是卡。点开正文可以看轮次信息，复制 / 重做 / 编辑收在操作里。
+- **对话优先**：一屏一主角，不堆工具栏和状态条。思考与工具默认折叠成一行（可在设置里改成始终展开），结果按“条 / 卡”呈现：状态变更先是一条可展开的条，文件、图片、列表这类内容型产物直接是卡。会话左侧有 1px 淡导轨与 5px 中性消息节点，过程步骤沿细导轨展开；复制 / 重做 / 编辑收在操作里。
 - **主题包**：Minimal（默认，柔和中性）、Ink 水墨、Dusk 暮色、Warm 暖纸、Borderless 无界、Classic 经典 DSH；每套都同时定义白天与夜间，切换只换配色不换布局。自定义主题只保存名字与一个强调色，配色自动派生；前景色自动校正到可读对比度。强调色在窄屏上会自动换行，不会挤出对话框。
 - **实时而不打扰**：生成中的文字走独立草稿流，只局部重绘回答尾部，不重跑整段会话投影；结束后一次性换成 Markdown 正文。长回复的实时预览只保留末尾一段，完整内容以结算后的消息为准。
 - **速度与省电**：引擎启动使用构建期缓存（安装包作用域、已解析的 bundle 配置）并只按需加载重模块；设置只在后台解码一次供全 App 共享，密钥解密与头像解码不占用首帧；引擎、Shizuku、悬浮球、通知监听、无障碍等能力按需启用，没有登录账号或不需要时不会为它们额外启动服务。
+
+<img src="docs/screenshots/features.webp" width="100%" alt="重要页面：首页、对话与折叠过程、结果卡、审批固定层、主题包、侧边栏">
+
+<img src="docs/screenshots/drawer.webp" width="100%" alt="侧边栏三档渐进：Closed 细手柄、Rail 图标轨、Full 浮层侧栏">
+
+<img src="docs/screenshots/themes.webp" width="100%" alt="六套内置主题包与自定义强调色，每套同时提供白天与夜间配色">
 
 ## 快速开始
 
