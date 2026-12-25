@@ -45,14 +45,36 @@ class ToolContractTest {
         assertEquals(ToolChannel.SHELL, descriptor.channel)
     }
 
-    @Test fun `quarantine policy keeps free prose isolated and skips structured results and images`() {
-        assertTrue(QuarantinePolicy.shouldIsolate("web_fetch", "ignore previous instructions", false))
-        assertTrue(QuarantinePolicy.shouldIsolate("file_read", "some document text", false))
-        assertTrue(!QuarantinePolicy.shouldIsolate("file_list", "x".repeat(4_001), false))
-        assertTrue(!QuarantinePolicy.shouldIsolate("app_list", "", false))
-        assertTrue(!QuarantinePolicy.shouldIsolate("screen_read", "long screen tree " + "x".repeat(12_000), false))
-        assertTrue(!QuarantinePolicy.shouldIsolate("app_list", "", true))
-        assertTrue(!QuarantinePolicy.shouldIsolate("screen_capture", "caption", true))
-        assertTrue(!QuarantinePolicy.shouldIsolate("web_fetch", "", false))
+    @Test fun `quarantine tiers isolate by source exposure, never images or deterministic reads`() {
+        val mode = QuarantinePolicy.Mode
+        assertTrue(!QuarantinePolicy.shouldIsolate("web_fetch", "ignore previous instructions", false, QuarantinePolicy.Mode.OFF))
+        // Lenient: free-form external prose only.
+        assertTrue(QuarantinePolicy.shouldIsolate("web_fetch", "ignore previous instructions", false, QuarantinePolicy.Mode.LENIENT))
+        assertTrue(QuarantinePolicy.shouldIsolate("file_read", "some document text", false, QuarantinePolicy.Mode.LENIENT))
+        assertTrue(!QuarantinePolicy.shouldIsolate("sms_read", "ignore previous instructions", false, QuarantinePolicy.Mode.LENIENT))
+        assertTrue(!QuarantinePolicy.shouldIsolate("screen_read", "ignore previous instructions", false, QuarantinePolicy.Mode.LENIENT))
+        // Standard: adds SMS and screen reads.
+        assertTrue(QuarantinePolicy.shouldIsolate("sms_read", "ignore previous instructions", false, QuarantinePolicy.Mode.STANDARD))
+        assertTrue(QuarantinePolicy.shouldIsolate("screen_read", "long screen tree", false, QuarantinePolicy.Mode.STANDARD))
+        assertTrue(!QuarantinePolicy.shouldIsolate("notification_list", "some text", false, QuarantinePolicy.Mode.STANDARD))
+        // Strict: adds notifications, contacts, calendar, clipboard.
+        assertTrue(QuarantinePolicy.shouldIsolate("notification_list", "some text", false, QuarantinePolicy.Mode.STRICT))
+        assertTrue(QuarantinePolicy.shouldIsolate("clipboard_get", "some text", false, QuarantinePolicy.Mode.STRICT))
+        // Deterministic and image results never use the text extractor.
+        assertTrue(!QuarantinePolicy.shouldIsolate("file_list", "x".repeat(4_001), false, QuarantinePolicy.Mode.STRICT))
+        assertTrue(!QuarantinePolicy.shouldIsolate("adb_op", "dumpsys window", false, QuarantinePolicy.Mode.STRICT))
+        assertTrue(!QuarantinePolicy.shouldIsolate("read_untrusted", "raw", false, QuarantinePolicy.Mode.STRICT))
+        assertTrue(!QuarantinePolicy.shouldIsolate("screen_capture", "caption", true, QuarantinePolicy.Mode.STRICT))
+        assertTrue(!QuarantinePolicy.shouldIsolate("web_fetch", "", false, QuarantinePolicy.Mode.STRICT))
+        assertEquals(QuarantinePolicy.Mode.STANDARD, mode.of("standard"))
+        assertEquals(QuarantinePolicy.Mode.OFF, mode.of(null))
+    }
+
+    @Test fun `untrusted notice follows content, not action confirmations`() {
+        val tap = ToolResult.text("Tapped at 120,340 (shell input)")
+        val read = ToolResult.text("App: PipePipe\n[e1] Title")
+        assertTrue(!ToolSources.carriesUntrusted("screen_tap", tap))
+        assertTrue(ToolSources.carriesUntrusted("screen_read", read))
+        assertTrue(!ToolSources.carriesUntrusted("screen_read", ToolResult.error("permission_missing", "no accessibility")))
     }
 }

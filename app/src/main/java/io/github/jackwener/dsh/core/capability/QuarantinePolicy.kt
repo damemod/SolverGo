@@ -12,22 +12,44 @@ package io.github.jackwener.dsh.core.capability
  * Pure and JVM-testable.
  */
 object QuarantinePolicy {
-    /** App-produced results with a stable schema / deterministic formatting: pass through as-is. */
-    private val STRUCTURED_RESULTS = setOf(
+    /** Off by default; the three opt-in tiers differ only in which untrusted sources use Q-LLM. */
+    enum class Mode(val id: String) {
+        OFF("off"),
+        /** Free-form external documents only (web pages, opened files). */
+        LENIENT("lenient"),
+        /** Free-form documents plus the highest-exposure app content (SMS, screen reads). */
+        STANDARD("standard"),
+        /** Every non-deterministic untrusted result (adds notifications, contacts, calendar, clipboard). */
+        STRICT("strict");
+
+        companion object {
+            fun of(raw: String?): Mode = entries.firstOrNull { it.id == raw } ?: OFF
+        }
+    }
+
+    /** App-produced results with a stable deterministic format: no second model call needed. */
+    private val DETERMINISTIC = setOf(
         "file_list", "file_stat", "app_list", "app_info", "app_guide", "app_note",
-        "calendar_read", "call_log_read", "location_get", "notification_list",
-        "contacts_search", "sms_read", "clipboard_get", "device_status", "setting_get", "adb_op",
-        "screen_read", "screen_tap", "screen_swipe", "screen_scroll", "screen_type",
-        "screen_key", "screen_back", "screen_home", "screen_wait", "screen_set_wheel", "screen_long_press",
+        "location_get", "device_status", "setting_get", "adb_op", "read_untrusted",
+        "screen_tap", "screen_swipe", "screen_scroll", "screen_type", "screen_key",
+        "screen_back", "screen_home", "screen_wait", "screen_set_wheel", "screen_long_press",
         "modlens_read_image",
     )
 
-    fun shouldIsolate(tool: String, text: String, hasImages: Boolean): Boolean {
-        // A text sanitizer has nothing to sanitize in an image-bearing result; hiding the image
-        // breaks the vision channel, so let the untrusted notice cover it.
+    /** Free-form external prose: web pages, opened documents, browser content. */
+    private val FREE_PROSE = setOf("web_fetch", "file_read", "browser_open", "browser_click", "browser_screenshot")
+
+    fun shouldIsolate(tool: String, text: String, hasImages: Boolean, mode: Mode = Mode.STANDARD): Boolean {
+        if (mode == Mode.OFF || hasImages || text.isBlank()) return false
+        if (tool in DETERMINISTIC) return false
+        // A text extractor cannot sanitize pixels; the image passes through under the untrusted notice.
         if (hasImages) return false
-        if (text.isBlank()) return false
-        if (tool in STRUCTURED_RESULTS || tool.startsWith("screen_")) return false
-        return true
+        return when (mode) {
+            Mode.OFF -> false
+            Mode.LENIENT -> tool in FREE_PROSE || tool.startsWith("browser_")
+            Mode.STANDARD -> tool in FREE_PROSE || tool.startsWith("browser_") || tool == "sms_read" || tool.startsWith("screen_")
+            Mode.STRICT -> tool in FREE_PROSE || tool.startsWith("browser_") || tool == "sms_read" ||
+                tool.startsWith("screen_") || tool in setOf("notification_list", "contacts_search", "calendar_read", "call_log_read", "clipboard_get")
+        }
     }
 }

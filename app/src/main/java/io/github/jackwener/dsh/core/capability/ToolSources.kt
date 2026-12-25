@@ -13,11 +13,39 @@ object ToolSources {
     private val UNTRUSTED_TOOLS = setOf(
         "file_read", "file_search", "file_list", "file_stat",
         "notification_list", "contacts_search", "sms_read", "call_log_read", "calendar_read",
-        "clipboard_get", "app_info", "app_list", "app_note", "app_guide", "location_get",
+        "clipboard_get", "app_info", "app_list", "app_note", "app_guide", "location_get", "read_untrusted",
     )
 
     fun isUntrusted(tool: String): Boolean =
         tool in UNTRUSTED_TOOLS || UNTRUSTED_PREFIXES.any { tool.startsWith(it) }
+
+    /** Action tools whose result is a short local status, not external prose. */
+    private val ACTION_TOOLS = setOf(
+        "screen_tap", "screen_swipe", "screen_scroll", "screen_type", "screen_key",
+        "screen_back", "screen_home", "screen_wait", "screen_set_wheel", "screen_long_press",
+    )
+
+    /**
+     * Fine-grained check: whether [result] actually carries external content that must be labelled
+     * untrusted. A tap confirmation ("Tapped at 120,340") is not external prose and must not poison
+     * the turn's `untrustedSinceUser` state (which disables session grants on later approval cards).
+     * Reads and image-bearing results are untrusted; empty/"no text" reads are not.
+     */
+    fun carriesUntrusted(tool: String, result: io.github.jackwener.dsh.core.capability.ToolResult): Boolean {
+        if (tool in ACTION_TOOLS) return false
+        if (!result.ok) return false
+        if (result.content.any { it is io.github.jackwener.dsh.core.capability.Content.Image }) return true
+        val text = result.content.filterIsInstance<io.github.jackwener.dsh.core.capability.Content.Text>()
+            .joinToString("\n") { it.text }.trim()
+        if (text.isEmpty()) return false
+        if (!isUntrusted(tool)) return false
+        return text !in EMPTY_RESULT_MARKERS
+    }
+
+    private val EMPTY_RESULT_MARKERS = setOf(
+        "(no readable elements; try screen_capture, or screen_read with ocr: true)",
+        "(no text recognized; no accessibility service)",
+    )
 
     /** Content-source label for approval audit/CARDS only; does not change [isUntrusted] or decisions. */
     fun sourceOf(tool: String): String = when {

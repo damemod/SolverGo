@@ -109,8 +109,9 @@ data class Settings(
     val plainApprovals: Boolean = false,
     /** #15: automatically translate expanded reasoning that is not in the UI language. */
     val autoTranslateThinking: Boolean = false,
-    /** Q-27②: optional Dual-LLM isolation of untrusted tool results (default off, user opt-in). */
-    val dualLlmIsolation: Boolean = false,
+    /** Q-27②: optional Dual-LLM isolation tier (default off, user opt-in). */
+    val isolationMode: io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode =
+        io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode.OFF,
     /** Global default for the free-form shell/ADB/Termux "full capability" policy; a conversation can override it. */
     val defaultFullCapability: Boolean = false,
     /** Q-27②: quarantined model route; null/null = the engine's default model. */
@@ -244,6 +245,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val plainApprovals = booleanPreferencesKey("plain_approvals")
         val autoTranslateThinking = booleanPreferencesKey("auto_translate_thinking")
         val dualLlmIsolation = booleanPreferencesKey("dual_llm_isolation")
+        val isolationMode = stringPreferencesKey("isolation_mode")
         val defaultFullCapability = booleanPreferencesKey("default_full_capability")
         val quarantineProvider = stringPreferencesKey("quarantine_provider")
         val quarantineModel = stringPreferencesKey("quarantine_model")
@@ -326,7 +328,10 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         busySend = this[K.busySend]?.let { v -> BusySend.entries.firstOrNull { it.name == v } } ?: BusySend.Queue,
         plainApprovals = this[K.plainApprovals] ?: false,
         autoTranslateThinking = this[K.autoTranslateThinking] ?: false,
-        dualLlmIsolation = this[K.dualLlmIsolation] ?: false,
+        // Legacy boolean upgraded to the standard tier; new installs use the string key.
+        isolationMode = this[K.isolationMode]?.let(io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode::of)
+            ?: if (this[K.dualLlmIsolation] == true) io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode.STANDARD
+            else io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode.OFF,
         defaultFullCapability = this[K.defaultFullCapability] ?: false,
         quarantineProvider = this[K.quarantineProvider],
         quarantineModel = this[K.quarantineModel],
@@ -433,7 +438,10 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setBusySend(v: BusySend) = context.store.edit { it[K.busySend] = v.name }
     suspend fun setPlainApprovals(on: Boolean) = context.store.edit { it[K.plainApprovals] = on }
     suspend fun setAutoTranslateThinking(on: Boolean) = context.store.edit { it[K.autoTranslateThinking] = on }
-    suspend fun setDualLlmIsolation(on: Boolean) = context.store.edit { it[K.dualLlmIsolation] = on }
+    suspend fun setIsolationMode(mode: io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode) = context.store.edit {
+        it[K.isolationMode] = mode.id
+        it.remove(K.dualLlmIsolation)
+    }
     suspend fun setDefaultFullCapability(on: Boolean) = context.store.edit { it[K.defaultFullCapability] = on }
     suspend fun setQuarantineModel(provider: String?, model: String?) = context.store.edit {
         if (provider == null || model == null) { it.remove(K.quarantineProvider); it.remove(K.quarantineModel); it.remove(K.quarantineEffort) }

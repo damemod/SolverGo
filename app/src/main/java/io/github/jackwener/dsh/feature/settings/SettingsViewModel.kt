@@ -186,7 +186,7 @@ class SettingsViewModel @Inject constructor(
     fun setWorkDetails(w: WorkDetails) = viewModelScope.launch { repo.setWorkDetails(w) }
     fun setBusySend(b: BusySend) = viewModelScope.launch { repo.setBusySend(b) }
     fun setPlainApprovals(on: Boolean) = viewModelScope.launch { repo.setPlainApprovals(on) }
-    fun setDualLlmIsolation(on: Boolean) = viewModelScope.launch { repo.setDualLlmIsolation(on) }
+    fun setIsolationMode(mode: io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode) = viewModelScope.launch { repo.setIsolationMode(mode) }
     fun setDefaultFullCapability(on: Boolean) = viewModelScope.launch { repo.setDefaultFullCapability(on) }
     fun setQuarantineModel(provider: String?, model: String?) = viewModelScope.launch { repo.setQuarantineModel(provider, model) }
     fun setQuarantineEffort(level: String?) = viewModelScope.launch { repo.setQuarantineEffort(level) }

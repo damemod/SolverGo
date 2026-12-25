@@ -1299,7 +1299,11 @@
     <string name="ext_builtin_desc">Configuration of engine-shipped built-in plugins, using the same forms as installed plugins; auto-translation is here too</string>
     <string name="ext_builtin_none">No editable built-in plugin configuration in this engine</string>
     <string name="dual_llm_isolation">Dual-LLM isolation (experimental)</string>
-    <string name="dual_llm_isolation_desc">When on, free-form external text (web pages, opened files) is first extracted into a structured record by a tool-less quarantined model before reaching the main model; structured results (screen, apps, lists) and images pass through with the untrusted notice; off by default, adds one model call</string>
+    <string name="isolation_off">Off</string>
+    <string name="isolation_lenient">Lenient</string>
+    <string name="isolation_standard">Standard</string>
+    <string name="isolation_strict">Strict</string>
+    <string name="dual_llm_isolation_desc">Optional tool-less quarantined model that extracts untrusted content into a structured record with a raw handle. The original text is stored behind the handle and can be read on demand; if extraction fails, the raw text is returned instead so reads never break</string>
     <string name="quarantine_model">Quarantined model</string>
     <string name="quarantine_model_default">Follow default model (lowest effort)</string>
     <string name="quarantine_effort">Quarantined reasoning level</string>

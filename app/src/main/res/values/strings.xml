@@ -1300,7 +1300,11 @@
     <string name="ext_builtin_desc">引擎随附的内置插件配置，复用与已安装插件相同的设置表单；自动翻译也在其中</string>
     <string name="ext_builtin_none">当前引擎没有可编辑的内置插件配置项</string>
     <string name="dual_llm_isolation">双模型隔离处理（实验性）</string>
-    <string name="dual_llm_isolation_desc">开启后，仅网页、文件读取等自由文本外部内容先由无工具权限的隔离模型提取为保留字段的结构化记录；屏幕、应用、列表等结构化结果与图片直接保留并标注不可信；默认关闭，会增加一次模型调用</string>
+    <string name="dual_llm_isolation_desc">可选的无工具权限隔离模型，把不可信内容提取为带句柄的结构化记录。原文存入安全句柄并在需要时读取；隔离模型失败时降级返回原文，读取不中断</string>
+    <string name="isolation_off">关闭</string>
+    <string name="isolation_lenient">宽松</string>
+    <string name="isolation_standard">标准</string>
+    <string name="isolation_strict">严格</string>
     <string name="quarantine_model">隔离处理模型</string>
     <string name="quarantine_model_default">跟随默认模型（最低思考）</string>
     <string name="quarantine_effort">隔离处理推理等级</string>

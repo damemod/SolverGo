@@ -453,20 +453,24 @@ Built-in plugin configuration reuses `android/ext/config/get {entryId}` and `and
 entries with a `Config` schema or a plain patch config, excluding rows already reported by `android/ext/list`. The
 app renders them with the same `ConfigForm` as installed plugins; no separate config channel or native dependency.
 
-**Q-27② optional Dual-LLM isolation** (`@dsh-android/plugin-guard`, `quarantine.js`): `android/quarantine/sanitize
-{text, provider, model, reasoningEffort?}` → `{summary, route}`. Provider and model are required engine route ids:
-with no configured isolation model the app sends the running engine default (DeepSeek `deepseek-account` when signed in
-without an API key, else `deepseek-official`), and an explicit DeepSeek selection `provider == ""` resolves to the same
-credential route before sending. When the user enables 双模型隔离处理 in 设置 → 隐私与访问, `CapabilityHub` sends untrusted
-tool-result **free-form text** here instead of to the main model; structured results produced by the app
-(`screen_*`, `app_*`, lists, notifications, contacts, calendar, `adb_op`, …) and image-bearing results bypass the
-second model and keep their fields/bytes, still covered by the untrusted notice. The tool-less LLM call over the
-existing `llm` service asks for a fixed record (`{summary, fields, items}`) and preserves scalar fields and each
-list row's own key/values verbatim rather than summarizing them away; the engine renders it into a bounded string
-(48,000 input chars, 8,192 output tokens, 6,000 summary chars, 60 s engine/app deadline, lowest reasoning effort
-unless the user selects a model/level). JSON (fenced or wrapped), prose answers and one retry are accepted;
-empty/oversized output, a failed/aborted finish or any other invalid response fails closed (`quarantine_failed`)
-so nothing enters the main model. No new network surface, credentials or process.
+**Q-27② optional Handled Quarantine (Dual-LLM)** (`@dsh-android/plugin-guard`, `quarantine.js`):
+`android/quarantine/sanitize {text, provider, model, reasoningEffort?}` → `{summary, route}`. Provider and model are
+required engine route ids (empty `provider` resolves to the running credential route). The quarantined model (Q-LLM)
+has **zero tool access** and only extracts a fixed schema `{source, fields, items, unparsed_text}` from untrusted
+text; values are copied verbatim, never rewritten or summarized away. The engine validates the schema strictly
+(48,000 input chars, 8,192 output tokens, 6,000 output chars, 64 fields, 200 items, 60 s deadline, lowest reasoning
+effort, one empty-output retry) and returns `[structured] … [/structured]` or throws on any invalid answer.
+
+On the app side `CapabilityHub` + `UntrustedRawStore` implement the deterministic kernel. Four tiers in 设置 → 隐私与访问:
+关闭 (default), 宽松 (free-form web/file prose), 标准 (adds SMS and screen reads), 严格 (adds notifications, contacts,
+calendar, clipboard; deterministic results like `app_*`/`file_list`/`adb_op` and image-bearing results never use the
+text extractor). Content-bearing results are wrapped in `<untrusted source="…">` with the validated structured
+record plus `[raw_ref id="r_…" chars="…"/]`; the original text lives in a bounded, session-scoped handle store.
+`read_untrusted {handle}` returns the original text still inside an `<untrusted>` envelope. Q-LLM failures
+(429, timeout, invalid schema) degrade to `<untrusted quarantine_degraded="…">raw</untrusted>` so reads never break;
+identical content reuses a cached structured record and skips the Q-LLM call. Action confirmations (`screen_tap`,
+etc.) and failed calls do not mark `untrustedSinceUser`, so they do not disable session grants on later approval
+cards. No new network surface, credentials or process.
 
 ### 2.7 Turn ends and continuation — `@dsh-android/plugin-guard` (`continuation.js`, #37)
 

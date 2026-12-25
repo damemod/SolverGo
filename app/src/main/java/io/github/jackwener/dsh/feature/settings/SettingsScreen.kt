@@ -738,9 +738,14 @@ private fun PrivacySection(onOpenApp: (String) -> Unit, onAppNotes: () -> Unit,
     val s by vm.settings.collectAsStateWithLifecycle()
     var modelMenu by remember { mutableStateOf(false) }
     SettingsCard {
-        SettingsRow(stringResource(R.string.dual_llm_isolation), stringResource(R.string.dual_llm_isolation_desc), divider = false,
-            trailing = { DSwitch(s.dualLlmIsolation, vm::setDualLlmIsolation) })
-        if (s.dualLlmIsolation) {
+        SettingsRow(stringResource(R.string.dual_llm_isolation), stringResource(R.string.dual_llm_isolation_desc), divider = false, stacked = true)
+        val modes = io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode.entries
+        val modeLabels = listOf(R.string.isolation_off, R.string.isolation_lenient, R.string.isolation_standard, R.string.isolation_strict)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
+            Segmented(modeLabels.map { stringResource(it) }, modes.indexOf(s.isolationMode),
+                { vm.setIsolationMode(modes[it]) }, modifier = Modifier.fillMaxWidth())
+        }
+        if (s.isolationMode != io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode.OFF) {
             val qProvider = s.quarantineProvider
             val qModel = s.quarantineModel
             val qRoute = if (qProvider == null || qModel == null) "" else qProvider
