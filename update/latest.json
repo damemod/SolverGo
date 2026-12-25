@@ -1,15 +1,15 @@
 {
   "format": 1,
   "packageName": "io.github.jackwener.dsh",
-  "versionCode": 33,
-  "versionName": "0.4.3",
+  "versionCode": 34,
+  "versionName": "0.4.4",
   "minSdk": 29,
   "apk": {
     "name": "app-release.apk",
-    "size": 117259984,
-    "sha256": "fa5ddfb6fb2e929e8ac980ca24a86c531a11a326faff5402b435de1e788f32b5",
+    "size": 117278560,
+    "sha256": "35497b54dd5557c4026e250a29add68fb6ec64510b85b351212ad49985cefbe8",
     "urls": [
-      "https://github.com/damemod/SolverGo/releases/download/v0.4.3/app-release.apk"
+      "https://github.com/damemod/SolverGo/releases/download/v0.4.4/app-release.apk"
     ]
   },
   "signerSha256": "5ac4d5d3c3564247cf8ee0a93eee14ca033e6f8eb368f816e7bf751ef73a927e",
@@ -17,5 +17,5 @@
     "zh": "- 修复侧栏展开崩溃与全屏拖动；优化输入框、胶囊层次、模式菜单与导轨样式",
     "en": "- Fix the drawer crash and full-screen drag; refine the composer, capsule hierarchy, mode menus and turn rail"
   },
-  "publishedAt": "2026-12-25T09:54:52Z"
+  "publishedAt": "2026-12-25T11:19:18Z"
 }
