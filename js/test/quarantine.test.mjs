@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { METHOD, MAX_INPUT_CHARS, MAX_OUTPUT_TOKENS, MAX_SUMMARY_CHARS, frameInput, parseSummary, lowestEffort, sanitizeUntrusted } from '../packages/plugin-guard/quarantine.js'
+import { METHOD, MAX_INPUT_CHARS, MAX_OUTPUT_TOKENS, MAX_SUMMARY_CHARS, SYSTEM, frameInput, parseSummary, lowestEffort, sanitizeUntrusted } from '../packages/plugin-guard/quarantine.js'
 
 test('frameInput bounds untrusted text and keeps it inside one JSON field', () => {
   const f = frameInput('x'.repeat(MAX_INPUT_CHARS + 50))
@@ -21,6 +21,14 @@ test('parseSummary accepts JSON, fenced JSON, or bounded plain text, rejecting e
     assert.equal(parseSummary('x'.repeat(MAX_SUMMARY_CHARS + 1)), undefined)
     // The JSON wrapper does not count against the summary's own bound.
     assert.equal(parseSummary(JSON.stringify({ summary: 'x'.repeat(MAX_SUMMARY_CHARS) })), 'x'.repeat(MAX_SUMMARY_CHARS))
+    // Structured details stay lossless: scalar fields first, each list row with its own attributes.
+    const structured = parseSummary(JSON.stringify({
+      summary: 'A Chinese video feed',
+      fields: { app: 'PipePipe', activity: 'MainActivity', display: 8 },
+      items: [{ title: '视频A', author: 'UP1', duration: '03:21', views: '1.2万' }, 'plain row'],
+    }))
+    assert.equal(structured, 'A Chinese video feed\napp: PipePipe\nactivity: MainActivity\ndisplay: 8\n- title: 视频A · author: UP1 · duration: 03:21 · views: 1.2万\n- plain row')
+    assert.ok(SYSTEM.includes('items') && SYSTEM.includes('title') && SYSTEM.includes('播放量'))
 })
 
 test('lowestEffort prefers explicit off levels', () => {

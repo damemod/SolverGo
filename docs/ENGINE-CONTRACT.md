@@ -458,11 +458,15 @@ app renders them with the same `ConfigForm` as installed plugins; no separate co
 with no configured isolation model the app sends the running engine default (DeepSeek `deepseek-account` when signed in
 without an API key, else `deepseek-official`), and an explicit DeepSeek selection `provider == ""` resolves to the same
 credential route before sending. When the user enables 双模型隔离处理 in 设置 → 隐私与访问, `CapabilityHub` sends untrusted
-tool-result text here instead of to the main model; a tool-less LLM call over the existing `llm` service rewrites it
-into a bounded neutral JSON summary (12,000 input chars, 1,024 output tokens, 30 s engine deadline, 35 s app wait,
-lowest reasoning effort unless the user selects a model/level). JSON (fenced or wrapped), prose answers and one empty
-retry are accepted; empty/oversized output, a failed/aborted finish or any other invalid response fails closed
-(`quarantine_failed`) so nothing enters the main model. No new network surface, credentials or process.
+tool-result **free-form text** here instead of to the main model; structured results produced by the app
+(`screen_*`, `app_*`, lists, notifications, contacts, calendar, `adb_op`, …) and image-bearing results bypass the
+second model and keep their fields/bytes, still covered by the untrusted notice. The tool-less LLM call over the
+existing `llm` service asks for a fixed record (`{summary, fields, items}`) and preserves scalar fields and each
+list row's own key/values verbatim rather than summarizing them away; the engine renders it into a bounded string
+(48,000 input chars, 8,192 output tokens, 6,000 summary chars, 60 s engine/app deadline, lowest reasoning effort
+unless the user selects a model/level). JSON (fenced or wrapped), prose answers and one retry are accepted;
+empty/oversized output, a failed/aborted finish or any other invalid response fails closed (`quarantine_failed`)
+so nothing enters the main model. No new network surface, credentials or process.
 
 ### 2.7 Turn ends and continuation — `@dsh-android/plugin-guard` (`continuation.js`, #37)
 
