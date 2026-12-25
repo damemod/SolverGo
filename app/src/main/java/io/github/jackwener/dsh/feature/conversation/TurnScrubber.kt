@@ -30,7 +30,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -49,7 +51,6 @@ import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.session.Turn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** Pure position math for the turn scrubber (unit-tested without Compose). */
@@ -148,7 +149,7 @@ fun TurnScrubber(
         }
 
         if (!expanded) {
-            // Collapsed: a 40×64 dp touch target with a tiny quiet grip near the right edge.
+            // Collapsed: a slim progress tick (accent dot on a quiet track) in a 40×64 dp touch target.
             Box(
                 Modifier.align(Alignment.CenterEnd).width(40.dp).height(64.dp)
                     .pressable({
@@ -158,12 +159,15 @@ fun TurnScrubber(
                     }, Radius.sm),
                 contentAlignment = Alignment.CenterEnd,
             ) {
-                Column(
-                    Modifier.padding(end = 7.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    repeat(5) { Box(Modifier.width(2.dp).height(2.dp).clip(CircleShape).background(c.labelCaption.copy(alpha = 0.75f))) }
+                Canvas(Modifier.padding(end = 9.dp).width(14.dp).height(46.dp)) {
+                    val x = size.width / 2f
+                    val top = 6.dp.toPx()
+                    val bottom = size.height - top
+                    val y = top + (bottom - top) * currentFraction.coerceIn(0f, 1f)
+                    drawLine(c.borderL4, Offset(x, top), Offset(x, bottom), 2.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(c.business.copy(alpha = 0.85f), Offset(x, top), Offset(x, y), 2.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(c.bgLayer1, 4.5.dp.toPx(), center = Offset(x, y))
+                    drawCircle(c.business, 2.6.dp.toPx(), center = Offset(x, y))
                 }
             }
         } else {
@@ -203,21 +207,30 @@ fun TurnScrubber(
                 Canvas(Modifier.fillMaxSize()) {
                     val cx = size.width / 2f
                     val top = insetPx
-                    val tickColor = c.labelCaption.copy(alpha = 0.7f)
-                    val trackColor = c.borderL4
-                    drawLine(trackColor, Offset(cx, top), Offset(cx, top + innerPx), 1.dp.toPx(), cap = StrokeCap.Round)
-                    // Keep visual ticks at least ~9 dp apart; all turns stay reachable by tap/drag.
-                    val maxTicks = ((innerPx / (9.dp.toPx())) + 1).toInt().coerceAtLeast(2)
-                    val stride = java.lang.Math.max(1, ceil(turns.size.toDouble() / maxTicks).toInt())
-                    for (i in 0 until turns.size step stride) {
-                        val y = top + TurnScrubberMath.fractionOf(i, turns.size) * innerPx
-                        drawLine(tickColor, Offset(cx - 4.dp.toPx(), y), Offset(cx + 4.dp.toPx(), y), 1.dp.toPx(), cap = StrokeCap.Round)
+                    val bottom = top + innerPx
+                    // A soft rounded pill holds the track: no per-turn horizontal ticks (the old rail
+                    // turned into a centipede with many turns). A short progress line, a few quiet
+                    // milestone dots and a single round thumb keep every turn reachable without noise.
+                    val pillWidth = 20.dp.toPx()
+                    val pillTop = (top - 8.dp.toPx()).coerceAtLeast(0f)
+                    val pillBottom = (bottom + 8.dp.toPx()).coerceAtMost(size.height)
+                    drawRoundRect(
+                        color = c.bgLayer2.copy(alpha = 0.86f),
+                        topLeft = Offset(cx - pillWidth / 2f, pillTop),
+                        size = Size(pillWidth, pillBottom - pillTop),
+                        cornerRadius = CornerRadius(pillWidth / 2f),
+                    )
+                    drawLine(c.borderL4, Offset(cx, top), Offset(cx, bottom), 2.dp.toPx(), cap = StrokeCap.Round)
+                    val dots = if (turns.size <= 8) turns.size else 5
+                    for (i in 0 until dots) {
+                        val f = if (dots <= 1) 0f else i / (dots - 1).toFloat()
+                        if (dots > 1) drawCircle(c.labelCaption.copy(alpha = 0.32f), 2.dp.toPx(), Offset(cx, top + f * innerPx))
                     }
-                    // Always mark the last turn.
-                    val lastY = top + innerPx
-                    drawLine(tickColor, Offset(cx - 4.dp.toPx(), lastY), Offset(cx + 4.dp.toPx(), lastY), 1.dp.toPx(), cap = StrokeCap.Round)
-                    val y = top + shownFraction * innerPx
-                    drawLine(c.labelPrimary, Offset(cx - 9.dp.toPx(), y), Offset(cx + 9.dp.toPx(), y), 2.5.dp.toPx(), cap = StrokeCap.Round)
+                    val y = top + shownFraction.coerceIn(0f, 1f) * innerPx
+                    drawLine(c.business.copy(alpha = 0.9f), Offset(cx, top), Offset(cx, y), 2.5.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(c.bgLayer2, 6.dp.toPx(), center = Offset(cx, y))
+                    drawCircle(c.business, 3.4.dp.toPx(), center = Offset(cx, y))
+                    drawCircle(c.bgLayer1, 1.3.dp.toPx(), center = Offset(cx, y))
                 }
             }
         }

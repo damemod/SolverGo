@@ -34,8 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -48,6 +48,7 @@ import io.github.jackwener.dsh.core.designsystem.IconBtn
 import io.github.jackwener.dsh.core.designsystem.LocalReducedMotion
 import io.github.jackwener.dsh.core.designsystem.Whale
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Three progressive stops:
@@ -133,11 +134,19 @@ fun ProgressiveDrawer(
             }
         }
 
-        // 0→1: page translates with the drawer; 1→2: page stays at the rail offset while the full overlay covers it.
+        // 0→1: the page stays in place and adapts its width to the rail; it is never translated out of
+        // the viewport (no blind strip on the trailing edge). 1→2 is the full overlay on top.
         Box(
-            Modifier.fillMaxSize().graphicsLayer {
-                translationX = min(width.floatValue, metrics.rail.value) * density
-            },
+            Modifier.fillMaxSize().layout { measurable, constraints ->
+                val inset = (min(width.floatValue, metrics.rail.value) * density).roundToInt()
+                val inner = constraints.copy(maxWidth = (constraints.maxWidth - inset).coerceAtLeast(0))
+                val placeable = measurable.measure(inner)
+                layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(inset, 0) }
+            }.then(
+                if (stop == DrawerStop.Closed && !dragging) Modifier else Modifier.drawerDrag(
+                    metrics, width, { dragging = true }, { dragging = false; onStopChange(it) },
+                ),
+            ),
         ) { content() }
 
         // Scrim appears only while the full overlay expands; tapping it returns to the compact rail.
@@ -147,8 +156,9 @@ fun ProgressiveDrawer(
             Box(
                 Modifier.fillMaxSize()
                     .background(c.scrim.copy(alpha = c.scrim.alpha * overlayFraction))
+                    .drawerDrag(metrics, width, { dragging = true }, { dragging = false; onStopChange(it) })
                     .clickable(interactionSource = scrimSource, indication = null, enabled = !dragging) {
-                        closeToRail(DrawerStop.Rail)
+                        closeToRail(DrawerStop.Closed)
                     },
             )
         }
@@ -171,7 +181,7 @@ fun ProgressiveDrawer(
                 }
                 // Generous drag strip on top along the trailing edge: pull right to expand, left to close.
                 Box(
-                    Modifier.fillMaxHeight().width(20.dp).align(Alignment.CenterEnd)
+                    Modifier.fillMaxHeight().width(current).align(Alignment.CenterStart)
                         .drawerDrag(metrics, width, { dragging = true }, { dragging = false; onStopChange(it) }),
                 )
             }
@@ -212,19 +222,17 @@ private fun Modifier.drawerDrag(
     }
 }
 
-/** Slim edge rail (thumb-reachable), sharing the conversation rail's quiet 1px line + 5dp dots. */
+/** Slim edge grip (thumb-reachable), deliberately independent of the conversation guide rail. */
 @Composable
 private fun EdgeHandle(modifier: Modifier = Modifier, showGrip: Boolean = true) {
     val c = Dsh.colors
     Box(modifier, contentAlignment = Alignment.CenterStart) {
         if (showGrip) {
-            Column(
-                Modifier.height(64.dp).padding(start = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                repeat(5) { Box(Modifier.size(4.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.labelCaption.copy(alpha = 0.65f))) }
-            }
+            Box(
+                Modifier.padding(start = 7.dp).width(3.dp).height(38.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(c.labelCaption.copy(alpha = 0.42f)),
+            )
         }
     }
 }
