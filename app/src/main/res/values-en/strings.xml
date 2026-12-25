@@ -1316,4 +1316,11 @@
     <string name="quarantine_effort">Quarantined reasoning level</string>
     <string name="quarantine_effort_desc">Only for the quarantined structured-extraction call; lowest by default</string>
     <string name="quarantine_effort_lowest">Lowest (default)</string>
+    <string name="freq_sheet_title">Command usage</string>
+    <string name="freq_card_scope_all">All conversations</string>
+    <string name="freq_session_title">This conversation</string>
+    <string name="freq_card_total">Calls</string>
+    <string name="freq_card_distinct">Commands</string>
+    <string name="freq_card_empty">No tool calls yet</string>
+    <string name="freq_card_desc">Counted from tool calls; no arguments stored</string>
 </resources>

@@ -1317,4 +1317,11 @@
     <string name="quarantine_effort">隔离处理推理等级</string>
     <string name="quarantine_effort_desc">仅影响隔离模型的结构化提取调用，默认最低档</string>
     <string name="quarantine_effort_lowest">最低（默认）</string>
+    <string name="freq_sheet_title">命令使用频率</string>
+    <string name="freq_card_scope_all">全部会话</string>
+    <string name="freq_session_title">本会话命令频率</string>
+    <string name="freq_card_total">总调用</string>
+    <string name="freq_card_distinct">种命令</string>
+    <string name="freq_card_empty">还没有工具调用记录</string>
+    <string name="freq_card_desc">按工具调用次数统计，不含参数内容</string>
 </resources>

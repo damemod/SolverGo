@@ -1,6 +1,7 @@
 package io.github.jackwener.dsh.feature.settings
 
 import android.content.Intent
+import io.github.jackwener.dsh.feature.conversation.CommandFrequencyCard
 import io.github.jackwener.dsh.core.engine.EngineRuntimeEnv
 import io.github.jackwener.dsh.core.platform.AppLanguage
 import android.net.Uri
@@ -495,6 +496,8 @@ private fun UsageSection(vm: SettingsViewModel) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val today = usage.firstOrNull { it.day == java.time.LocalDate.now().toString() }
     SettingsGroupTitle(stringResource(R.string.usage_today))
+    val frequency by vm.frequency.collectAsStateWithLifecycle()
+    CommandFrequencyCard(frequency, stringResource(R.string.freq_card_scope_all))
     SettingsCard {
         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             Stat(stringResource(R.string.usage_input), Fmt.tokens(today?.inputTokens ?: 0))

@@ -280,8 +280,10 @@ private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Sett
             var heroFocused by remember { mutableStateOf(false) }
             val heroExpanded = heroFocused || !composer.isEmpty
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val heroWidth = if (heroExpanded) maxWidth - metrics.gutter * 2
-                    else (maxWidth * 0.78f).coerceIn(248.dp, 360.dp)
+                val heroWidth by animateDpAsState(
+                    metrics.composerWidth(maxWidth, heroExpanded),
+                    tween(220, easing = FastOutSlowInEasing), label = "hero-composer-width",
+                )
                 Box(Modifier.width(heroWidth)) {
                     ComposerSlot(vm, composer, settings, live, conv, hero = true, onAutomation = onAutomation,
                         onManageModes = { onSettings("Modes") }, onFocusChange = { heroFocused = it }, expanded = heroExpanded)
@@ -298,8 +300,11 @@ private fun BottomDock(vm: HomeViewModel, composer: ComposerState, settings: Set
     BoxWithConstraints(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(bottom = 4.dp)) {
         // Narrow by default like the product design; expands smoothly when focused or carrying content.
         val expanded = focused || !composer.isEmpty
-        val width by animateDpAsState(if (expanded) maxWidth - 16.dp else (maxWidth * 0.78f).coerceIn(248.dp, 360.dp),
-            tween(220, easing = FastOutSlowInEasing), label = "composer-width")
+        val metrics = remember(maxWidth) { io.github.jackwener.dsh.core.designsystem.ConversationMetrics.of(maxWidth) }
+        val width by animateDpAsState(
+            metrics.composerWidth(maxWidth, expanded, restFraction = 0.90f),
+            tween(220, easing = FastOutSlowInEasing), label = "composer-width",
+        )
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (live.running) TodoDock(conv.todos, writtenThisTurn = conv.turns.lastOrNull()?.let { it.status == io.github.jackwener.dsh.core.session.TurnStatus.Running && it.todos != null } == true)
             QueueDock(live.queue, onEdit = { q -> vm.removeQueued(q.id); composer.text = q.text }, onDelete = { vm.removeQueued(it.id) }, onSendNow = { vm.sendQueuedNow(it.id) })
@@ -391,10 +396,12 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
     }
     // 用量 (#91): the conversation's tokens and estimated cost, in the "+" menu and its sheet.
     val usage by vm.usage.collectAsStateWithLifecycle()
+    val sessionFrequency by vm.frequency.collectAsStateWithLifecycle()
     var usageOpen by remember { mutableStateOf(false) }
     if (usageOpen) {
         val subagents by vm.subagentStatus.collectAsStateWithLifecycle()
-        UsageSheet(usage, settings, remote = remote != null, subagentStatus = subagents, onPrices = onPrices, onDismiss = { usageOpen = false })
+        UsageSheet(usage, settings, remote = remote != null, subagentStatus = subagents,
+            frequency = sessionFrequency, onPrices = onPrices, onDismiss = { usageOpen = false })
     }
     val cardShown = live.takeover != null || live.permission != null || live.approval != null || live.question != null
     // A summon can land just before the panel switches to its recent session (a new composer, so a new

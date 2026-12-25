@@ -44,6 +44,16 @@ data class ConversationMetrics(
     val railWidth: Dp,
     val resultMaxWidth: Dp,
 ) {
+    /**
+     * README composer width: narrow at rest (hero ≈78%, bottom dock ≈90%), full width once focused
+     * or carrying content. Derived from the actual window so compact/medium/large screens never overflow.
+     */
+    fun composerWidth(windowWidth: Dp, expanded: Boolean, restFraction: Float = 0.78f): Dp {
+        val full = (windowWidth - gutter * 2).coerceAtLeast(200.dp)
+        if (expanded) return full
+        return minOf((windowWidth * restFraction).coerceIn(248.dp, 360.dp), full)
+    }
+
     companion object {
         fun of(width: Dp): ConversationMetrics = when {
             width < 360.dp -> ConversationMetrics(ScreenBand.Compact, 12.dp, 96.dp, 28.dp, 480.dp)

@@ -110,29 +110,13 @@ fun SessionDrawer(
     Column(Modifier.fillMaxHeight().background(c.sidebar).statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Wordmark(Modifier.weight(1f))
-            workspace()
             IconBtn(R.drawable.dsw_panel_left_outline, onClose, contentDescription = stringResource(R.string.collapse_sidebar))
         }
-        Row(Modifier.padding(horizontal = 2.dp).padding(bottom = 8.dp).fillMaxWidth().height(40.dp).clip(Radius.md)
-            .background(c.bgModule.copy(alpha = 0.72f)).border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, Radius.md)
-            .pressable(onNew, Radius.md),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Row(Modifier.padding(horizontal = 2.dp).padding(bottom = 10.dp).fillMaxWidth().height(40.dp).clip(Radius.md).background(c.hoverSolid).pressable(onNew, Radius.md)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DIcon(R.drawable.dsw_new_chat_outline, size = 14.dp, tint = c.labelPrimary)
-            Spacer(Modifier.width(6.dp))
             Text(stringResource(R.string.new_session), style = DshType.s14, color = c.labelPrimary)
-        }
-        onPickWorkingDirectory?.let { pick ->
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(bottom = 4.dp).clip(Radius.md)
-                .background(c.bgModule.copy(alpha = 0.72f)).border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, Radius.md)
-                .pressable(pick, Radius.md).padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DIcon(R.drawable.dsw_folder_open_outline, size = 16.dp, tint = c.labelSecondary)
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.remote_workspace), style = DshType.xxs12, color = c.labelTertiary)
-                    Text(workingDirectoryLabel ?: "~", style = DshType.s14, color = c.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary)
-            }
         }
         PanelEntry(R.drawable.dsw_cordis_plugin_outline, stringResource(R.string.drawer_plugins)) { onSettings("Extensions") }
         PanelEntry(R.drawable.dsw_clock_outline, stringResource(R.string.automation), onAutomation)
@@ -146,8 +130,13 @@ fun SessionDrawer(
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.sessions), Modifier.weight(1f), style = DshType.xs13m, color = c.labelTertiary)
+            workspace()
             IconBtn(R.drawable.dsw_search_outline, { searching = !searching; if (!searching) { query = ""; onSearchQuery("") } }, size = 40.dp, iconSize = 14.dp, tint = c.labelTertiary,
                 contentDescription = stringResource(R.string.search_sessions))
+            onPickWorkingDirectory?.let { pick ->
+                IconBtn(R.drawable.dsw_folder_open_outline, pick, size = 40.dp, iconSize = 14.dp, tint = c.labelTertiary,
+                    contentDescription = stringResource(R.string.remote_workdir))
+            }
             Box {
                 IconBtn(R.drawable.dsw_sliders_two_outline, { filterOpen = true }, size = 40.dp, iconSize = 14.dp, tint = c.labelTertiary,
                     contentDescription = stringResource(R.string.filter_sessions))
@@ -191,9 +180,7 @@ fun SessionDrawer(
 @Composable
 private fun PanelEntry(@DrawableRes icon: Int, label: String, onClick: () -> Unit) {
     val c = Dsh.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(bottom = 4.dp).clip(Radius.md)
-        .background(c.bgModule.copy(alpha = 0.72f)).border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, Radius.md)
-        .pressable(onClick, Radius.md).padding(horizontal = 8.dp, vertical = 7.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).pressable(onClick, Radius.md).padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DIcon(icon, size = 16.dp, tint = c.labelSecondary)
         Text(label, style = DshType.s14, color = c.labelPrimary)
@@ -214,7 +201,7 @@ private fun SessionRow(
     var deleting by remember { mutableStateOf(false) }
     Box {
         Column(Modifier.fillMaxWidth().clip(Radius.md)
-            .background(if (selected) c.sidebarActive else c.bgModule.copy(alpha = 0.72f))
+            .background(if (selected) c.sidebarActive else c.bgLayer1)
             .border(io.github.jackwener.dsh.core.designsystem.Hairline,
                 if (selected) c.borderL2 else c.borderL1, Radius.md)
             .pressable(onClick, Radius.md, onLongClick = { menu = true }).padding(start = 8.dp)) {

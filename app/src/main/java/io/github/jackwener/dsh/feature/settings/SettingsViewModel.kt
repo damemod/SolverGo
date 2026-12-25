@@ -42,6 +42,8 @@ import io.github.jackwener.dsh.core.provider.verifyCandidates
 import io.github.jackwener.dsh.core.platform.ShizukuShell
 import io.github.jackwener.dsh.service.FloatingBallService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +77,11 @@ class SettingsViewModel @Inject constructor(
     val settings: StateFlow<DshSettings> = repo.settings.stateIn(viewModelScope, SharingStarted.Eagerly, DshSettings())
     val usage: StateFlow<List<UsageEntity>> = usage.observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val usageTotal: StateFlow<UsageEntity?> = usage.observeTotal().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    /** F-34: global command frequency (same pure reducer as the session card in UsageSheet). */
+    val frequency: StateFlow<io.github.jackwener.dsh.core.session.FrequencySummary> = flow {
+        emit(io.github.jackwener.dsh.core.session.CommandFrequency.summarizeEntities(sessionDao.toolCallEvents()))
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000),
+        io.github.jackwener.dsh.core.session.FrequencySummary(0, 0, emptyList()))
     val engineState: StateFlow<EngineState> = engine.state
     val doctor = MutableStateFlow<List<DoctorCheck>>(emptyList())
     val keyStatus = MutableStateFlow<String?>(null)

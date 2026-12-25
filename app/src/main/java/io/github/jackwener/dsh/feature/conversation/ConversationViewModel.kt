@@ -181,6 +181,15 @@ open class ConversationController(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SessionCost())
 
+    /** F-34: command frequency for the open conversation (same aggregator as the global card). */
+    val frequency: StateFlow<io.github.jackwener.dsh.core.session.FrequencySummary> = live
+        .distinctUntilChangedBy { Triple(it.sessionId, it.events.size, it.running) }
+        .conflate()
+        .map { io.github.jackwener.dsh.core.session.CommandFrequency.summarize(it.events) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000),
+            io.github.jackwener.dsh.core.session.FrequencySummary(0, 0, emptyList()))
+
     init {
         store.setViewing(this, id)
         // The conversation shown here was deleted (here, in the app's drawer while the quick panel shows it, …):

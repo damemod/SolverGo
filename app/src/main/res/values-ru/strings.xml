@@ -1314,4 +1314,11 @@
     <string name="quarantine_effort">Уровень размышлений изоляции</string>
     <string name="quarantine_effort_desc">Только для вызова структурированного извлечения; по умолчанию минимальный</string>
     <string name="quarantine_effort_lowest">Минимальный (по умолчанию)</string>
+    <string name="freq_sheet_title">Использование команд</string>
+    <string name="freq_card_scope_all">Все разговоры</string>
+    <string name="freq_session_title">В этом разговоре</string>
+    <string name="freq_card_total">Вызовы</string>
+    <string name="freq_card_distinct">Команд</string>
+    <string name="freq_card_empty">Пока нет вызовов инструментов</string>
+    <string name="freq_card_desc">Подсчёт по вызовам; аргументы не сохраняются</string>
 </resources>

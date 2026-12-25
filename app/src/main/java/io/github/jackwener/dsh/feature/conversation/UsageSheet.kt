@@ -34,6 +34,7 @@ import io.github.jackwener.dsh.core.designsystem.SettingsRow
 import io.github.jackwener.dsh.core.session.RowStatus
 import io.github.jackwener.dsh.core.session.ModelRef
 import io.github.jackwener.dsh.core.session.SessionCost
+import io.github.jackwener.dsh.core.session.FrequencySummary
 
 /** The "+" menu's 用量 line (#91): the conversation's tokens and, once some model has a price, the estimate. */
 @Composable
@@ -60,11 +61,14 @@ private fun modelName(ref: ModelRef?, settings: Settings): String = when {
  * not offered).
  */
 @Composable
-fun UsageSheet(cost: SessionCost, settings: Settings, remote: Boolean, subagentStatus: Map<String, RowStatus> = emptyMap(), onPrices: (() -> Unit)?, onDismiss: () -> Unit) {
+fun UsageSheet(cost: SessionCost, settings: Settings, remote: Boolean, subagentStatus: Map<String, RowStatus> = emptyMap(),
+               frequency: FrequencySummary = FrequencySummary(0, 0, emptyList()),
+               onPrices: (() -> Unit)?, onDismiss: () -> Unit) {
     val c = Dsh.colors
     val u = cost.usage.total
     DshSheet(onDismiss, title = stringResource(R.string.usage_sheet_title),
         contentModifier = Modifier.verticalScroll(rememberScrollState())) {
+        CommandFrequencyCard(frequency, stringResource(R.string.freq_session_title))
         if (cost.usage.isEmpty) {
             Text(stringResource(R.string.usage_empty), style = DshType.xs13, color = c.labelTertiary)
             return@DshSheet
