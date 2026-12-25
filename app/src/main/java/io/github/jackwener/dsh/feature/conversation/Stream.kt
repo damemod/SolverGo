@@ -159,6 +159,9 @@ fun ChatStream(
     draftFlow: StateFlow<io.github.jackwener.dsh.core.session.LiveDraft?>? = null,
     /** Default-fold thinking and tool steps while streaming; can be disabled in Settings. */
     autoFoldProcess: Boolean = true,
+    /** Turn navigator style from Settings. */
+    railStyle: io.github.jackwener.dsh.core.designsystem.TurnRailStyle =
+        io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Right,
 ) {
     val scope = rememberCoroutineScope()
     // Persist the follow decision across config changes / process restore (#76): returning to the
@@ -231,10 +234,14 @@ fun ChatStream(
         LocalOverscrollFactory provides null,
     ) { androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
         val metrics = remember(maxWidth) { ConversationMetrics.of(maxWidth) }
-        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, listState),
+        val c = Dsh.colors
+        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, listState)
+            .let { m -> if (compact || conv.turns.isEmpty()) m else m.drawBehind {
+                val x = metrics.gutter.toPx() + 5.dp.toPx()
+                drawLine(c.borderL1, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+            } },
             state = listState, contentPadding = PaddingValues(horizontal = metrics.gutter, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
-            if (conv.turns.isEmpty() && lineage.isEmpty) item(key = "mode-intro") { ModeIntroBubble(live.preset) }
             // Forking needs the conversation at rest (no turn running, no fork being made).
             val turnActions = actions?.takeIf { !live.running }
             items(conv.turns, key = { it.key }) { turn ->
@@ -244,7 +251,6 @@ fun ChatStream(
                 Box(Modifier.fillMaxWidth().let { m ->
                     if (compact) m else m.drawBehind {
                         val x = 5.dp.toPx()
-                        drawLine(c.borderL1, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
                         val node = Offset(x, 18.dp.toPx())
                         drawCircle(c.business.copy(alpha = 0.06f), 5.5.dp.toPx(), node)
                         drawCircle(c.labelTertiary.copy(alpha = 0.42f), 2.6.dp.toPx(), node)
@@ -269,6 +275,7 @@ fun ChatStream(
         if (!compact) {
             TurnScrubber(
                 turns = conv.turns,
+                style = railStyle,
                 listState = listState,
                 turnOffset = if (lineage.isEmpty) 0 else 1,
                 onScrubStart = { tailFollow.stopFollowing() },
@@ -440,8 +447,7 @@ private fun TurnHeader(turn: Turn, open: Boolean, onToggle: () -> Unit) {
     val c = Dsh.colors
     val context = LocalContext.current
     val text = when (turn.status) {
-        TurnStatus.Completed, TurnStatus.MaxTokens -> turn.endTime?.let { stringResource(R.string.turn_done_in, Fmt.duration(context, it - (turn.user?.time ?: turn.startTime))) }
-            ?: stringResource(R.string.turn_done)
+        TurnStatus.Completed, TurnStatus.MaxTokens -> stringResource(R.string.turn_done)
         TurnStatus.Failed -> stringResource(R.string.turn_failed)
         TurnStatus.Stopped -> stringResource(R.string.turn_stopped)
         TurnStatus.Steered -> stringResource(R.string.turn_steered)
@@ -495,11 +501,7 @@ private fun UserMessage(u: UserMsg, compact: Boolean, actions: TurnActions?) {
                 MenuItem(stringResource(R.string.copy_message), { menu = false; copyText(context, u.text) }, R.drawable.dsw_copy_outline)
             }
         }
-        if (!compact) Row(Modifier.padding(top = 6.dp).height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(Fmt.stamp(context, u.time), style = DshType.xs13, color = c.labelTertiary)
-            IconBtn(R.drawable.dsw_copy_outline, { copyText(context, u.text) }, iconSize = 15.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.copy_message))
-            if (actions?.enabled == true) IconBtn(R.drawable.dsw_edit_outline, { actions.edit(u) }, iconSize = 15.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.msg_edit))
-        }
+        if (!compact) Text(Fmt.stamp(context, u.time), Modifier.padding(top = 4.dp), style = DshType.tiny10, color = c.labelTertiary)
     }
     }
 }
@@ -539,23 +541,6 @@ private fun UserBubble(text: String, modifier: Modifier = Modifier, onLongPress:
         if (long) Text(stringResource(if (expanded) R.string.user_msg_collapse else R.string.user_msg_expand),
             Modifier.padding(top = 2.dp, bottom = 4.dp).clip(Radius.sm).pressable({ expanded = !expanded }, Radius.sm).padding(vertical = 2.dp),
             style = DshType.xs13m, color = c.labelSecondary)
-    }
-}
-
-/** Soft info bubble at the start of a fresh conversation: the effective permission mode, no fake status. */
-@Composable
-private fun ModeIntroBubble(preset: io.github.jackwener.dsh.core.model.PermissionPreset) {
-    val c = Dsh.colors
-    Row(Modifier.fillMaxWidth().clip(Radius.md).background(c.bgModule.copy(alpha = 0.78f))
-            .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(22.dp).clip(CircleShape).background(c.business.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
-            DIcon(PresetUi.icon(preset), size = 13.dp, tint = c.business)
-        }
-        Spacer(Modifier.width(10.dp))
-        Column {
-            Text(stringResource(R.string.mode_intro_label, stringResource(PresetUi.label(preset))), style = DshType.xs13m, color = c.labelPrimary)
-            Text(stringResource(PresetUi.desc(preset)), style = DshType.xxs12, color = c.labelTertiary)
-        }
     }
 }
 

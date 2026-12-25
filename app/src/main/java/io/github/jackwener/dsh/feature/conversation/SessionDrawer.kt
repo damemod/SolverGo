@@ -2,6 +2,7 @@ package io.github.jackwener.dsh.feature.conversation
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -112,14 +113,18 @@ fun SessionDrawer(
             workspace()
             IconBtn(R.drawable.dsw_panel_left_outline, onClose, contentDescription = stringResource(R.string.collapse_sidebar))
         }
-        Row(Modifier.padding(horizontal = 2.dp).padding(bottom = 12.dp).fillMaxWidth().height(40.dp).clip(Radius.md).background(c.hoverSolid).pressable(onNew, Radius.md),
+        Row(Modifier.padding(horizontal = 2.dp).padding(bottom = 8.dp).fillMaxWidth().height(40.dp).clip(Radius.md)
+            .background(c.bgModule.copy(alpha = 0.72f)).border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, Radius.md)
+            .pressable(onNew, Radius.md),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             DIcon(R.drawable.dsw_new_chat_outline, size = 14.dp, tint = c.labelPrimary)
             Spacer(Modifier.width(6.dp))
             Text(stringResource(R.string.new_session), style = DshType.s14, color = c.labelPrimary)
         }
         onPickWorkingDirectory?.let { pick ->
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).pressable(pick, Radius.md).padding(horizontal = 8.dp, vertical = 6.dp),
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(bottom = 4.dp).clip(Radius.md)
+                .background(c.bgModule.copy(alpha = 0.72f)).border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, Radius.md)
+                .pressable(pick, Radius.md).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DIcon(R.drawable.dsw_folder_open_outline, size = 16.dp, tint = c.labelSecondary)
                 Column(Modifier.weight(1f)) {
@@ -159,7 +164,7 @@ fun SessionDrawer(
         var archived by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(archived) { if (archived != null) { delay(5000); archived = null } }
         val archive: (String, Boolean) -> Unit = { id, on -> onArchive(id, on); archived = if (on) id else null }
-        LazyColumn(Modifier.weight(1f)) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (shown.isEmpty()) item { EmptyNote(stringResource(if (query.isBlank()) R.string.no_sessions else R.string.no_matching_sessions)) }
             items(shown, key = { it.id }) { s ->
                 val hits = searchHits?.get(s.id)
@@ -186,7 +191,9 @@ fun SessionDrawer(
 @Composable
 private fun PanelEntry(@DrawableRes icon: Int, label: String, onClick: () -> Unit) {
     val c = Dsh.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).pressable(onClick, Radius.md).padding(horizontal = 8.dp, vertical = 7.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(bottom = 4.dp).clip(Radius.md)
+        .background(c.bgModule.copy(alpha = 0.72f)).border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, Radius.md)
+        .pressable(onClick, Radius.md).padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DIcon(icon, size = 16.dp, tint = c.labelSecondary)
         Text(label, style = DshType.s14, color = c.labelPrimary)
@@ -206,7 +213,10 @@ private fun SessionRow(
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     Box {
-        Column(Modifier.fillMaxWidth().clip(Radius.md).background(if (selected) c.sidebarActive else androidx.compose.ui.graphics.Color.Transparent)
+        Column(Modifier.fillMaxWidth().clip(Radius.md)
+            .background(if (selected) c.sidebarActive else c.bgModule.copy(alpha = 0.72f))
+            .border(io.github.jackwener.dsh.core.designsystem.Hairline,
+                if (selected) c.borderL2 else c.borderL1, Radius.md)
             .pressable(onClick, Radius.md, onLongClick = { menu = true }).padding(start = 8.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {

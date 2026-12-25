@@ -1299,6 +1299,12 @@
     <string name="ext_builtin">Built-in plugins</string>
     <string name="ext_builtin_desc">Configuration of engine-shipped built-in plugins, using the same forms as installed plugins; auto-translation is here too</string>
     <string name="ext_builtin_none">No editable built-in plugin configuration in this engine</string>
+    <string name="turn_rail_style">Turn rail</string>
+    <string name="turn_rail_style_desc">Right dashes, left edge line, or off</string>
+    <string name="rail_right">Right dashes</string>
+    <string name="rail_edge">Edge line</string>
+    <string name="rail_off">Off</string>
+    <string name="composer_hint_short">Message…</string>
     <string name="dual_llm_isolation">Dual-LLM isolation (experimental)</string>
     <string name="isolation_off">Off</string>
     <string name="isolation_lenient">Lenient</string>

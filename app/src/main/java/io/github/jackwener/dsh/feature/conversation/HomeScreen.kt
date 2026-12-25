@@ -74,7 +74,6 @@ import io.github.jackwener.dsh.feature.trajectory.TrajectoryView
 @Composable
 fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: () -> Unit, onPanel: (String) -> Unit = {}) {
     var drawerStop by remember { mutableStateOf(DrawerStop.Closed) }
-    val liveState by vm.live.collectAsStateWithLifecycle()
     val closeDrawer = { drawerStop = DrawerStop.Closed }
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val searchHits by vm.searchHits.collectAsStateWithLifecycle()
@@ -106,11 +105,11 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
         io.github.jackwener.dsh.core.session.PanelSession.leftApp(context, vm.id.takeIf { !vm.conversation.value.isEmpty })
     }
+    val settings by vm.settings.collectAsStateWithLifecycle()
     ProgressiveDrawer(
         stop = drawerStop,
         onStopChange = { drawerStop = it },
-        // On non-chat / empty pages the top bar already opens the sidebar; no edge grip needed there.
-        showHandle = !vm.conversation.value.isEmpty || liveState.running || liveState.runningCommand,
+        showHandle = settings.turnRailStyle != io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Edge,
         drawerContent = { onClose ->
             SessionDrawer(
                 sessions, status, currentId,
@@ -234,7 +233,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                         var snap by remember { mutableStateOf(Triple(conv, live, lineage)) }
                         if (live.sessionId == sid) snap = Triple(conv, live, lineage)
                         val (paneConv, paneLive, paneLineage) = snap
-                        ChatStream(paneConv, paneLive, settings.workDetails, rememberLazyListState(), onInspect = vm::inspect, onRetry = vm::retry, onContinue = { vm.continueTask() }, onOpenSettings = { onSettings(it) }, modifier = Modifier.fillMaxSize(),
+                        ChatStream(paneConv, paneLive, settings.workDetails, rememberLazyListState(), railStyle = settings.turnRailStyle, onInspect = vm::inspect, onRetry = vm::retry, onContinue = { vm.continueTask() }, onOpenSettings = { onSettings(it) }, modifier = Modifier.fillMaxSize(),
                             // A computer's stock dsh has no fork (android/session/fork, #51): no 编辑 / 重试 / 分叉 there.
                             actions = actions.takeIf { paneLive.hostId == null }, lineage = paneLineage, onOpenSession = vm::open,
                             // A1: a search hit jumps to the turn carrying this event seq (once).
@@ -278,7 +277,16 @@ private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Sett
                 Text(stringResource(R.string.remote_hero, h.name), Modifier.padding(top = 8.dp), style = DshType.xs13, color = c.labelTertiary)
             }
             Spacer(Modifier.height(28.dp))
-            ComposerSlot(vm, composer, settings, live, conv, hero = true, onAutomation = onAutomation, onManageModes = { onSettings("Modes") })
+            var heroFocused by remember { mutableStateOf(false) }
+            val heroExpanded = heroFocused || !composer.isEmpty
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val heroWidth = if (heroExpanded) maxWidth - metrics.gutter * 2
+                    else (maxWidth * 0.78f).coerceIn(248.dp, 360.dp)
+                Box(Modifier.width(heroWidth)) {
+                    ComposerSlot(vm, composer, settings, live, conv, hero = true, onAutomation = onAutomation,
+                        onManageModes = { onSettings("Modes") }, onFocusChange = { heroFocused = it }, expanded = heroExpanded)
+                }
+            }
         }
     }
 }
@@ -289,15 +297,16 @@ private fun BottomDock(vm: HomeViewModel, composer: ComposerState, settings: Set
     var focused by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(bottom = 4.dp)) {
         // Narrow by default like the product design; expands smoothly when focused or carrying content.
-        val expanded = focused || !composer.isEmpty || live.running
-        val width by animateDpAsState(if (expanded) maxWidth - 16.dp else (maxWidth * 0.86f).coerceIn(260.dp, 420.dp),
+        val expanded = focused || !composer.isEmpty
+        val width by animateDpAsState(if (expanded) maxWidth - 16.dp else (maxWidth * 0.78f).coerceIn(248.dp, 360.dp),
             tween(220, easing = FastOutSlowInEasing), label = "composer-width")
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (live.running) TodoDock(conv.todos, writtenThisTurn = conv.turns.lastOrNull()?.let { it.status == io.github.jackwener.dsh.core.session.TurnStatus.Running && it.todos != null } == true)
             QueueDock(live.queue, onEdit = { q -> vm.removeQueued(q.id); composer.text = q.text }, onDelete = { vm.removeQueued(it.id) }, onSendNow = { vm.sendQueuedNow(it.id) })
             Box(Modifier.align(Alignment.CenterHorizontally).width(width)) {
                 ComposerSlot(vm, composer, settings, live, conv, hero = false, onAutomation = onAutomation, onManageModes = { onSettings("Modes") },
-                    onPrices = { onSettings("Model") }, onFocusChange = { focused = it })
+                    onPrices = { onSettings("Model") }, onFocusChange = { focused = it },
+                    expanded = expanded)
             }
         }
     }
@@ -351,7 +360,9 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
                  listenRequest: Int = 0,
                  /** 用量 → 设置价格 (#91): opens 设置 → 模型服务; null = not offered. */
                  onPrices: (() -> Unit)? = null,
-                 onFocusChange: (Boolean) -> Unit = {}) {
+                 onFocusChange: (Boolean) -> Unit = {},
+                 /** More settings appear only while the editor is active or holds a draft. */
+                 expanded: Boolean = true) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val modelChangePending by vm.modelChangePending.collectAsStateWithLifecycle()
     val model by vm.model.collectAsStateWithLifecycle()
@@ -417,6 +428,7 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             onSend = { voice.cancel(); send() },
             onStop = { vm.stop() },
             onFocusChange = onFocusChange,
+            expanded = expanded,
             reasoning = model.reasoning(settings.reasoningCatalog), reasoningChoice = model.reasoningChoice, onReasoning = vm::setReasoning,
             // #53: this conversation's own model is gone; the next message runs on the default.
             modelNotice = live.model?.takeIf { model.fellBack }?.let { stringResource(R.string.session_model_gone, modelLabel(it.model), model.choice.label) },

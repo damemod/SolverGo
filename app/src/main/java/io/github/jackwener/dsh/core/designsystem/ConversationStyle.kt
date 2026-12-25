@@ -31,6 +31,12 @@ import io.github.jackwener.dsh.R
 /** Responsive conversation metrics for small / medium / large phones and foldables, no hard-coded screen widths. */
 enum class ScreenBand { Compact, Medium, Expanded }
 
+/** Where the turn navigator lives; Off hides it completely. */
+enum class TurnRailStyle(val id: String) {
+    Right("right"), Edge("edge"), Off("off");
+    companion object { fun of(raw: String?): TurnRailStyle = entries.firstOrNull { it.id == raw } ?: Right }
+}
+
 data class ConversationMetrics(
     val band: ScreenBand,
     val gutter: Dp,

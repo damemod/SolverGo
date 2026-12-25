@@ -1300,6 +1300,12 @@
     <string name="ext_builtin">内置插件</string>
     <string name="ext_builtin_desc">引擎随附的内置插件配置，复用与已安装插件相同的设置表单；自动翻译也在其中</string>
     <string name="ext_builtin_none">当前引擎没有可编辑的内置插件配置项</string>
+    <string name="turn_rail_style">轮次导轨</string>
+    <string name="turn_rail_style_desc">右侧短横或边缘线，或关闭</string>
+    <string name="rail_right">右侧短横</string>
+    <string name="rail_edge">边缘线</string>
+    <string name="rail_off">关闭导轨</string>
+    <string name="composer_hint_short">发消息…</string>
     <string name="dual_llm_isolation">双模型隔离处理（实验性）</string>
     <string name="dual_llm_isolation_desc">可选的无工具权限隔离模型，把不可信内容提取为带句柄的结构化记录。原文存入安全句柄并在需要时读取；隔离模型失败时降级返回原文，读取不中断</string>
     <string name="isolation_off">关闭</string>

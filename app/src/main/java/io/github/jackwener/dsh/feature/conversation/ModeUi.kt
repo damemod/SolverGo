@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -80,8 +83,10 @@ fun ModeChip(
     val label = ModeUi.name(mode)
     val desc = stringResource(R.string.mode_chip_desc, label)
     Box {
-        Row(Modifier.heightIn(min = 28.dp).widthIn(max = 140.dp).clip(Radius.sm).pressable({ if (settled()) onOpen(true) }, Radius.sm)
-            .semantics(mergeDescendants = true) { contentDescription = desc }.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 32.dp).widthIn(max = 140.dp).clip(CircleShape).background(c.hoverSolid)
+            .border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, CircleShape)
+            .pressable({ if (settled()) onOpen(true) }, CircleShape)
+            .semantics(mergeDescendants = true) { contentDescription = desc }.padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             DIcon(ModeUi.icon(mode), size = 14.dp, tint = c.labelSecondary)
             // The default mode stays icon-only so the toolbar looks as before for most conversations.
             if (!narrow && !mode.isDefault) {
@@ -90,16 +95,15 @@ fun ModeChip(
             }
             if (!locked) Chevron(Modifier.padding(start = 2.dp), size = 12.dp)
         }
-        DMenu(open, { onOpen(false) }) {
+        DMenu(open, { onOpen(false) }, Modifier.widthIn(max = 220.dp), maxHeight = 280.dp) {
             MenuSectionTitle(stringResource(R.string.mode_menu_title))
             if (locked) {
-                MenuItem(label, { onOpen(false) }, ModeUi.icon(mode), ModeUi.summary(mode), selected = true)
+                MenuItem(label, { onOpen(false) }, ModeUi.icon(mode), selected = true)
                 Text(stringResource(R.string.mode_locked), Modifier.widthIn(max = 280.dp).padding(horizontal = 12.dp, vertical = 8.dp), style = DshType.xxs12, color = c.labelCaption)
             } else {
                 modes.forEach { m ->
-                    MenuItem(ModeUi.name(m), { onOpen(false); onMode(m.id) }, ModeUi.icon(m), ModeUi.summary(m), selected = m.id == mode.id)
+                    MenuItem(ModeUi.name(m), { onOpen(false); onMode(m.id) }, ModeUi.icon(m), selected = m.id == mode.id)
                 }
-                Text(stringResource(R.string.mode_menu_hint), Modifier.widthIn(max = 280.dp).padding(horizontal = 12.dp, vertical = 8.dp), style = DshType.xxs12, color = c.labelCaption)
             }
             onManage?.let {
                 MenuDivider()

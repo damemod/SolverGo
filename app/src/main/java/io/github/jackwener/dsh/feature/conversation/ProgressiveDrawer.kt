@@ -91,13 +91,11 @@ data class DrawerMetrics(val rail: Dp, val full: Dp) {
 }
 
 private const val SETTLE_MS = 240
-/** Touchable width of the closed-state grip; the visible dots stay narrow near its left edge. */
-private val HANDLE_WIDTH = 32.dp
 
 /**
  * Three-stop progressive sidebar with gesture-first interaction:
- * - the slim edge grip (shown only while closed) is drag-only: pull right to reveal the rail, keep pulling
- *   to expand into the full overlay; it never acts as a click-to-open button;
+ * - the whole screen is horizontally draggable in every state: pull right to reveal the rail, keep pulling
+ *   to expand into the full overlay;
  * - 0→1 translation moves the page with the drawer, 1→2 expansion is an overlay with a fading scrim, so the
  *   full sidebar never squeezes or pushes the conversation out of view;
  * - drags follow the finger synchronously (no coroutine per frame); release settles to the nearest stop with a
@@ -109,7 +107,7 @@ fun ProgressiveDrawer(
     onStopChange: (DrawerStop) -> Unit,
     drawerContent: @Composable (onClose: () -> Unit) -> Unit,
     railContent: @Composable (onOpen: () -> Unit) -> Unit,
-    /** Show the closed-state edge grip only on pages where the sidebar is not opened by another affordance. */
+    /** Closed-state visual edge accent; interaction is the full-screen horizontal drag. */
     showHandle: Boolean = true,
     content: @Composable () -> Unit,
 ) {
@@ -144,13 +142,11 @@ fun ProgressiveDrawer(
                 // Quantise to whole dp: reflow is still per-frame smooth but children re-measure at most
                 // ~80 times across the animation instead of once per sub-pixel pointer event.
                 val inset = min(width.floatValue, metrics.rail.value).dp.roundToPx()
-                val inner = constraints.copy(maxWidth = (constraints.maxWidth - inset).coerceAtLeast(0))
+                val inner = constraints.copy(minWidth = 0, maxWidth = (constraints.maxWidth - inset).coerceAtLeast(0))
                 val placeable = measurable.measure(inner)
                 layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(inset, 0) }
-            }.then(
-                if (stop == DrawerStop.Closed && !dragging) Modifier else Modifier.drawerDrag(
-                    metrics, width, { dragging = true }, { dragging = false; onStopChange(it) },
-                ),
+            }.drawerDrag(
+                metrics, width, { dragging = true }, { dragging = false; onStopChange(it) },
             ),
         ) { content() }
 
@@ -198,15 +194,12 @@ fun ProgressiveDrawer(
                 )
             }
         }
-
-        // Drag-only edge grip, shown only in the closed state; not a stop, not a click target.
+        // Quiet visual edge accent in the closed state; the whole screen remains the drag target.
         if (showHandle && stop == DrawerStop.Closed) {
-            val openSidebar = stringResource(R.string.open_sidebar)
-            EdgeHandle(
-                Modifier.align(Alignment.CenterStart).height(96.dp).width(HANDLE_WIDTH)
-                    .drawerDrag(metrics, width, { dragging = true }, { dragging = false; onStopChange(it) })
-                    .semantics { contentDescription = openSidebar },
-                showGrip = !dragging,
+            Box(
+                Modifier.align(Alignment.CenterStart).padding(start = 7.dp).width(3.dp).height(38.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(c.labelCaption.copy(alpha = 0.42f)),
             )
         }
     }
@@ -230,21 +223,6 @@ private fun Modifier.drawerDrag(
             change.consume()
             val dp = with(density) { delta.toDp().value }
             width.floatValue = (width.floatValue + dp).coerceIn(0f, metrics.full.value)
-        }
-    }
-}
-
-/** Slim edge grip (thumb-reachable), deliberately independent of the conversation guide rail. */
-@Composable
-private fun EdgeHandle(modifier: Modifier = Modifier, showGrip: Boolean = true) {
-    val c = Dsh.colors
-    Box(modifier, contentAlignment = Alignment.CenterStart) {
-        if (showGrip) {
-            Box(
-                Modifier.padding(start = 7.dp).width(3.dp).height(38.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(c.labelCaption.copy(alpha = 0.42f)),
-            )
         }
     }
 }

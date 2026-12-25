@@ -308,6 +308,12 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
             Segmented(listOf(stringResource(R.string.details_compact), stringResource(R.string.details_standard), stringResource(R.string.details_detailed)),
                 s.workDetails.ordinal, { vm.setWorkDetails(WorkDetails.entries[it]) })
         }
+        SettingsRow(stringResource(R.string.turn_rail_style), stringResource(R.string.turn_rail_style_desc), divider = false, stacked = true)
+        val rails = io.github.jackwener.dsh.core.designsystem.TurnRailStyle.entries
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
+            Segmented(listOf(stringResource(R.string.rail_right), stringResource(R.string.rail_edge), stringResource(R.string.rail_off)),
+                rails.indexOf(s.turnRailStyle), { vm.setTurnRailStyle(rails[it]) }, modifier = Modifier.fillMaxWidth())
+        }
         SettingsRow(stringResource(R.string.set_busy_send), stringResource(R.string.set_busy_send_desc), stacked = true) {
             Segmented(listOf(stringResource(R.string.busy_queue), stringResource(R.string.busy_steer)), s.busySend.ordinal, { vm.setBusySend(BusySend.entries[it]) })
         }

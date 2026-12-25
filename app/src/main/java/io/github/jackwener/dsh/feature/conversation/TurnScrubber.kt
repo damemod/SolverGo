@@ -87,8 +87,14 @@ fun TurnScrubber(
     turnOffset: Int,
     onScrubStart: () -> Unit,
     modifier: Modifier = Modifier,
+    style: io.github.jackwener.dsh.core.designsystem.TurnRailStyle =
+        io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Right,
 ) {
-    if (turns.size < 2) return
+    if (turns.size < 2 || style == io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Off) return
+    if (style == io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Edge) {
+        EdgeLineScrubber(turns, listState, turnOffset, onScrubStart, modifier)
+        return
+    }
     val c = Dsh.colors
     val reduced = LocalReducedMotion.current
     var expanded by remember { mutableStateOf(false) }
@@ -315,6 +321,83 @@ fun TurnScrubber(
                 if (userText.isEmpty() && replyText.isEmpty()) {
                     Text(stringResource(R.string.turn_preview_empty), style = DshType.xs13, color = c.labelTertiary)
                 }
+            }
+        }
+    }
+}
+
+/** Left-edge line rail: the drawer's closed-state visual accent doubles as a vertical turn scrubber. */
+@Composable
+private fun EdgeLineScrubber(
+    turns: List<Turn>,
+    listState: LazyListState,
+    turnOffset: Int,
+    onScrubStart: () -> Unit,
+    modifier: Modifier,
+) {
+    val c = Dsh.colors
+    val scope = rememberCoroutineScope()
+    val label = stringResource(R.string.turn_scrubber)
+    var preview by remember { mutableIntStateOf(-1) }
+    val fraction by remember {
+        derivedStateOf {
+            val raw = listState.firstVisibleItemIndex - turnOffset
+            val clamped = raw.coerceIn(0, turns.lastIndex)
+            val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == listState.firstVisibleItemIndex }
+            val inside = if (raw in 0..turns.lastIndex && visible != null && visible.size > 0) {
+                (listState.firstVisibleItemScrollOffset.toFloat() / visible.size).coerceIn(0f, 1f)
+            } else 0f
+            ((clamped + inside).coerceIn(0f, turns.lastIndex.toFloat()) / turns.lastIndex).coerceIn(0f, 1f)
+        }
+    }
+    LaunchedEffect(preview) {
+        if (preview >= 0) { delay(2400); preview = -1 }
+    }
+    BoxWithConstraints(modifier.fillMaxSize().semantics { contentDescription = label }) {
+        // Same 3×38 dp pill as the closed-state edge accent, with a moving dark core showing position.
+        Box(
+            Modifier.align(Alignment.CenterStart).width(32.dp).height(96.dp)
+                .pointerInput(turns.size, turnOffset) {
+                    var from = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { from = fraction; onScrubStart() },
+                    ) { change, dy ->
+                        change.consume()
+                        from = (from - dy / 220.dp.toPx()).coerceIn(0f, 1f)
+                        val idx = TurnScrubberMath.indexAt(from, turns.size)
+                        preview = idx
+                        scope.launch {
+                            val max = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                            listState.scrollToItem((turnOffset + idx).coerceIn(0, max))
+                        }
+                    }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Canvas(Modifier.padding(start = 7.dp).width(3.dp).height(38.dp)) {
+                val r = 1.5.dp.toPx()
+                drawLine(c.labelCaption.copy(alpha = 0.32f), Offset(r, 0f), Offset(r, size.height), 3.dp.toPx(), cap = StrokeCap.Round)
+                val shown = if (preview >= 0) TurnScrubberMath.fractionOf(preview, turns.size) else fraction
+                val y = shown * (size.height - 10.dp.toPx()) + 5.dp.toPx()
+                drawLine(c.labelPrimary.copy(alpha = 0.74f), Offset(r, (y - 5.dp.toPx()).coerceAtLeast(0f)),
+                    Offset(r, (y + 5.dp.toPx()).coerceAtMost(size.height)), 3.dp.toPx(), cap = StrokeCap.Round)
+            }
+        }
+        if (preview in turns.indices) {
+            val t = turns[preview]
+            val userText = t.user?.text?.trim().orEmpty()
+            val replyText = t.reply?.text?.trim().orEmpty()
+            Column(
+                Modifier.align(Alignment.TopStart).padding(start = 24.dp).offset(y = 96.dp)
+                    .widthIn(max = 220.dp).elevated(Radius.md, c.borderL3, 6.dp)
+                    .clip(Radius.md).background(c.bgLayer2).padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(stringResource(R.string.turn_position, preview + 1, turns.size), style = DshType.xxs12m, color = c.labelTertiary)
+                if (userText.isNotEmpty()) Text("${stringResource(R.string.turn_preview_user)} · ${userText.take(180)}", style = DshType.xs13,
+                    color = c.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (replyText.isNotEmpty()) Text("${stringResource(R.string.turn_preview_reply)} · ${replyText.take(180)}", style = DshType.xs13,
+                    color = c.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }

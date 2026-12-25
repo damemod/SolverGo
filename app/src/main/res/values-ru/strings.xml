@@ -1297,6 +1297,12 @@
     <string name="ext_builtin">Встроенные плагины</string>
     <string name="ext_builtin_desc">Настройки встроенных плагинов движка через те же формы, что и для установленных плагинов; автоперевод также здесь</string>
     <string name="ext_builtin_none">В этой версии движка нет редактируемых настроек встроенных плагинов</string>
+    <string name="turn_rail_style">Навигация по раундам</string>
+    <string name="turn_rail_style_desc">Справа штрихи, слева краевая линия или выкл</string>
+    <string name="rail_right">Штрихи справа</string>
+    <string name="rail_edge">Краевая линия</string>
+    <string name="rail_off">Выкл</string>
+    <string name="composer_hint_short">Сообщение…</string>
     <string name="dual_llm_isolation">Изоляция двумя моделями (экспериментально)</string>
     <string name="isolation_off">Выкл</string>
     <string name="isolation_lenient">Мягкий</string>

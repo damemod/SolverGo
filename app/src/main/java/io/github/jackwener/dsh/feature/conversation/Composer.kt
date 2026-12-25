@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -280,7 +281,7 @@ fun Composer(
     modifier: Modifier = Modifier,
     hero: Boolean = false,
     actions: ComposerActions = ComposerActions(),
-    placeholder: String = stringResource(if (hero) R.string.composer_hint_hero else R.string.composer_hint),
+    placeholder: String = stringResource(R.string.composer_hint_short),
     showChips: Boolean = true,
     /** Send is allowed with an empty draft (e.g. the quick panel carries shared content). */
     canSendEmpty: Boolean = false,
@@ -313,6 +314,8 @@ fun Composer(
     onSlash: () -> Unit = {},
     /** Editor focus changed; the bottom dock uses it to expand the narrow composer on demand. */
     onFocusChange: (Boolean) -> Unit = {},
+    /** Show the extra setting chips; the bottom dock reveals them only while preparing input. */
+    expanded: Boolean = true,
 ) {
     val c = Dsh.colors
     val context = LocalContext.current
@@ -472,7 +475,9 @@ fun Composer(
         val compactRing = maxWidth < 360.dp
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
-                Box(Modifier.size(32.dp).clip(CircleShape).background(c.selector).pressable({ if (settled()) plusOpen = true }, CircleShape), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(32.dp).clip(CircleShape).background(c.hoverSolid)
+                    .border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, CircleShape)
+                    .pressable({ if (settled()) plusOpen = true }, CircleShape), contentAlignment = Alignment.Center) {
                     DIcon(R.drawable.dsw_plus_outline, size = 15.dp, tint = c.labelPrimary, contentDescription = stringResource(R.string.plus_hint))
                 }
                 // Compact "+" panel: three attachment tiles, then only the session tools that belong here.
@@ -495,19 +500,19 @@ fun Composer(
                     }
                 }
             }
-            if (showChips) Box {
+            if (showChips && expanded) Box {
                 // Full access is marked by the warn tone; on narrow screens every mode is icon-only.
                 val full = preset == PermissionPreset.Full
                 Chip(PresetUi.icon(preset), if (narrow) null else stringResource(PresetUi.label(preset)), { if (settled()) presetOpen = true },
                     description = stringResource(R.string.permission_chip_desc, stringResource(PresetUi.label(preset))) +
                         if (fullCapability ?: defaultFullCapability) " · " + stringResource(R.string.full_capability) else "",
                     tint = if (full) c.warnLabel else c.labelSecondary, background = if (full) c.warnTertiary else Color.Transparent)
-                DMenu(presetOpen, { presetOpen = false }) {
+                DMenu(presetOpen, { presetOpen = false }, Modifier.widthIn(max = 220.dp), maxHeight = 280.dp) {
                     PermissionPreset.entries.forEach { p ->
                         MenuItem(stringResource(PresetUi.label(p)), {
                             presetOpen = false
                             if (p == PermissionPreset.Full && preset != PermissionPreset.Full) confirmFull = true else onPreset(p)
-                        }, PresetUi.icon(p), stringResource(PresetUi.desc(p)), selected = p == preset)
+                        }, PresetUi.icon(p), selected = p == preset)
                     }
                     MenuDivider()
                     MenuSectionTitle(stringResource(R.string.full_capability))
@@ -516,17 +521,17 @@ fun Composer(
                     MenuItem(stringResource(R.string.full_capability_on), {
                         presetOpen = false
                         if (fullCapability != true) confirmFullCapability = true
-                    }, R.drawable.dsw_perm_full_access, stringResource(R.string.full_capability_desc), selected = fullCapability == true)
+                    }, R.drawable.dsw_perm_full_access, selected = fullCapability == true)
                     MenuItem(stringResource(R.string.full_capability_off), { presetOpen = false; onFullCapability(false) },
                         null, selected = fullCapability == false)
                 }
             }
-            if (showChips && mode != null) ModeChip(mode, modes, modeLocked, narrow, onMode, onManageModes, modeOpen, { modeOpen = it }, settled)
+            if (showChips && expanded && mode != null) ModeChip(mode, modes, modeLocked, narrow, onMode, onManageModes, modeOpen, { modeOpen = it }, settled)
             // The context ring and model chip take only the space left, so Send always stays on screen.
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
-            if (showChips && remoteLabel != null) Text(remoteLabel, Modifier.weight(1f, fill = false).padding(horizontal = 6.dp), style = DshType.xs13m,
+            if (showChips && expanded && remoteLabel != null) Text(remoteLabel, Modifier.weight(1f, fill = false).padding(horizontal = 6.dp), style = DshType.xs13m,
                 color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (showChips && remoteLabel == null && contextTokens > 0) ContextRing(contextTokens, model.contextWindow, model.contextSource, compact = compactRing)
+            if (showChips && expanded && remoteLabel == null && contextTokens > 0) ContextRing(contextTokens, model.contextWindow, model.contextSource, compact = compactRing)
             if (showChips && remoteLabel == null) Box(Modifier.weight(1f, fill = false)) {
                 // Third-party models: the levels the engine reports for them (#46); the chip names the level in effect.
                 val defaultLabel = stringResource(R.string.effort_default)
@@ -536,8 +541,10 @@ fun Composer(
                 // A DeepSeek model shows its dsh name; anything else the name the engine or the provider gives it.
                 val chipLabel = if (model.isDeepSeek) modelLabel(model.model) else model.label
                 val modelDesc = stringResource(R.string.model_chip_desc, chipLabel, effortLabel)
-                Row(Modifier.heightIn(min = 32.dp).widthIn(max = 200.dp).clip(Radius.sm).pressable({ if (settled()) modelOpen = true }, Radius.sm)
-                    .semantics(mergeDescendants = true) { contentDescription = modelDesc }.padding(start = 6.dp, end = 2.dp),
+                Row(Modifier.heightIn(min = 32.dp).widthIn(max = 200.dp).clip(CircleShape)
+                    .background(c.hoverSolid).border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, CircleShape)
+                    .pressable({ if (settled()) modelOpen = true }, CircleShape)
+                    .semantics(mergeDescendants = true) { contentDescription = modelDesc }.padding(start = 10.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(chipLabel.removePrefix("DeepSeek-"), Modifier.weight(1f, fill = false), style = DshType.xs13m, color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (effortLabel.isNotEmpty()) {
@@ -659,8 +666,12 @@ private fun effortDesc(e: Effort) = when (e) {
 /** Composer chip: height 32, R8, 13/20 weight 500 secondary, 14 dp icon + chevron. */
 @Composable
 private fun Chip(@DrawableRes icon: Int, label: String?, onClick: () -> Unit, description: String, tint: Color, background: Color) {
-    Row(Modifier.heightIn(min = 32.dp).clip(Radius.sm).background(background).pressable(onClick, Radius.sm)
-        .semantics(mergeDescendants = true) { contentDescription = description }.padding(start = 7.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    val c = Dsh.colors
+    Row(Modifier.heightIn(min = 32.dp).clip(CircleShape)
+        .background(if (background == Color.Transparent) c.hoverSolid else background)
+        .border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, CircleShape)
+        .pressable(onClick, CircleShape)
+        .semantics(mergeDescendants = true) { contentDescription = description }.padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         DIcon(icon, size = 14.dp, tint = tint)
         if (label != null) {
             Spacer(Modifier.width(4.dp))

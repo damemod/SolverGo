@@ -109,6 +109,9 @@ data class Settings(
     val plainApprovals: Boolean = false,
     /** #15: automatically translate expanded reasoning that is not in the UI language. */
     val autoTranslateThinking: Boolean = false,
+    /** Turn navigator style: right-edge dashes, integrated left edge line, or off. */
+    val turnRailStyle: io.github.jackwener.dsh.core.designsystem.TurnRailStyle =
+        io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Right,
     /** Q-27②: optional Dual-LLM isolation tier (default off, user opt-in). */
     val isolationMode: io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode =
         io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode.OFF,
@@ -246,6 +249,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val autoTranslateThinking = booleanPreferencesKey("auto_translate_thinking")
         val dualLlmIsolation = booleanPreferencesKey("dual_llm_isolation")
         val isolationMode = stringPreferencesKey("isolation_mode")
+        val turnRailStyle = stringPreferencesKey("turn_rail_style")
         val defaultFullCapability = booleanPreferencesKey("default_full_capability")
         val quarantineProvider = stringPreferencesKey("quarantine_provider")
         val quarantineModel = stringPreferencesKey("quarantine_model")
@@ -328,6 +332,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         busySend = this[K.busySend]?.let { v -> BusySend.entries.firstOrNull { it.name == v } } ?: BusySend.Queue,
         plainApprovals = this[K.plainApprovals] ?: false,
         autoTranslateThinking = this[K.autoTranslateThinking] ?: false,
+        turnRailStyle = this[K.turnRailStyle]?.let(io.github.jackwener.dsh.core.designsystem.TurnRailStyle::of)
+            ?: io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Right,
         // Legacy boolean upgraded to the standard tier; new installs use the string key.
         isolationMode = this[K.isolationMode]?.let(io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode::of)
             ?: if (this[K.dualLlmIsolation] == true) io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode.STANDARD
@@ -438,6 +444,9 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setBusySend(v: BusySend) = context.store.edit { it[K.busySend] = v.name }
     suspend fun setPlainApprovals(on: Boolean) = context.store.edit { it[K.plainApprovals] = on }
     suspend fun setAutoTranslateThinking(on: Boolean) = context.store.edit { it[K.autoTranslateThinking] = on }
+    suspend fun setTurnRailStyle(style: io.github.jackwener.dsh.core.designsystem.TurnRailStyle) = context.store.edit {
+        it[K.turnRailStyle] = style.id
+    }
     suspend fun setIsolationMode(mode: io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode) = context.store.edit {
         it[K.isolationMode] = mode.id
         it.remove(K.dualLlmIsolation)
