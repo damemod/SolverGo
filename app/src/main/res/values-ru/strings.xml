@@ -114,6 +114,7 @@
     <string name="workspace_open">Открыть рабочую папку в «Файлах»</string>
     <string name="workspace_open_desc">Здесь лежат файлы агента («DSH» в приложении «Файлы» и в окнах выбора файлов других приложений): просматривайте, редактируйте и добавляйте файлы на месте, без копий</string>
     <string name="workspace_no_files_app">Системное приложение «Файлы» не найдено. «DSH» также есть в окне выбора файлов любого приложения.</string>
+    <string name="mode_intro_label">Текущие права: %1$s</string>
     <string name="preset_read_only">Только чтение</string>
     <string name="preset_ask">Подтверждать операции</string>
     <string name="preset_full">Полный доступ</string>

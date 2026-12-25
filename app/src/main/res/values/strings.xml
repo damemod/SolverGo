@@ -117,6 +117,7 @@
     <string name="workspace_open">在“文件”中打开工作目录</string>
     <string name="workspace_open_desc">智能体的文件都在这里（文件 App 和其他应用的文件选择器里叫“DSH”），可以直接查看、编辑、放入文件，不用复制</string>
     <string name="workspace_no_files_app">没有找到系统“文件”App。可以在任意应用的文件选择器里找到“DSH”</string>
+    <string name="mode_intro_label">当前权限：%1$s</string>
     <string name="preset_read_only">仅可查看</string>
     <string name="preset_ask">操作需确认</string>
     <string name="preset_full">完全权限</string>

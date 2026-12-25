@@ -2,12 +2,16 @@ package io.github.jackwener.dsh.feature.conversation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -282,11 +286,20 @@ private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Sett
 /** Bottom dock: [todo dock | queue dock] above the composer slot (approval ▸ permission ▸ question ▸ composer). */
 @Composable
 private fun BottomDock(vm: HomeViewModel, composer: ComposerState, settings: Settings, live: SessionLive, conv: Conversation, onAutomation: () -> Unit, onSettings: (String?) -> Unit) {
-    Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (live.running) TodoDock(conv.todos, writtenThisTurn = conv.turns.lastOrNull()?.let { it.status == io.github.jackwener.dsh.core.session.TurnStatus.Running && it.todos != null } == true)
-        QueueDock(live.queue, onEdit = { q -> vm.removeQueued(q.id); composer.text = q.text }, onDelete = { vm.removeQueued(it.id) }, onSendNow = { vm.sendQueuedNow(it.id) })
-        Box(Modifier.padding(horizontal = 8.dp)) { ComposerSlot(vm, composer, settings, live, conv, hero = false, onAutomation = onAutomation, onManageModes = { onSettings("Modes") },
-            onPrices = { onSettings("Model") }) }
+    var focused by remember { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(bottom = 4.dp)) {
+        // Narrow by default like the product design; expands smoothly when focused or carrying content.
+        val expanded = focused || !composer.isEmpty || live.running
+        val width by animateDpAsState(if (expanded) maxWidth - 16.dp else (maxWidth * 0.86f).coerceIn(260.dp, 420.dp),
+            tween(220, easing = FastOutSlowInEasing), label = "composer-width")
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (live.running) TodoDock(conv.todos, writtenThisTurn = conv.turns.lastOrNull()?.let { it.status == io.github.jackwener.dsh.core.session.TurnStatus.Running && it.todos != null } == true)
+            QueueDock(live.queue, onEdit = { q -> vm.removeQueued(q.id); composer.text = q.text }, onDelete = { vm.removeQueued(it.id) }, onSendNow = { vm.sendQueuedNow(it.id) })
+            Box(Modifier.align(Alignment.CenterHorizontally).width(width)) {
+                ComposerSlot(vm, composer, settings, live, conv, hero = false, onAutomation = onAutomation, onManageModes = { onSettings("Modes") },
+                    onPrices = { onSettings("Model") }, onFocusChange = { focused = it })
+            }
+        }
     }
 }
 
@@ -337,7 +350,8 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
                  /** Bumped by a voice summon (assistant gesture, ball long-press): start listening. */
                  listenRequest: Int = 0,
                  /** 用量 → 设置价格 (#91): opens 设置 → 模型服务; null = not offered. */
-                 onPrices: (() -> Unit)? = null) {
+                 onPrices: (() -> Unit)? = null,
+                 onFocusChange: (Boolean) -> Unit = {}) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val modelChangePending by vm.modelChangePending.collectAsStateWithLifecycle()
     val model by vm.model.collectAsStateWithLifecycle()
@@ -402,6 +416,7 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             effort = model.effort, onModel = vm::setModel, onEffort = vm::setEffort, contextTokens = conv.contextTokens,
             onSend = { voice.cancel(); send() },
             onStop = { vm.stop() },
+            onFocusChange = onFocusChange,
             reasoning = model.reasoning(settings.reasoningCatalog), reasoningChoice = model.reasoningChoice, onReasoning = vm::setReasoning,
             // #53: this conversation's own model is gone; the next message runs on the default.
             modelNotice = live.model?.takeIf { model.fellBack }?.let { stringResource(R.string.session_model_gone, modelLabel(it.model), model.choice.label) },

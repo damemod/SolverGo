@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -310,6 +311,8 @@ fun Composer(
     pluginCommands: List<io.github.jackwener.dsh.core.extensions.PluginCommand> = emptyList(),
     /** The "/" list opened: a plugin's commands come and go, so ask again. */
     onSlash: () -> Unit = {},
+    /** Editor focus changed; the bottom dock uses it to expand the narrow composer on demand. */
+    onFocusChange: (Boolean) -> Unit = {},
 ) {
     val c = Dsh.colors
     val context = LocalContext.current
@@ -447,7 +450,8 @@ fun Composer(
             Modifier.padding(horizontal = 14.dp, vertical = 4.dp), style = DshType.xxs12, color = c.amber)
         BasicTextField(
             state.editor,
-            Modifier.fillMaxWidth().heightIn(min = if (hero) 52.dp else 36.dp, max = 216.dp).padding(start = 14.dp, end = 8.dp, top = 4.dp).focusRequester(focus),
+            Modifier.fillMaxWidth().heightIn(min = if (hero) 52.dp else 36.dp, max = 216.dp).padding(start = 14.dp, end = 8.dp, top = 4.dp).focusRequester(focus)
+                .onFocusChanged { onFocusChange(it.isFocused) },
             textStyle = DshType.base16.copy(color = c.labelPrimary),
             cursorBrush = SolidColor(c.business),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),

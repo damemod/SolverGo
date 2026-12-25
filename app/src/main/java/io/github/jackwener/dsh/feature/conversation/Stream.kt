@@ -76,6 +76,7 @@ import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.Chevron
 import io.github.jackwener.dsh.core.designsystem.ConversationMetrics
 import io.github.jackwener.dsh.core.designsystem.DButton
+import io.github.jackwener.dsh.core.designsystem.DIcon
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshMarkdown
 import io.github.jackwener.dsh.core.designsystem.LocalImageScope
@@ -233,17 +234,21 @@ fun ChatStream(
         LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, listState),
             state = listState, contentPadding = PaddingValues(horizontal = metrics.gutter, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
+            if (conv.turns.isEmpty() && lineage.isEmpty) item(key = "mode-intro") { ModeIntroBubble(live.preset) }
             // Forking needs the conversation at rest (no turn running, no fork being made).
             val turnActions = actions?.takeIf { !live.running }
             items(conv.turns, key = { it.key }) { turn ->
                 val isLast = turn === conv.turns.last()
                 val c = Dsh.colors
-                // 淡导轨 1px + 5px 中性消息节点：会话的纵向秩序感；紧凑面板不画以保留宽度。
+                // 淡导轨 1px + 分层消息节点：柔晕 · 细环 · 芯点，会话的纵向秩序感；紧凑面板不画以保留宽度。
                 Box(Modifier.fillMaxWidth().let { m ->
                     if (compact) m else m.drawBehind {
                         val x = 5.dp.toPx()
-                        drawLine(c.borderL2, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
-                        drawCircle(c.labelTertiary.copy(alpha = 0.65f), radius = 2.5.dp.toPx(), center = Offset(x, 18.dp.toPx()))
+                        drawLine(c.borderL1, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+                        val node = Offset(x, 18.dp.toPx())
+                        drawCircle(c.business.copy(alpha = 0.06f), 5.5.dp.toPx(), node)
+                        drawCircle(c.labelTertiary.copy(alpha = 0.42f), 2.6.dp.toPx(), node)
+                        drawCircle(c.labelSecondary.copy(alpha = 0.72f), 1.1.dp.toPx(), node)
                     }.padding(start = 14.dp)
                 }) {
                     TurnView(turn, isLast, live, details, onInspect, onRetry, onOpenSettings, onContinue, compact,
@@ -336,7 +341,10 @@ private fun TurnView(
             Box(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = { infoOpen = !infoOpen }) }) {
                 AssistantText(reply, selectable = true)
             }
-            if (infoOpen && !running) TurnInfoRow(turn)
+            if (infoOpen && !running) {
+                TurnInfoRow(turn)
+                TailActions(turn, actions?.takeIf { it.enabled && turn.user?.messageId != null })
+            }
         }
         // While the run streams, keep the running indicator ABOVE the live text: the answer grows
         // below it instead of appearing to emerge upward from the thinking line. The durable
@@ -356,7 +364,6 @@ private fun TurnView(
         }
         if (end != null && end.continuable) EndCard(turn, end, canContinue = isLast && !live.running, onContinue, onOpenSettings)
         turn.error?.let { ErrorRow(it, onRetry, onOpenSettings, retryable = isLast && !live.running) }
-        if (turn.reply != null && !running) TailActions(turn, actions?.takeIf { it.enabled && turn.user?.messageId != null })
     }
 }
 
@@ -445,7 +452,6 @@ private fun TurnHeader(turn: Turn, open: Boolean, onToggle: () -> Unit) {
             Text(text, Modifier.weight(1f), style = DshType.s14, color = c.labelTertiary)
             Chevron(open = open)
         }
-        HDivider()
     }
 }
 
@@ -536,6 +542,23 @@ private fun UserBubble(text: String, modifier: Modifier = Modifier, onLongPress:
     }
 }
 
+/** Soft info bubble at the start of a fresh conversation: the effective permission mode, no fake status. */
+@Composable
+private fun ModeIntroBubble(preset: io.github.jackwener.dsh.core.model.PermissionPreset) {
+    val c = Dsh.colors
+    Row(Modifier.fillMaxWidth().clip(Radius.md).background(c.bgModule.copy(alpha = 0.78f))
+            .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(22.dp).clip(CircleShape).background(c.business.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+            DIcon(PresetUi.icon(preset), size = 13.dp, tint = c.business)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(stringResource(R.string.mode_intro_label, stringResource(PresetUi.label(preset))), style = DshType.xs13m, color = c.labelPrimary)
+            Text(stringResource(PresetUi.desc(preset)), style = DshType.xxs12, color = c.labelTertiary)
+        }
+    }
+}
+
 /** Lines a long user message shows while folded. */
 private const val USER_FOLD_LINES = 5
 
@@ -557,15 +580,13 @@ private fun PendingSteer(m: SteerMessage) {
 private fun TailActions(turn: Turn, actions: TurnActions?) {
     val c = Dsh.colors
     val context = LocalContext.current
-    Row(Modifier.padding(top = 10.dp).offset(x = (-6).dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(R.drawable.dsw_copy_outline, { copyText(context, turn.reply?.text ?: "") }, iconSize = 17.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.copy_reply))
         // #2: a new reply to the same message, or a new conversation from here (both keep this one).
         turn.user?.let { u -> actions?.let { a ->
             IconBtn(R.drawable.dsw_refresh_outline, { a.retry(u) }, iconSize = 17.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.msg_retry))
             IconBtn(R.drawable.dsw_branch_outline, { a.fork() }, iconSize = 17.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.msg_fork))
         } }
-        if (!turn.usage.isEmpty) {
-        }
     }
 }
 
@@ -585,8 +606,8 @@ private fun TurnInfoRow(turn: Turn) {
     }
     if (parts.isEmpty()) return
     Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp).border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, Radius.sm)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().padding(top = 8.dp).clip(Radius.md).background(c.bgModule.copy(alpha = 0.78f))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(parts.joinToString(" · "), style = DshType.xxs12, color = c.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -794,8 +815,10 @@ private fun DshNoticeRow(text: String) {
     val c = Dsh.colors
     val shown = if (DshNotice.isCrashContinuation(text)) stringResource(R.string.dsh_notice_crash) else text.removePrefix(DshNotice.PREFIX).trim()
     val label = stringResource(R.string.dsh_notice)
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).semantics(mergeDescendants = true) { contentDescription = "$label: $shown" },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(Radius.md).background(c.bgModule.copy(alpha = 0.78f))
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "$label: $shown" },
+        verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(6.dp).clip(CircleShape).background(c.warn))
         Spacer(Modifier.width(8.dp))
         Text(shown, Modifier.weight(1f, fill = false), style = DshType.xs13, color = c.labelSecondary)
