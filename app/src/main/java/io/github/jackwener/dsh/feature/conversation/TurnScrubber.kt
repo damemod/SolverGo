@@ -1,5 +1,7 @@
 package io.github.jackwener.dsh.feature.conversation
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -15,24 +17,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -44,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.designsystem.Dsh
+import io.github.jackwener.dsh.core.designsystem.LocalReducedMotion
 import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.Radius
 import io.github.jackwener.dsh.core.designsystem.elevated
@@ -51,6 +55,8 @@ import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.session.Turn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Pure position math for the turn scrubber (unit-tested without Compose). */
@@ -84,9 +90,13 @@ fun TurnScrubber(
 ) {
     if (turns.size < 2) return
     val c = Dsh.colors
+    val reduced = LocalReducedMotion.current
+    var expanded by remember { mutableStateOf(false) }
+    val open by animateFloatAsState(if (expanded) 1f else 0f,
+        if (reduced) androidx.compose.animation.core.snap() else tween(220, easing = FastOutSlowInEasing),
+        label = "turn-rail")
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    var expanded by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var preview by remember { mutableIntStateOf(-1) }
@@ -109,6 +119,19 @@ fun TurnScrubber(
             } else 0f
             ((clamped + inside).coerceIn(0f, turns.lastIndex.toFloat()) / turns.lastIndex).coerceIn(0f, 1f)
         }
+    }
+
+    // Manual scrolling of the conversation collapses the expanded rail; scrolls initiated by
+    // this scrubber are ignored so jumping to a turn does not immediately close it.
+    var selfScrollAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (_, _) ->
+                if (System.currentTimeMillis() - selfScrollAt > 350L) {
+                    expanded = false
+                    preview = -1
+                }
+            }
     }
 
     // Preview disappears after a moment; the expanded rail collapses a little later on idle.
@@ -142,38 +165,75 @@ fun TurnScrubber(
             preview = index
             dragFraction = fraction
             onScrubStart()
+            selfScrollAt = System.currentTimeMillis()
             scope.launch {
                 val max = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
                 listState.scrollToItem((turnOffset + index).coerceIn(0, max))
             }
         }
 
-        if (!expanded) {
-            // Collapsed: a slim progress tick (accent dot on a quiet track) in a 40×64 dp touch target.
-            Box(
-                Modifier.align(Alignment.CenterEnd).width(40.dp).height(64.dp)
-                    .pressable({
-                        dragFraction = currentFraction
-                        preview = currentTurn
-                        expanded = true
-                    }, Radius.sm),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Canvas(Modifier.padding(end = 9.dp).width(14.dp).height(46.dp)) {
+        // Collapsed rail also supports vertical scrubbing + preview; dragging past the end expands.
+        var collapsedDrag by remember { mutableStateOf(false) }
+        var overDrag by remember { mutableFloatStateOf(0f) }
+        Box(
+            Modifier.align(Alignment.CenterEnd).width(40.dp).height(64.dp)
+                .then(if (!expanded) Modifier
+                    .pointerInput(turns.size, turnOffset) {
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                collapsedDrag = true
+                                overDrag = 0f
+                                dragFraction = currentFraction
+                                preview = currentTurn
+                                onScrubStart()
+                            },
+                            onDragEnd = { collapsedDrag = false; overDrag = 0f },
+                            onDragCancel = { collapsedDrag = false; overDrag = 0f },
+                        ) { change, dy ->
+                            change.consume()
+                            val next = dragFraction - dy / 110.dp.toPx()
+                            val clamped = next.coerceIn(0f, 1f)
+                            overDrag += kotlin.math.abs(clamped - next)
+                            dragFraction = clamped
+                            preview = TurnScrubberMath.indexAt(clamped, turns.size)
+                            selfScrollAt = System.currentTimeMillis()
+                            scope.launch {
+                                val max = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                listState.scrollToItem((turnOffset + preview).coerceIn(0, max))
+                            }
+                            if (overDrag > 28.dp.toPx()) expanded = true
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures {
+                            dragFraction = currentFraction
+                            preview = currentTurn
+                            expanded = true
+                        }
+                    } else Modifier)
+                .graphicsLayer { alpha = 1f - open },
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+                // A: five quiet dashes with the current one dark.
+                Canvas(Modifier.padding(end = 9.dp).width(16.dp).height(46.dp)) {
                     val x = size.width / 2f
                     val top = 6.dp.toPx()
-                    val bottom = size.height - top
-                    val y = top + (bottom - top) * currentFraction.coerceIn(0f, 1f)
-                    drawLine(c.borderL4, Offset(x, top), Offset(x, bottom), 2.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(c.business.copy(alpha = 0.85f), Offset(x, top), Offset(x, y), 2.dp.toPx(), cap = StrokeCap.Round)
-                    drawCircle(c.bgLayer1, 4.5.dp.toPx(), center = Offset(x, y))
-                    drawCircle(c.business, 2.6.dp.toPx(), center = Offset(x, y))
+                    val inner = size.height - top * 2
+                    val active = ((if (collapsedDrag) dragFraction else currentFraction).coerceIn(0f, 1f) * 4).roundToInt()
+                    for (i in 0..4) {
+                        val y = top + inner * (i / 4f)
+                        val on = i == active
+                        drawLine(if (on) c.labelSecondary else c.labelCaption.copy(alpha = 0.42f),
+                            Offset(x - (if (on) 5.5.dp else 4.dp).toPx(), y),
+                            Offset(x + (if (on) 5.5.dp else 4.dp).toPx(), y),
+                            if (on) 1.9.dp.toPx() else 1.3.dp.toPx(), cap = StrokeCap.Round)
+                    }
                 }
             }
-        } else {
-            Box(
-                Modifier.align(Alignment.TopEnd).offset(y = railTop).padding(end = 4.dp)
-                    .width(railWidth).height(railHeight)
+        Box(
+            Modifier.align(Alignment.TopEnd).offset(y = railTop).padding(end = 4.dp)
+                .width(railWidth).height(railHeight)
+                .then(if (expanded) Modifier
                     .pointerInput(turns.size, turnOffset) {
                         detectVerticalDragGestures(
                             onDragStart = { p ->
@@ -201,39 +261,35 @@ fun TurnScrubber(
                                 preview = TurnScrubberMath.indexAt(f, turns.size)
                             },
                         )
-                    },
-            ) {
+                    } else Modifier)
+                .graphicsLayer { alpha = open },
+        ) {
                 val shownFraction = if (dragging || preview >= 0) dragFraction else currentFraction
                 Canvas(Modifier.fillMaxSize()) {
                     val cx = size.width / 2f
                     val top = insetPx
                     val bottom = top + innerPx
-                    // A soft rounded pill holds the track: no per-turn horizontal ticks (the old rail
-                    // turned into a centipede with many turns). A short progress line, a few quiet
-                    // milestone dots and a single round thumb keep every turn reachable without noise.
-                    val pillWidth = 20.dp.toPx()
-                    val pillTop = (top - 8.dp.toPx()).coerceAtLeast(0f)
-                    val pillBottom = (bottom + 8.dp.toPx()).coerceAtMost(size.height)
-                    drawRoundRect(
-                        color = c.bgLayer2.copy(alpha = 0.86f),
-                        topLeft = Offset(cx - pillWidth / 2f, pillTop),
-                        size = Size(pillWidth, pillBottom - pillTop),
-                        cornerRadius = CornerRadius(pillWidth / 2f),
-                    )
-                    drawLine(c.borderL4, Offset(cx, top), Offset(cx, bottom), 2.dp.toPx(), cap = StrokeCap.Round)
-                    val dots = if (turns.size <= 8) turns.size else 5
-                    for (i in 0 until dots) {
-                        val f = if (dots <= 1) 0f else i / (dots - 1).toFloat()
-                        if (dots > 1) drawCircle(c.labelCaption.copy(alpha = 0.32f), 2.dp.toPx(), Offset(cx, top + f * innerPx))
+                    // Adaptive dash ladder with a soft edge wash so the rail melts into the page.
+                    // Regular / milestone / active ticks have three distinct weights; capped count
+                    // keeps a long conversation from turning into a centipede.
+                    // C: even short dashes with the current one dark; adaptive count avoids a
+                    // centipede on long conversations, gentle end fade blends into the page.
+                    val maxDashes = (innerPx / (10.dp.toPx())).toInt().coerceIn(2, 12)
+                    val stride = ceil(turns.size.toDouble() / maxDashes).toInt().coerceAtLeast(1)
+                    val active = TurnScrubberMath.indexAt(shownFraction.coerceIn(0f, 1f), turns.size)
+                    val marks = (0 until turns.size step stride).toSet() + active
+                    for (i in marks.sorted()) {
+                        val f = TurnScrubberMath.fractionOf(i, turns.size)
+                        val y = top + f * innerPx
+                        val on = i == active
+                        val edge = minOf(1f, f / 0.10f, (1f - f) / 0.10f).coerceIn(0.45f, 1f)
+                        val half = (if (on) 5.5.dp else 4.dp).toPx()
+                        drawLine(if (on) c.labelSecondary else c.labelCaption.copy(alpha = 0.42f * edge),
+                            Offset(cx - half, y), Offset(cx + half, y),
+                            if (on) 1.9.dp.toPx() else 1.3.dp.toPx(), cap = StrokeCap.Round)
                     }
-                    val y = top + shownFraction.coerceIn(0f, 1f) * innerPx
-                    drawLine(c.business.copy(alpha = 0.9f), Offset(cx, top), Offset(cx, y), 2.5.dp.toPx(), cap = StrokeCap.Round)
-                    drawCircle(c.bgLayer2, 6.dp.toPx(), center = Offset(cx, y))
-                    drawCircle(c.business, 3.4.dp.toPx(), center = Offset(cx, y))
-                    drawCircle(c.bgLayer1, 1.3.dp.toPx(), center = Offset(cx, y))
                 }
             }
-        }
 
         if (preview in turns.indices) {
             val t = turns[preview]
