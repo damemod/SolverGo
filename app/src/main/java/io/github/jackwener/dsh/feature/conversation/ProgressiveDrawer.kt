@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -108,6 +109,8 @@ fun ProgressiveDrawer(
     onStopChange: (DrawerStop) -> Unit,
     drawerContent: @Composable (onClose: () -> Unit) -> Unit,
     railContent: @Composable (onOpen: () -> Unit) -> Unit,
+    /** Show the closed-state edge grip only on pages where the sidebar is not opened by another affordance. */
+    showHandle: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -115,7 +118,7 @@ fun ProgressiveDrawer(
         val width = remember(metrics) { mutableFloatStateOf(metrics.width(stop).value) }
         var dragging by remember { mutableStateOf(false) }
         val c = Dsh.colors
-        val density = LocalDensity.current.density
+        val density = LocalDensity.current
         val reduced = LocalReducedMotion.current
         val current = width.floatValue.dp
         val overlayFraction = if (metrics.full > metrics.rail) {
@@ -138,7 +141,9 @@ fun ProgressiveDrawer(
         // the viewport (no blind strip on the trailing edge). 1→2 is the full overlay on top.
         Box(
             Modifier.fillMaxSize().layout { measurable, constraints ->
-                val inset = (min(width.floatValue, metrics.rail.value) * density).roundToInt()
+                // Quantise to whole dp: reflow is still per-frame smooth but children re-measure at most
+                // ~80 times across the animation instead of once per sub-pixel pointer event.
+                val inset = min(width.floatValue, metrics.rail.value).dp.roundToPx()
                 val inner = constraints.copy(maxWidth = (constraints.maxWidth - inset).coerceAtLeast(0))
                 val placeable = measurable.measure(inner)
                 layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(inset, 0) }
@@ -166,20 +171,27 @@ fun ProgressiveDrawer(
         if (current > 0.dp) {
             Box(
                 Modifier.fillMaxHeight().width(current)
-                    .clip(io.github.jackwener.dsh.core.designsystem.Radius.xl.copy(topStart = androidx.compose.foundation.shape.CornerSize(0.dp), bottomStart = androidx.compose.foundation.shape.CornerSize(0.dp)))
-                    .background(c.sidebar),
+                    .clip(io.github.jackwener.dsh.core.designsystem.Radius.xl.copy(topStart = androidx.compose.foundation.shape.CornerSize(0.dp), bottomStart = androidx.compose.foundation.shape.CornerSize(0.dp))),
             ) {
-                // Fixed widths keep the rail / full content from reflowing while the drawer reveals;
-                // the parent clips it as the width grows.
-                when {
-                    current <= metrics.rail -> Box(
-                        Modifier.requiredWidth(metrics.rail).fillMaxHeight(),
-                    ) { railContent { onStopChange(DrawerStop.Full) } }
-                    else -> Box(
-                        Modifier.requiredWidth(metrics.full).fillMaxHeight(),
-                    ) { drawerContent { onStopChange(DrawerStop.Closed) } }
+                // Rail blends into the page (page background, no full-height sidebar slab); the full
+                // sidebar fades in on top as the rail fades out, so crossing the stop never jumps.
+                Box(
+                    Modifier.requiredWidth(metrics.rail).fillMaxHeight()
+                        .graphicsLayer { alpha = 1f - overlayFraction * 0.65f },
+                ) {
+                    Box(Modifier.fillMaxSize().background(c.bgBase.copy(alpha = 0.90f)))
+                    railContent { onStopChange(DrawerStop.Full) }
                 }
-                // Generous drag strip on top along the trailing edge: pull right to expand, left to close.
+                if (overlayFraction > 0f) {
+                    Box(
+                        Modifier.requiredWidth(metrics.full).fillMaxHeight()
+                            .graphicsLayer { alpha = overlayFraction },
+                    ) {
+                        Box(Modifier.fillMaxSize().background(c.sidebar))
+                        drawerContent { onStopChange(DrawerStop.Closed) }
+                    }
+                }
+                // Drag anywhere on the open drawer: pull right to expand, left to close.
                 Box(
                     Modifier.fillMaxHeight().width(current).align(Alignment.CenterStart)
                         .drawerDrag(metrics, width, { dragging = true }, { dragging = false; onStopChange(it) }),
@@ -188,7 +200,7 @@ fun ProgressiveDrawer(
         }
 
         // Drag-only edge grip, shown only in the closed state; not a stop, not a click target.
-        if (stop == DrawerStop.Closed) {
+        if (showHandle && stop == DrawerStop.Closed) {
             val openSidebar = stringResource(R.string.open_sidebar)
             EdgeHandle(
                 Modifier.align(Alignment.CenterStart).height(96.dp).width(HANDLE_WIDTH)
@@ -247,16 +259,15 @@ fun DrawerRail(
 ) {
     val c = Dsh.colors
     Column(
-        Modifier.fillMaxHeight().fillMaxWidth().background(c.sidebar)
+        Modifier.fillMaxHeight().fillMaxWidth().background(c.bgBase)
             .statusBarsPadding().navigationBarsPadding().padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Whale(width = 24.dp)
+        IconBtn(R.drawable.dsw_whale, onSessions, size = 40.dp, iconSize = 26.dp,
+            tint = c.labelPrimary, contentDescription = stringResource(R.string.open_sidebar))
         IconBtn(R.drawable.dsw_new_chat_outline, onNew, size = 40.dp, iconSize = 18.dp,
             contentDescription = stringResource(R.string.new_session))
-        IconBtn(R.drawable.dsw_flat_list_outline, onSessions, size = 40.dp, iconSize = 18.dp,
-            contentDescription = stringResource(R.string.sessions))
         IconBtn(R.drawable.dsw_clock_outline, onAutomation, size = 40.dp, iconSize = 18.dp,
             contentDescription = stringResource(R.string.automation))
         Spacer(Modifier.weight(1f))

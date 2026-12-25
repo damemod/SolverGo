@@ -18,6 +18,7 @@ current upstream release; the line numbers in our patches are against the versio
 | 27 `llm-lite-system-sections` | `@snnh/dsh-llm-service-lite` 0.2.1 | snnh/dsh-llm-service-lite | no | only if its newer versions still join system blocks without a separator (not checked) |
 | 28 `llm-lite-invisible-text` | `@snnh/dsh-llm-service-lite` 0.2.1 | snnh/dsh-llm-service-lite | no | yes, as is (strip zero-width / bidi control code points from tool results before they enter the model request) |
 | 29 `sdk-approval-args-digest` | `@deepseek-ai/dsh-sdk-jsonrpc-server` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | motivated by the app's approval→execute binding, behaviour is general | yes (carry an optional argsDigest through approval/request) |
+| 35 `sdk-approval-arguments` | `@deepseek-ai/dsh-sdk-jsonrpc-server` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | motivated by the app's approval card, behaviour is general | yes (carry the exact call arguments through approval/request) |
 | 30 `engine-boot-cache` | `@deepseek-ai/dsh-app-boot` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | env-gated cache hooks are ours; the cache idea is general | yes (read-only build-time installation scope + parsed bundle patches, validated with a full fallback) |
 | 31 `tool-web-lazy-turndown` | `@deepseek-ai/dsh-tool-web` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | no | yes, as is (load turndown/domino on first HTML conversion) |
 | 32 `tool-fs-lazy-diff` | `@deepseek-ai/dsh-tool-fs` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | no | yes, as is (load `diff` on first hunk computation) |
@@ -299,6 +300,14 @@ the field is absent.
 > arguments exist only in the host's `tool/call` event. A host that executes through another
 > channel keyed by `callId` cannot prove the executed arguments equal the approved ones. Forward an
 > optional `argsDigest` supplied by the approval waterfall, as this patch does.
+
+## 35: approval request carries the exact arguments
+
+**What it changes.** `dsh-sdk-jsonrpc-server` forwards the optional `arguments` JSON string that
+`plugin-guard` puts on the approval waterfall request (`JSON.stringify(exec.arguments)`), next to the
+existing `argsDigest`. A host can then show and bind the same semantic projection as the execution
+arguments even when its `tool/call` event has not arrived (or its arguments differ in formatting).
+Absent in desktop runs; no behaviour change when the field is absent.
 
 ## 30: boot caches for the installation scope and parsed bundle patches
 

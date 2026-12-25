@@ -35,13 +35,17 @@ test('guard sends the digest with the approval request; device sends it with cap
   const device = readFileSync(join(here, '../packages/plugin-device/index.js'), 'utf8')
   // The approval request carries the digest of the exact arguments object dsh assembled.
   assert.match(guard, /argsDigest:\s*argsDigest\(exec\.arguments\)/)
+  assert.match(guard, /arguments:\s*JSON\.stringify\(exec\.arguments/)
   // The bridge call carries the digest of the same arguments object passed to the tool body.
   assert.match(device, /argsDigest:\s*argsDigest\(args\)/)
   assert.match(device, /tool\.execute\(exec\.arguments, exec\)|async execute\(args, exec\)/)
 })
 
-test('patch 27 forwards the digest from the approval waterfall to the SDK request', () => {
-  const patch = readFileSync(join(here, '../patches/27-sdk-approval-args-digest.patch'), 'utf8')
-  assert.match(patch, /argsDigest: request\.argsDigest/)
-  assert.match(patch, /dsh-sdk-jsonrpc-server\/lib\/index\.js/)
+test('patches 29 and 35 forward the digest and exact arguments from the approval waterfall to the SDK request', () => {
+  const digestPatch = readFileSync(join(here, '../patches/29-sdk-approval-args-digest.patch'), 'utf8')
+  assert.match(digestPatch, /argsDigest: request\.argsDigest/)
+  assert.match(digestPatch, /dsh-sdk-jsonrpc-server\/lib\/index\.js/)
+  const argsPatch = readFileSync(join(here, '../patches/35-sdk-approval-arguments.patch'), 'utf8')
+  assert.match(argsPatch, /arguments: request\.arguments/)
+  assert.match(argsPatch, /dsh-sdk-jsonrpc-server\/lib\/index\.js/)
 })

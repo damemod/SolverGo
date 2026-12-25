@@ -1,0 +1,13 @@
+--- a/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js
++++ b/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js
+@@ -482,7 +482,9 @@
+ 				...request.callId === void 0 ? {} : { callId: request.callId },
+ 				...request.reason === void 0 ? {} : { reason: request.reason },
+ 				// DSH-Android (js patch 29): carry the arguments digest the host computed for this call, so the host can refuse arguments changed after approval.
+-				...request.argsDigest === void 0 ? {} : { argsDigest: request.argsDigest }
++				...request.argsDigest === void 0 ? {} : { argsDigest: request.argsDigest },
++				// DSH-Android (js patch 35): the exact call arguments, so the approval card can show the same semantic projection the engine approved even when no tool/call event is available yet.
++				...request.arguments === void 0 ? {} : { arguments: request.arguments }
+ 			};
+ 			const signal = request.signal === void 0 ? this.lifetime.signal : AbortSignal.any([request.signal, this.lifetime.signal]);
+ 			const result = await this.transport.request("approval/request", params, signal);

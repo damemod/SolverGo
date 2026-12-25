@@ -284,13 +284,13 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   default, which then becomes its own; the composer says so before the next message.
 - `android/session/mode { sessionId, mode: null | SessionMode }` → `{}` (plugin-mode, through patch 10; §2.5). **The app
   sends it right after `android/session/permission`, before each `session/prompt`** (also after a resume).
-- handles server requests `approval/request` `{ sessionId, toolName, callId?, reason?, argsDigest? }` (answer `allowed-once |
+- handles server requests `approval/request` `{ sessionId, toolName, callId?, reason?, argsDigest?, arguments? }` (answer `allowed-once |
   rejected | cancelled`) and `user-question/ask` `{ requestId, sessionId, questions }` (`ask_user_question` tool, plan
   mode; `user-question.cancelled { requestId }` withdraws one); consumes `session.event` / `session.status`
   notifications. Also consumes `assistant/live-chunk { sessionId, frame }` (plugin-guard bridges dsh's
   `agent/assistant-stream`; `frame` is `start` / `chunk` / `end` with 40 ms coalescing (about 25 fps) of consecutive text/reasoning deltas):
   the App keeps it in an isolated `SessionStore.liveDraft(sessionId)` StateFlow only, never writes it to Room or `SessionLive`, and clears it on the durable
-  `assistant/message` / `assistant/attempt` or turn-end. plugin-guard adds `argsDigest` (canonical-JSON SHA-256 of the call's arguments) and patch 29
+  `assistant/message` / `assistant/attempt` or turn-end. plugin-guard adds `argsDigest` (canonical-JSON SHA-256 of the call's arguments) and `arguments` (the exact call-argument JSON, patch 35), so the card can project the same semantics even before a `tool/call` event is logged; patch 29
   forwards it; the app binds `(sessionId, callId) → (tool, digest, engine generation)` on every allowed decision and
   `capability/invoke` must carry the same digest or it is refused with `approval_mismatch`. A non-read bridge call
   with no binding or empty digest is refused (zero trust); read-only device tools and direct rule steps (no

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
@@ -43,13 +44,12 @@ fun WorkspaceSwitcher(current: String?, hosts: List<RemoteHost>, states: Map<Str
     var open by remember { mutableStateOf(false) }
     val host = hosts.firstOrNull { it.id == current }
     Box {
-        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).pressable({ open = true }, Radius.md).padding(horizontal = 8.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DIcon(R.drawable.dsw_workspace_tree_outline, size = 16.dp, tint = c.labelSecondary)
-            Text(host?.name ?: stringResource(R.string.remote_this_phone), Modifier.weight(1f, fill = false), style = DshType.s14, color = c.labelPrimary,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (host != null) RemoteStateDot(states[host.id] ?: RemoteState.Idle)
-            DIcon(R.drawable.dsw_chevrons_up_down_outline, size = 12.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.remote_workspace))
+        Row(Modifier.heightIn(min = 40.dp).widthIn(min = 40.dp).pressable({ open = true }, Radius.md).padding(horizontal = 6.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            Box {
+                DIcon(R.drawable.dsw_workspace_tree_outline, size = 18.dp, tint = c.labelSecondary, contentDescription = stringResource(R.string.remote_workspace))
+                if (host != null) Box(Modifier.align(Alignment.TopEnd).offset(8.dp, -3.dp)) { RemoteStateDot(states[host.id] ?: RemoteState.Idle) }
+            }
         }
         DMenu(open, { open = false }) {
             MenuSectionTitle(stringResource(R.string.remote_workspace))

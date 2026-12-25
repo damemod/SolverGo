@@ -97,7 +97,7 @@ object ApprovalIntent {
                 when (op) {
                     CommandCatalog.Op.GETPROP -> add(FieldKey.KEY, arg("name"))
                     CommandCatalog.Op.DUMPSYS, CommandCatalog.Op.DUMPSYS_WINDOW ->
-                        add(FieldKey.TARGET, listOfNotNull(arg("service"), arg("arg")).joinToString(" ").takeIf { it.isNotBlank() })
+                        add(FieldKey.TARGET, listOfNotNull(arg("service"), arg("arg"), arg("filter")?.let { "filter=$it" }).joinToString(" ").takeIf { it.isNotBlank() })
                     CommandCatalog.Op.SETTINGS_GET, CommandCatalog.Op.SETTINGS_LIST,
                     CommandCatalog.Op.SETTINGS_PUT, CommandCatalog.Op.SETTINGS_DELETE -> {
                         add(FieldKey.KEY, listOfNotNull(arg("namespace"), arg("key")).joinToString(".").takeIf { it.isNotBlank() })

@@ -21,8 +21,8 @@ object CommandCatalog {
         val dangerous: Boolean = false,
     ) {
         GETPROP(listOf("getprop"), listOf("name"), readOnly = true),
-        DUMPSYS(listOf("dumpsys"), listOf("service", "arg"), readOnly = true),
-        DUMPSYS_WINDOW(listOf("dumpsys", "window"), listOf("arg"), readOnly = true),
+        DUMPSYS(listOf("dumpsys"), listOf("service", "arg", "filter"), readOnly = true),
+        DUMPSYS_WINDOW(listOf("dumpsys", "window"), listOf("arg", "filter"), readOnly = true),
         SETTINGS_GET(listOf("settings", "get"), listOf("namespace", "key"), readOnly = true),
         SETTINGS_LIST(listOf("settings", "list"), listOf("namespace"), readOnly = true),
         SETTINGS_PUT(listOf("settings", "put"), listOf("namespace", "key", "value"), highImpact = true),
@@ -55,6 +55,8 @@ object CommandCatalog {
     private val APP_OPS_MODE = Regex("^(allow|deny|ignore|default)$")
     private val DUMPSYS_SERVICE = Regex("^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,63}$")
     private val DUMPSYS_ARG = Regex("^[A-Za-z0-9_.,:=/-]{1,64}$")
+    /** Optional post-filter tokens for dumpsys output: literal substrings joined by `|`. */
+    private val DUMPSYS_FILTER = Regex("^[A-Za-z0-9_.,:=/-]{1,64}(\\|[A-Za-z0-9_.,:=/-]{1,64}){0,7}$")
     private val LOGCAT_FILTER = Regex("^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,63}$")
 
     /** Parameters that may be omitted; all other [Op.params] are required. */
@@ -65,7 +67,17 @@ object CommandCatalog {
     /** Builds a validated argv; throws [InvalidArgsException] on unknown op, missing/invalid or unsafe parameter. */
     fun build(opName: String, args: JsonObject): List<String> {
         val op = op(opName) ?: throw InvalidArgsException("unknown op $opName")
-        val values = op.params.associateWith { k ->
+        val unknown = args.keys.filter { it !in op.params }
+        if (unknown.isNotEmpty()) throw InvalidArgsException("unknown parameter ${unknown.joinToString()} for op ${op.name}; expected ${op.params.joinToString("/")}")
+        // Post-filters are applied to the output in Kotlin and never enter argv, so their `|` separator
+        // is not a shell metacharacter here; keep them out of the argv parameter map.
+        val argvParams = when (op) {
+            Op.DUMPSYS, Op.DUMPSYS_WINDOW -> op.params.filter { it != "filter" }
+            else -> op.params
+        }
+        val filter = (args["filter"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
+        if (filter != null && !DUMPSYS_FILTER.matches(filter)) throw InvalidArgsException("invalid filter")
+        val values = argvParams.associateWith { k ->
             (args[k] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
                 ?: if (k in OPTIONAL) null
                 else throw InvalidArgsException("missing '$k' for op ${op.name}")

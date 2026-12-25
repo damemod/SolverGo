@@ -71,6 +71,10 @@ class CommandCatalogTest {
     }
 
     @Test fun `quoteArgv escapes single quotes for the ADB channel`() {
+        assertEquals(listOf("dumpsys", "window"), CommandCatalog.build("DUMPSYS_WINDOW", buildJsonObject { put("filter", "mCurrentFocus|mFocusedApp") }))
+        assertThrows(InvalidArgsException::class.java) { CommandCatalog.build("DUMPSYS_WINDOW", buildJsonObject { put("filter", "mCurrentFocus|$(id)") }) }
+        assertThrows(InvalidArgsException::class.java) { CommandCatalog.build("DUMPSYS_WINDOW", buildJsonObject { put("args", "x") }) }
+        assertEquals(listOf("dumpsys", "window", "windows"), CommandCatalog.build("DUMPSYS_WINDOW", buildJsonObject { put("arg", "windows"); put("filter", "focus") }))
         assertEquals("'settings' 'put' 'a'", CommandCatalog.quoteArgv(listOf("settings", "put", "a")))
         assertEquals("'it'\\''s'", CommandCatalog.quoteArgv(listOf("it's")))
     }

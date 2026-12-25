@@ -1402,7 +1402,7 @@ class SessionStore @Inject constructor(
         // Arguments recorded by the engine for this call drive the approval card and its semantic
         // projection. The projection digest is the "what the user saw" half of the C5 double binding;
         // the engine's argsDigest is the "what will execute" half (paired by callId in the ledger).
-        val args = callArguments(sessionId, p.s("sessionId"), callId)
+        val args = p.s("arguments") ?: callArguments(sessionId, p.s("sessionId"), callId)
         val descriptor = capabilities.descriptor(tool)
         val live = flowOf(sessionId).value
         val outward = isOutward(tool, args)

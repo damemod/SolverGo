@@ -420,6 +420,9 @@ export function apply(ctx, config = {}) {
       // the arguments digest this approval is for; the app binds it to (session, callId) and
       // refuses a bridge call whose digest differs (arguments changed after approval).
       argsDigest: argsDigest(exec.arguments),
+      // The approval card projects the same semantic fields the app binds approval to; without
+      // the arguments it falls back to a reason-only card ("无法解析语义").
+      arguments: JSON.stringify(exec.arguments ?? {}),
       ...reason === undefined ? {} : { reason },
       ...ask.displayReason === undefined ? {} : { displayReason: ask.displayReason },
       signal: exec.signal,

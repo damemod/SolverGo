@@ -97,7 +97,7 @@ test('engine boot caches: builder, entry, and generator stay in sync', () => {
   for (const marker of ['readAndroidInstallationScope', 'turndownFor', 'structuredPatchFor', 'webSocketLibrariesFor', 'timeLibrariesFor']) {
     assert.ok(buildScript.includes(marker), `build-engine.sh must verify the patch marker ${marker}`)
   }
-  for (const patch of ['30-engine-boot-cache.patch', '31-tool-web-lazy-turndown.patch', '32-tool-fs-lazy-diff.patch', '33-api-gateway-lazy-ws.patch', '34-util-time-lazy-libraries.patch']) {
+  for (const patch of ['30-engine-boot-cache.patch', '31-tool-web-lazy-turndown.patch', '32-tool-fs-lazy-diff.patch', '33-api-gateway-lazy-ws.patch', '34-util-time-lazy-libraries.patch', '35-sdk-approval-arguments.patch']) {
     assert.ok(fs.existsSync(path.join(jsDir, 'patches', patch)), `patch ${patch} is missing`)
   }
   assert.ok(buildScript.includes('engine-boot-cache.mjs'), 'build-engine.sh must run the boot cache generator')

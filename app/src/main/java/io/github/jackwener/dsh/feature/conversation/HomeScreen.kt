@@ -70,6 +70,7 @@ import io.github.jackwener.dsh.feature.trajectory.TrajectoryView
 @Composable
 fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: () -> Unit, onPanel: (String) -> Unit = {}) {
     var drawerStop by remember { mutableStateOf(DrawerStop.Closed) }
+    val liveState by vm.live.collectAsStateWithLifecycle()
     val closeDrawer = { drawerStop = DrawerStop.Closed }
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val searchHits by vm.searchHits.collectAsStateWithLifecycle()
@@ -104,6 +105,8 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
     ProgressiveDrawer(
         stop = drawerStop,
         onStopChange = { drawerStop = it },
+        // On non-chat / empty pages the top bar already opens the sidebar; no edge grip needed there.
+        showHandle = !vm.conversation.value.isEmpty || liveState.running || liveState.runningCommand,
         drawerContent = { onClose ->
             SessionDrawer(
                 sessions, status, currentId,

@@ -48,6 +48,8 @@ import io.github.jackwener.dsh.core.platform.Termux
 import io.github.jackwener.dsh.core.platform.TermuxBridge
 import io.github.jackwener.dsh.core.platform.TermuxException
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import javax.inject.Inject
@@ -533,7 +535,14 @@ class SystemTools @Inject constructor(
                 if (!deviceShell.available()) throw ShellUnavailableException(gate.access.state.value)
                 val timeoutS = AdbShell.timeoutS(args.int("timeout_s"))
                 val r = deviceShell.execArgv(argv, timeoutS * 1000L)
-                return ToolResult.text(AdbShell.format(r.code, r.output, timeoutS))
+                val op = CommandCatalog.op(args.reqStr("op"))
+                val filter = (args["args"] as? JsonObject)?.let { (it["filter"] as? JsonPrimitive)?.contentOrNull }
+                val output = if (filter != null && (op == CommandCatalog.Op.DUMPSYS || op == CommandCatalog.Op.DUMPSYS_WINDOW)) {
+                    val tokens = filter.split('|').filter { it.isNotEmpty() }
+                    val kept = r.output.lineSequence().filter { line -> tokens.any { line.contains(it, ignoreCase = true) } }.joinToString("\n")
+                    if (kept.isEmpty()) "(no lines matched filter ${filter.replace("\n", " ")})" else kept
+                } else r.output
+                return ToolResult.text(AdbShell.format(r.code, output, timeoutS))
             }
         },
         object : Tool(AdbShell.NAME, ToolGroup.System, Risk.write, false, AdbShell.DESCRIPTION, {
@@ -596,6 +605,7 @@ internal object AdbOp {
     const val NAME = "adb_op"
     val DESCRIPTION = "Preferred way to run a structured operation as the Android shell user (uid 2000): fixed argv, no free-form command string. " +
         "Use this instead of adb_shell whenever the operation is in the catalog; read-only operations (GETPROP, DUMPSYS*, SETTINGS_GET/LIST, PM_LIST/PATH, APP_OPS_GET, WM_SIZE/DENSITY, LOGCAT_D) need no confirmation, high-impact writes still ask once. " +
+        "DUMPSYS and DUMPSYS_WINDOW accept an optional filter (literal substrings joined by |) applied to the output lines; unknown parameters are rejected. " +
         "Screen actions (input/screencap/uiautomator) are not in the catalog; use screen_* tools. " +
         "Use adb_shell only for commands outside the catalog (it always asks for confirmation). " +
         "Operations: " + CommandCatalog.Op.entries.joinToString(", ") { it.name } + "."
