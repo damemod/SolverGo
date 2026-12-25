@@ -13,6 +13,9 @@
     ]
   },
   "signerSha256": "5ac4d5d3c3564247cf8ee0a93eee14ca033e6f8eb368f816e7bf751ef73a927e",
-  "notes": {},
+  "notes": {
+    "zh": "- 修复侧栏展开崩溃与全屏拖动；优化输入框、胶囊层次、模式菜单与导轨样式",
+    "en": "- Fix the drawer crash and full-screen drag; refine the composer, capsule hierarchy, mode menus and turn rail"
+  },
   "publishedAt": "2026-12-25T09:54:52Z"
 }
