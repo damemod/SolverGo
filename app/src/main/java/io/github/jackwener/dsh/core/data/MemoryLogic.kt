@@ -19,7 +19,7 @@ private fun isCjk(c: Char): Boolean {
  * Unified on-device memory design grounded in first-hand 2026 sources: Lucene `CJKBigramFilter`
  * (CJK adjacent bigrams, isolated char as unigram, non-CJK passed through; `CJKBigramFilterFactory.java:26-38`)
  * and Meilisearch charabia's dictionary-free CJK segmentation (`segmenter/chinese.rs:20-50`) inform
- * [tokenize]; Mika's Auto injection (full set when it fits, cache-stable prefix) informs [snapshot].
+ * [tokenize]; [snapshot] injects the whole stored set when it fits, keeping a cache-stable prefix.
  * mem0 v3 additive extraction
  * + hash dedup + `expiration_date` (https://github.com/mem0ai/mem0, `mem0/memory/main.py:918-1026`),
  * Hindsight's four memory types and four parallel retrieval strategies (README.md:279-328),
@@ -238,7 +238,7 @@ object MemoryLogic {
             val score = ((keyHit + entityHit + overlap + recency + e.hits.coerceAtMost(10)) * decay).toInt()
             e to score
             // Auto fallback: a small active store is disclosed whole rather than silently dropped
-            // when a Chinese prompt has no bigram overlap (Mika Auto mode).
+            // 中文提示词没有二元词重叠时的自动全量注入兜底。
         }.filter { it.second > 0 || it.first.pinned || active.size <= AUTO_FULL_LIMIT }
             .sortedWith(compareByDescending<Pair<MemoryEntry, Int>> { it.first.pinned }
                 .thenByDescending { it.second }.thenByDescending { it.first.updatedAt }.thenBy { it.first.key })

@@ -19,15 +19,15 @@ current upstream release; the line numbers in our patches are against the versio
 | 28 `llm-lite-invisible-text` | `@snnh/dsh-llm-service-lite` 0.2.1 | snnh/dsh-llm-service-lite | no | yes, as is (strip zero-width / bidi control code points from tool results before they enter the model request) |
 | 29 `sdk-approval-args-digest` | `@deepseek-ai/dsh-sdk-jsonrpc-server` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | motivated by the app's approval→execute binding, behaviour is general | yes (carry an optional argsDigest through approval/request) |
 | 35 `sdk-approval-arguments` | `@deepseek-ai/dsh-sdk-jsonrpc-server` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | motivated by the app's approval card, behaviour is general | yes (carry the exact call arguments through approval/request) |
+| 36 `compaction-pruner-unicode-perf` | `@deepseek-ai/dsh-compaction-tool-result-pruner` (dsh 0.3.0-rc.5) | DeepSeek Harness | no | yes (regex pair count + `codePointOffset` slicing; no character array) |
+| 37 `turn-outline-unicode-preview` | `@deepseek-ai/dsh-session-turn-outline` (dsh 0.3.0-rc.5) | DeepSeek Harness | no | yes (snap preview cuts to code-point boundaries; bump stateVersion) |
+| 38 `output-retention-single-chunk` | `@deepseek-ai/dsh-output-retention` (dsh 0.3.0-rc.5) | DeepSeek Harness | no | yes (streaming decode of prefix/suffix; skip concat copy) |
+| 39 `session-stats-first-token-guard` | `@deepseek-ai/dsh-session-stats` (dsh 0.3.0-rc.5) | DeepSeek Harness | no | yes (short-circuit stream scan once firstTokenTime is set) |
 | 30 `engine-boot-cache` | `@deepseek-ai/dsh-app-boot` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | env-gated cache hooks are ours; the cache idea is general | yes (read-only build-time installation scope + parsed bundle patches, validated with a full fallback) |
 | 31 `tool-web-lazy-turndown` | `@deepseek-ai/dsh-tool-web` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | no | yes, as is (load turndown/domino on first HTML conversion) |
 | 32 `tool-fs-lazy-diff` | `@deepseek-ai/dsh-tool-fs` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | no | yes, as is (load `diff` on first hunk computation) |
 | 33 `api-gateway-lazy-ws` | `@deepseek-ai/dsh-api-gateway` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | no | yes, as is (load `ws` when a WebSocket lane is opened) |
 | 34 `util-time-lazy-libraries` | `@deepseek-ai/dsh-util-time` (dsh 0.3.0-rc.5) | DeepSeek Harness (`@deepseek-ai/dsh-*`) | no | yes, as is (load Temporal and rrule on first recurrence/time use) |
-| 36 `compaction-pruner-unicode-perf` | `@deepseek-ai/dsh-compaction-tool-result-pruner` (dsh 0.3.0-rc.5) | DeepSeek Harness | no | yes (count code points without `Array.from`; UTF-16-aligned pruning) |
-| 37 `turn-outline-unicode-preview` | `@deepseek-ai/dsh-session-turn-outline` (dsh 0.3.0-rc.5) | DeepSeek Harness | no | yes (never split surrogate pairs in previews; bump stateVersion) |
-| 38 `output-retention-single-chunk` | `@deepseek-ai/dsh-output-retention` (dsh 0.3.0-rc.5) | DeepSeek Harness | no | yes (skip `concat` copy for a single retained span) |
-| 39 `session-stats-first-token-guard` | `@deepseek-ai/dsh-session-stats` (dsh 0.3.0-rc.5) | DeepSeek Harness | no | yes (stop rescanning stream once firstTokenTime is known) |
 
 Patches 15 and 29 target dsh packages; 14, 16, 17, 18, 22, 23, 24, 26, 27 and 28 target the community adapter; dsh's own
 `dsh-llm-deepseek` adapter is not patched. One dsh-side note belongs with 17 (see "dsh core" below).
@@ -336,12 +336,3 @@ Boot does not pay for modules a session never uses; the first use pays a one-tim
 
 Patches 01–13 adapt dsh to Android (bionic, `/system/bin/sh`, `link(2)`, sharp WASM, SDK extensions
 for the app). Some could be generalised (05's copy fallback, 10's SDK extension hook), but they are out of scope for this file.
-
-## 36–39: self-adapted from dsh-Go
-
-Adapted from `ccch1mneyyy/dsh-Go @ 9a2c6fe` (`runtime/patches/*.diff`): only the four patches that are pure
-Unicode-correctness / allocation-and-scan savings on SolverGo's pinned dsh `0.3.0-rc.5` were absorbed.
-Paths were rewritten from `node_modules/@deepseek-ai/*` to the staged `@deepseek-ai/*` root and each patch
-was verified with `git apply -p1 --check` plus `node --check` on the patched files. dsh-Go-specific lifecycle
-seams (e.g. `dshGoDeletion` in `dsh-session-projection-cache.diff`) and heavy workflow/state-machine patches
-were deliberately left out to avoid redundant coupling.

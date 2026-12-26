@@ -1,8 +1,7 @@
 package io.github.jackwener.dsh.core.capability
 
 /**
- * Local neighbourhood fingerprint for an actionable coordinate (absorbed from Mika's
- * `spotSignature` and dsh-Go's coordinate-reuse guard, pure JVM-testable).
+ * Local neighbourhood fingerprint for an actionable coordinate.
  *
  * An OCR `t<n>` id names a centre obtained from one specific screenshot. Before tapping it, only
  * the neighbourhood around that centre needs to still match: a ticking status bar elsewhere on the

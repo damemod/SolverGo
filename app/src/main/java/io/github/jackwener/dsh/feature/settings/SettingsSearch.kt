@@ -1,6 +1,6 @@
 package io.github.jackwener.dsh.feature.settings
 
-/** Localised settings search (Mika's index idea, without a parallel keyword table). */
+/** Localised settings search over rendered labels. */
 object SettingsSearch {
     fun matches(label: String, query: String): Boolean {
         val q = query.trim()

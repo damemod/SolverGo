@@ -7,8 +7,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /**
- * Deterministic account of what a stopped run actually did (borrowed from Mika's StopSummary,
- * simplified to an event-only projection: no model call, no arguments or screen text echoed).
+ * Deterministic event-only account of what a stopped run actually did: no model call,
+ * no arguments or screen text echoed.
  *
  * A stop can happen mid-way through a batch of outward actions. The user needs to know, without
  * reopening the trajectory, how many calls finished, how many changed something, whether any failed,

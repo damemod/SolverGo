@@ -3,9 +3,8 @@ package io.github.jackwener.dsh.service
 /**
  * Floating-ball interaction state, kept pure so gesture semantics are testable without a device.
  *
- * Synthesised from several patterns: press-and-hold confirmation (dsh-Go hold-to-stop),
- * progressive disclosure from a dot to a status line to a panel (Live Activities / Dynamic Island),
- * and edge-docked bubbles that never take focus. One rule governs all clicks:
+ * Press-and-hold confirmation, progressive disclosure (dot → status line → panel), and
+ * edge-docked bubbles that never take focus. One rule governs all clicks:
  * tap → open, drag → snap, hold while running → stop-and-hold, hold when idle → voice.
  */
 internal class BallGesture(
