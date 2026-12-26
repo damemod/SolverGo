@@ -77,6 +77,7 @@ sealed interface Route
 @Serializable data class AppNotesGroupRoute(val pkg: String) : Route
 /** 分应用隐私 → one app's policy. */
 @Serializable data class AppPrivacyDetailRoute(val pkg: String) : Route
+@Serializable data object AppPrivacyListRoute : Route
 /** 关于 → 自检与诊断（权限状态、引擎自检、诊断与常驻，独立子页）. */
 @Serializable data object DiagnosticsRoute : Route
 /** 手机操控 → Shizuku 通道配置. */

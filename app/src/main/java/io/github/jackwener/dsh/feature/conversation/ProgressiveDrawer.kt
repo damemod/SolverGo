@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -71,21 +70,37 @@ data class DrawerMetrics(val rail: Dp, val full: Dp) {
     fun contentOffset(current: Dp): Dp = if (current <= rail) current else rail
 
     /**
-     * Position decides the stop; a deliberate flick collapses straight to Closed (or opens to Full).
+     * Asymmetric hysteresis: one gesture collapses Full→Closed or opens Closed→Full; Rail is only
+     * chosen when the drag actually stops near the rail. A drag is itself a free-slide preview:
+     * releasing in the origin's band returns to the origin without jumping to another stop.
      */
-    fun snap(width: Dp, velocityDpPerSec: Float = 0f): DrawerStop {
+    fun snap(width: Dp, velocityDpPerSec: Float = 0f, from: DrawerStop = DrawerStop.Closed): DrawerStop {
         if (velocityDpPerSec < -FLICK_DP_S) return DrawerStop.Closed
-        if (velocityDpPerSec > FAST_FLICK_DP_S) return DrawerStop.Full
-        return when {
-            width < rail / 2 -> DrawerStop.Closed
-            width < (rail + full) / 2 -> DrawerStop.Rail
-            else -> DrawerStop.Full
+        if (velocityDpPerSec > FLICK_DP_S) return DrawerStop.Full
+        val w = width.value
+        val r = rail.value
+        return when (from) {
+            DrawerStop.Closed -> when {
+                w < r * 0.5f -> DrawerStop.Closed
+                w < r + COMMIT_DP.value -> DrawerStop.Rail
+                else -> DrawerStop.Full
+            }
+            DrawerStop.Rail -> when {
+                w < r * 0.5f -> DrawerStop.Closed
+                w > r + COMMIT_DP.value -> DrawerStop.Full
+                else -> DrawerStop.Rail
+            }
+            DrawerStop.Full -> when {
+                // One easy leftward gesture collapses to Closed; returning to Full needs no extra stop.
+                w < r + COMMIT_DP.value -> DrawerStop.Closed
+                else -> DrawerStop.Full
+            }
         }
     }
 
     companion object {
-        const val FLICK_DP_S = 320f
-        const val FAST_FLICK_DP_S = 900f
+        const val FLICK_DP_S = 180f
+        val COMMIT_DP = 24.dp
         fun of(windowWidth: Dp): DrawerMetrics {
             val rail = (windowWidth * 0.18f).coerceIn(64.dp, 80.dp)
             val full = (windowWidth * 0.85f).coerceIn(240.dp, 300.dp)
@@ -96,7 +111,9 @@ data class DrawerMetrics(val rail: Dp, val full: Dp) {
 }
 
 private const val SETTLE_MS = 240
-private val EDGE_GRIP = 32.dp
+
+private fun overlayFractionOf(widthPx: Float, railPx: Float, fullPx: Float) =
+    if (fullPx > railPx) ((widthPx - railPx) / (fullPx - railPx)).coerceIn(0f, 1f) else 0f
 
 /**
  * Gesture-first three-stop drawer (README drawer.webp):
@@ -119,10 +136,6 @@ fun ProgressiveDrawer(
         var dragging by remember { mutableStateOf(false) }
         val c = Dsh.colors
         val reduced = LocalReducedMotion.current
-        val current = width.floatValue.dp
-        val overlayFraction = if (metrics.full > metrics.rail) {
-            ((current.value - metrics.rail.value) / (metrics.full.value - metrics.rail.value)).coerceIn(0f, 1f)
-        } else 0f
 
         LaunchedEffect(stop, dragging, metrics, reduced) {
             if (!dragging) {
@@ -140,6 +153,7 @@ fun ProgressiveDrawer(
             Modifier.fillMaxSize().drawerDrag(
                 metrics = metrics,
                 width = width,
+                from = stop,
                 onStart = { dragging = true },
                 onEnd = { next -> dragging = false; onStopChange(next) },
             ),
@@ -154,45 +168,46 @@ fun ProgressiveDrawer(
                 },
             ) { content() }
 
-            // Scrim only while the full overlay expands; tap returns to Closed (README Full overlay).
-            if (overlayFraction > 0f) {
+            // Composition is driven only by stable state (dragging / stop); every per-frame width
+            // read happens inside layout/graphicsLayer lambdas so dragging never recomposes content.
+            if (dragging || stop != DrawerStop.Closed) {
                 val scrimSource = remember { MutableInteractionSource() }
                 val close by rememberUpdatedState(onStopChange)
                 Box(
                     Modifier.fillMaxSize()
-                        .background(c.scrim.copy(alpha = c.scrim.alpha * overlayFraction))
-                        .clickable(interactionSource = scrimSource, indication = null, enabled = !dragging) {
+                        .graphicsLayer { alpha = overlayFractionOf(width.floatValue, metrics.rail.value, metrics.full.value) }
+                        .background(c.scrim)
+                        .clickable(interactionSource = scrimSource, indication = null, enabled = stop == DrawerStop.Full && !dragging) {
                             close(DrawerStop.Closed)
                         },
                 )
-            }
-
-            if (current > 0.dp) {
                 Box(
-                    Modifier.fillMaxHeight().width(current),
+                    Modifier.fillMaxHeight().layout { measurable, constraints ->
+                        val w = width.floatValue.roundToInt().coerceAtLeast(0)
+                        val max = metrics.full.value.dp.roundToPx()
+                        val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = max))
+                        layout(w, constraints.maxHeight) { placeable.place(0, 0) }
+                    },
                 ) {
                     // Rail uses the exact page background (README Rail: no slab, no seam); it fades
                     // out as the full sidebar fades in on top.
                     Box(
                         Modifier.requiredWidth(metrics.rail).fillMaxHeight()
-                            .graphicsLayer { alpha = 1f - overlayFraction },
+                            .graphicsLayer { alpha = 1f - overlayFractionOf(width.floatValue, metrics.rail.value, metrics.full.value) },
                     ) {
                         Box(Modifier.fillMaxSize().background(c.bgBase))
                         railContent { onStopChange(DrawerStop.Full) }
                     }
-                    if (overlayFraction > 0f) {
-                        Box(
-                            Modifier.requiredWidth(metrics.full).fillMaxHeight()
-                                .clip(Radius.xl.copy(topStart = CornerSize(0.dp), bottomStart = CornerSize(0.dp)))
-                                .graphicsLayer { alpha = overlayFraction },
-                        ) {
-                            Box(Modifier.fillMaxSize().background(c.sidebar))
-                            drawerContent { onStopChange(DrawerStop.Closed) }
-                        }
+                    Box(
+                        Modifier.requiredWidth(metrics.full).fillMaxHeight()
+                            .clip(Radius.xl.copy(topStart = CornerSize(0.dp), bottomStart = CornerSize(0.dp)))
+                            .graphicsLayer { alpha = overlayFractionOf(width.floatValue, metrics.rail.value, metrics.full.value) },
+                    ) {
+                        Box(Modifier.fillMaxSize().background(c.sidebar))
+                        drawerContent { onStopChange(DrawerStop.Closed) }
                     }
                 }
             }
-
         }
     }
 }
@@ -206,13 +221,14 @@ fun ProgressiveDrawer(
 private fun Modifier.drawerDrag(
     metrics: DrawerMetrics,
     width: MutableFloatState,
+    from: DrawerStop,
     onStart: () -> Unit,
     onEnd: (DrawerStop) -> Unit,
 ): Modifier {
     val density = LocalDensity.current
     val onStartNow = rememberUpdatedState(onStart)
     val onEndNow = rememberUpdatedState(onEnd)
-    return pointerInput(metrics) {
+    return pointerInput(metrics, from) {
         var lastAt = 0L
         var velocity = 0f
         detectHorizontalDragGestures(
@@ -223,9 +239,9 @@ private fun Modifier.drawerDrag(
             },
             onDragEnd = {
                 if (System.currentTimeMillis() - lastAt > 80L) velocity = 0f
-                onEndNow.value(metrics.snap(width.floatValue.dp, velocity))
+                onEndNow.value(metrics.snap(width.floatValue.dp, velocity, from))
             },
-            onDragCancel = { onEndNow.value(metrics.snap(width.floatValue.dp, 0f)) },
+            onDragCancel = { onEndNow.value(metrics.snap(width.floatValue.dp, 0f, from)) },
         ) { change, delta ->
             change.consume()
             val dp = with(density) { delta.toDp().value }

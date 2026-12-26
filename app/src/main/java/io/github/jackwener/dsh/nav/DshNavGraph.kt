@@ -103,6 +103,10 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
         composable<McpRoute> { e -> ExtensionsPage(nav, e, e.toRoute<McpRoute>()) }
         composable<AppNotesRoute> { e -> InSettings(nav, e) { AppNotesScreen(null, onBack = { nav.up(e) }, onOpen = { open(AppNotesGroupRoute(it)) }) } }
         composable<AppNotesGroupRoute> { e -> InSettings(nav, e) { AppNotesScreen(e.toRoute<AppNotesGroupRoute>().pkg, onBack = { nav.up(e) }) } }
+        composable<AppPrivacyListRoute> { e -> InSettings(nav, e) {
+            io.github.jackwener.dsh.feature.settings.AppPrivacyListScreen(onBack = { nav.up(e) },
+                onOpen = { open(AppPrivacyDetailRoute(it)) }, onOpenNotes = { open(AppNotesRoute) })
+        } }
         composable<AppPrivacyDetailRoute> { e -> InSettings(nav, e) {
             io.github.jackwener.dsh.feature.settings.AppPrivacyDetailScreen(e.toRoute<AppPrivacyDetailRoute>().pkg, onBack = { nav.up(e) }, onOpenNotes = { open(AppNotesGroupRoute(it)) })
         } }

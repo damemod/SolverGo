@@ -41,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -157,6 +159,7 @@ fun HomeScreen(
 
 @Composable
 private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: (String?) -> Unit, onAutomation: () -> Unit) {
+    val focusManager = LocalFocusManager.current
     val c = Dsh.colors
     val live by vm.live.collectAsStateWithLifecycle()
     val conv by vm.conversation.collectAsStateWithLifecycle()
@@ -234,7 +237,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
         agentDisplay?.let { (sid, displayId) -> AgentPreview(vm, displayId, sid, sid == vm.id) }
         // Each conversation's list position and tail-following outlive 轨迹 and switching away (#76).
         val streams = rememberSaveableStateHolder()
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }) {
             AnimatedContent(Triple(view, empty, live.sessionId), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "pane") { (v, isEmpty, sid) ->
                 when {
                     v == SessionView.Trajectory -> TrajectoryView(vm)
@@ -293,7 +296,7 @@ private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Sett
             val heroExpanded = heroFocused || !composer.isEmpty
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val heroWidth by animateDpAsState(
-                    metrics.composerWidth(maxWidth, heroExpanded),
+                    metrics.composerWidth(maxWidth, heroExpanded, restFraction = 0.94f),
                     tween(220, easing = FastOutSlowInEasing), label = "hero-composer-width",
                 )
                 Box(Modifier.width(heroWidth)) {

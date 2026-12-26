@@ -110,8 +110,9 @@ fun OverviewScreen(
         stringResource(R.string.overview_allow), stringResource(R.string.overview_session),
         stringResource(R.string.overview_deny), stringResource(R.string.overview_other),
     )
-    val slices = remember(audit, sliceLabels) {
-        val groups = audit.groupBy { auditGroup(it.result) }
+    val approvals = remember(audit) { approvalRows(audit) }
+    val slices = remember(approvals, sliceLabels) {
+        val groups = approvals.groupBy { auditGroup(it.result) }
         listOf(
             Slice("allow", sliceLabels[0], c.success, groups["allow"].orEmpty().size),
             Slice("session", sliceLabels[1], c.info, groups["session"].orEmpty().size),
@@ -119,11 +120,12 @@ fun OverviewScreen(
             Slice("other", sliceLabels[3], c.amber, groups.values.flatten().size - groups["allow"].orEmpty().size - groups["session"].orEmpty().size - groups["deny"].orEmpty().size),
         )
     }
-    val shownAudit = remember(audit, selectedSlice, selectedTool) {
+    val shownAudit = remember(audit, approvals, selectedSlice, selectedTool) {
         val key = slices.getOrNull(selectedSlice)?.key
-        audit.filter { (key == null || auditGroup(it.result) == key) && (selectedTool == null || it.tool == selectedTool) }
+        val pool = if (key == null) audit else approvals
+        pool.filter { (key == null || auditGroup(it.result) == key) && (selectedTool == null || it.tool == selectedTool) }
     }
-    val friction = remember(audit) { frictionByTool(audit) }
+    val friction = remember(approvals) { frictionByTool(approvals) }
 
     LazyColumn(contentPadding = PaddingValues(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item {
@@ -154,11 +156,12 @@ fun OverviewScreen(
                     Modifier.weight(1f), onClick = onBack)
                 KpiTile(stringResource(R.string.overview_rules), "${rules.count { it.enabled }}/${rules.size}", c.business,
                     Modifier.weight(1f), onClick = onOpenAutomation)
-                KpiTile(stringResource(R.string.overview_approvals), audit.size.toString(), c.info,
+                KpiTile(stringResource(R.string.overview_approvals), approvals.size.toString(), c.info,
                     Modifier.weight(1f), onClick = { selectedSlice = -1 })
-                val total = usage.sumOf { it.inputTokens + it.outputTokens }
+                val input = usage.sumOf { it.inputTokens }
                 val cached = usage.sumOf { it.cachedTokens }
-                val hit = if (total > 0) (cached * 100 / total) else 0
+                // inputTokens includes cachedTokens (SessionStore.recordUsage), so the hit rate is cached / input.
+                val hit = if (input > 0) (cached * 100 / input).coerceIn(0, 100) else 0
                 KpiTile(stringResource(R.string.overview_cache), "$hit%", c.success,
                     Modifier.weight(1f), onClick = onBack)
             }
@@ -215,7 +218,7 @@ fun OverviewScreen(
         }
         item {
             val todayStart = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            val digest = remember(audit, todayStart) { dailyDigest(audit, todayStart) }
+            val digest = remember(approvals, todayStart) { dailyDigest(approvals, todayStart) }
             val todayTokens = byDay.last().total
             SettingsGroupTitle(stringResource(R.string.overview_daily))
             SettingsCard {
@@ -263,6 +266,11 @@ internal fun frictionByTool(audit: List<AuditEntry>): List<Friction> = audit
     .sortedWith(compareByDescending<Friction> { it.denied * 3 + it.total }.thenBy { it.tool })
     .take(6)
 
+/** Only approval decisions feed the approval charts; execution-point records are audit history. */
+internal fun approvalRows(audit: List<AuditEntry>) = audit.filter {
+    it.stage == null || it.stage == io.github.jackwener.dsh.core.session.ApprovalAudit.STAGE_APPROVE
+}
+
 /** Read-only daily wrap-up: approvals, denials and token total for the current calendar day. */
 internal fun dailyDigest(audit: List<AuditEntry>, dayStartMs: Long): Pair<Int, Int> {
     val rows = audit.filter { it.time >= dayStartMs }
@@ -270,10 +278,10 @@ internal fun dailyDigest(audit: List<AuditEntry>, dayStartMs: Long): Pair<Int, I
         rows.count { auditGroup(it.result) == "deny" }
 }
 
-private fun auditGroup(result: String) = when {
-    result.equals("allow", true) || result.equals("approved", true) || result.equals("once", true) -> "allow"
-    result.equals("session", true) || result.equals("auto", true) || result.equals("whitelist", true) -> "session"
-    result.equals("deny", true) || result.equals("denied", true) || result.equals("reject", true) -> "deny"
+internal fun auditGroup(result: String) = when {
+    result.equals("allowed-once", true) || result.equals("allow", true) || result.equals("approved", true) || result.equals("once", true) -> "allow"
+    result.equals("allow-session", true) || result.equals("session", true) || result.equals("auto", true) || result.equals("whitelist", true) -> "session"
+    result.equals("rejected", true) || result.equals("deny", true) || result.equals("denied", true) || result.equals("reject", true) -> "deny"
     else -> "other"
 }
 private fun auditDot(result: String) = when (auditGroup(result)) {

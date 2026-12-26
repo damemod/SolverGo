@@ -981,6 +981,7 @@
     <string name="turn_preview_user">你</string>
     <string name="turn_preview_reply">回复</string>
     <string name="turn_preview_empty">（无文本）</string>
+    <string name="turn_preview_mode">预览模式 · 上下滑查看，点别处退出</string>
     <string name="prev_question">上一题</string>
     <string name="more_actions">更多操作</string>
     <string name="session_archived">会话已归档</string>

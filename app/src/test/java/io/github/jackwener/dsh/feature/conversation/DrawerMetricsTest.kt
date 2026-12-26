@@ -46,22 +46,22 @@ class DrawerMetricsTest {
         assertEquals(64.8f, m.contentOffset(300.dp).value, 0.01f)
     }
 
-    @Test fun `release snaps by position to the nearest of three stops`() {
+    @Test fun `release uses asymmetric hysteresis around the rail`() {
         val m = DrawerMetrics.of(320.dp) // rail = 64, full = 272
-        assertEquals(DrawerStop.Closed, m.snap(0.dp))
-        assertEquals(DrawerStop.Closed, m.snap(31.9.dp))
-        assertEquals(DrawerStop.Rail, m.snap(32.dp))
-        assertEquals(DrawerStop.Rail, m.snap(64.dp))
-        assertEquals(DrawerStop.Rail, m.snap(167.9.dp))
-        assertEquals(DrawerStop.Full, m.snap(168.dp))
-        assertEquals(DrawerStop.Full, m.snap(272.dp))
+        assertEquals(DrawerStop.Closed, m.snap(0.dp, from = DrawerStop.Closed))
+        assertEquals(DrawerStop.Closed, m.snap(31.9.dp, from = DrawerStop.Closed))
+        assertEquals(DrawerStop.Rail, m.snap(32.dp, from = DrawerStop.Closed))
+        assertEquals(DrawerStop.Rail, m.snap(64.dp, from = DrawerStop.Closed))
+        assertEquals(DrawerStop.Full, m.snap(89.dp, from = DrawerStop.Closed))
+        assertEquals(DrawerStop.Full, m.snap(272.dp, from = DrawerStop.Full))
+        assertEquals(DrawerStop.Closed, m.snap(80.dp, from = DrawerStop.Full))
     }
 
     @Test fun `a leftward flick closes completely and a fast rightward flick opens fully`() {
         val m = DrawerMetrics.of(320.dp) // rail = 64, full = 272
-        assertEquals(DrawerStop.Closed, m.snap(64.dp, -400f))
-        assertEquals(DrawerStop.Closed, m.snap(240.dp, -500f))
-        assertEquals(DrawerStop.Rail, m.snap(100.dp, 500f))
-        assertEquals(DrawerStop.Full, m.snap(100.dp, 1000f))
+        assertEquals(DrawerStop.Closed, m.snap(64.dp, -400f, DrawerStop.Full))
+        assertEquals(DrawerStop.Closed, m.snap(240.dp, -500f, DrawerStop.Full))
+        assertEquals(DrawerStop.Full, m.snap(100.dp, 500f, DrawerStop.Rail))
+        assertEquals(DrawerStop.Full, m.snap(100.dp, 200f, DrawerStop.Closed))
     }
 }

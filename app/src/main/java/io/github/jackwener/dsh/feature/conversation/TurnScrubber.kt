@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -148,6 +149,9 @@ fun TurnScrubber(
 
         val shownFraction = if (dragging >= 0f) dragging else currentFraction
         val align = if (leftEdge) Alignment.CenterStart else Alignment.CenterEnd
+        // Keep the gesture alive through the Normal→Preview transition on long-press: keying
+        // pointerInput on `mode` would restart detection mid-touch and drop the first preview drag.
+        val modeNow by rememberUpdatedState(mode)
 
         // Preview mode: a tap anywhere outside the rail returns to Normal mode.
         if (mode == RailMode.Preview) {
@@ -161,21 +165,21 @@ fun TurnScrubber(
         // claims turns while a horizontal gesture from the same left edge opens the sidebar.
         Box(
             Modifier.align(align).offset(y = topPad).width(trackWidth).height(trackHeight)
-                .pointerInput(turns.size, turnOffset, mode) {
+                .pointerInput(turns.size, turnOffset) {
                     detectVerticalDragGestures(
-                        onDragStart = { p -> select(fractionAt(p.y), move = mode == RailMode.Normal) },
+                        onDragStart = { p -> select(fractionAt(p.y), move = modeNow == RailMode.Normal) },
                         onDragEnd = { dragging = -1f },
                         onDragCancel = { dragging = -1f },
                     ) { change, dy ->
                         change.consume()
                         val next = (dragging + dy / innerPx).coerceIn(0f, 1f)
-                        select(next, move = mode == RailMode.Normal)
+                        select(next, move = modeNow == RailMode.Normal)
                     }
                 }
-                .pointerInput(turns.size, turnOffset, mode) {
+                .pointerInput(turns.size, turnOffset) {
                     detectTapGestures(
                         onTap = { p ->
-                            if (mode == RailMode.Preview) exitPreview()
+                            if (modeNow == RailMode.Preview) exitPreview()
                             else { dragging = -1f; select(fractionAt(p.y), move = true) }
                         },
                         onLongPress = { p ->
@@ -191,25 +195,20 @@ fun TurnScrubber(
                 val cx = size.width / 2f
                 val top = insetPx
                 val bottom = top + innerPx
-                // On-device: one full-height hairline with one small status light per turn.
-                // Dots follow scroll/scrub progress, never fixed.
+                // README + on-device: one full-height hairline with at most 3 neutral lights.
+                // Status colours appear only while actively scrubbing/previewing, never at rest.
                 drawLine(c.railLine.copy(alpha = 0.26f), Offset(cx, top), Offset(cx, bottom),
                     0.8.dp.toPx(), cap = StrokeCap.Round)
                 if (turns.size >= 2) {
-                    val maxDots = (innerPx / (14.dp.toPx())).toInt().coerceIn(2, 12)
+                    val maxDots = (innerPx / (56.dp.toPx())).toInt().coerceIn(2, 3)
                     val stride = ceil(turns.size.toDouble() / maxDots).toInt().coerceAtLeast(1)
-                    // Never sample away a failed or running turn's status light.
-                    val indices = (0 until turns.size step stride).toMutableSet()
-                    turns.indices.forEach { i ->
-                        if (turns[i].status == TurnStatus.Failed || turns[i].status == TurnStatus.Running) indices += i
-                    }
+                    val indices = (0 until turns.size step stride).toSet()
+                    val active = mode == RailMode.Preview || dragging >= 0f
                     for (i in indices.sorted()) {
                         val y = top + TurnScrubberMath.fractionOf(i, turns.size) * innerPx
                         val node = Offset(cx, y)
                         val status = turns[i].status
-                        // Original 柔晕 · 细环 · 芯点 from Stream.kt, now on the single O line.
-                        // Status colors tint the ring/core only; completed turns keep the original neutral.
-                        val statusColor = when (status) {
+                        val statusColor = if (!active) null else when (status) {
                             TurnStatus.Failed -> c.error
                             TurnStatus.Running -> c.business
                             TurnStatus.MaxTokens -> c.warn
@@ -244,6 +243,9 @@ fun TurnScrubber(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(stringResource(R.string.turn_position, preview + 1, turns.size), style = DshType.xxs12m, color = c.labelTertiary)
+                if (mode == RailMode.Preview) {
+                    Text(stringResource(R.string.turn_preview_mode), style = DshType.xxxs11, color = c.labelTertiary)
+                }
                 if (userText.isNotEmpty()) {
                     Text("${stringResource(R.string.turn_preview_user)} · ${userText.take(180)}", style = DshType.xs13,
                         color = c.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)

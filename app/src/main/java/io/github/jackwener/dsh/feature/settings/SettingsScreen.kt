@@ -125,7 +125,6 @@ enum class SettingsSection(val label: Int, val icon: Int) {
     Control(R.string.set_control, R.drawable.dsw_fullscreen_outline),
     Privacy(R.string.set_privacy, R.drawable.dsw_perm_auto_review),
     /** 分应用隐私: every per-app setting in one channel, not piled into the main settings pages. */
-    PerApp(R.string.privacy_per_app, R.drawable.dsw_perm_workspace_write),
     About(R.string.set_about, R.drawable.dsw_info_outline);
     companion object {
         /** null (blank / unknown) = the section index. 网页搜索 was folded into 能力. */
@@ -177,10 +176,7 @@ fun SettingsSectionScreen(section: SettingsSection, onBack: () -> Unit, open: (R
             SettingsSection.Usage -> UsageSection(vm)
             SettingsSection.Control -> ControlSection(vm, open)
             SettingsSection.Phone -> PhoneSection(vm, open)
-            SettingsSection.Privacy -> PrivacySection()
-            SettingsSection.PerApp -> AppPrivacyListScreen(onBack = onBack,
-                onOpen = { open(io.github.jackwener.dsh.nav.AppPrivacyDetailRoute(it)) },
-                onOpenNotes = { open(AppNotesRoute) })
+            SettingsSection.Privacy -> PrivacySection(open)
             SettingsSection.About -> AboutSection(vm, open)
         }
     }
@@ -213,7 +209,7 @@ private fun SettingsIndex(extUpdates: Int, onOpen: (SettingsSection) -> Unit) {
     // Ordered by how often the entry is used; the groups keep the index scannable without one long card.
     val groups = listOf(
         R.string.settings_group_common to listOf(SettingsSection.General, SettingsSection.Model, SettingsSection.Agent, SettingsSection.Modes, SettingsSection.Memory),
-        R.string.settings_group_device to listOf(SettingsSection.Control, SettingsSection.Phone, SettingsSection.Privacy, SettingsSection.PerApp),
+        R.string.settings_group_device to listOf(SettingsSection.Control, SettingsSection.Phone, SettingsSection.Privacy),
         R.string.settings_group_extensions to listOf(SettingsSection.Extensions, SettingsSection.Remote),
         R.string.settings_group_account to listOf(SettingsSection.Account, SettingsSection.Usage, SettingsSection.About),
     )
@@ -1012,7 +1008,7 @@ private fun keepAliveHint(kind: RomKeepAlive.Kind, zh: Boolean): String {
 
 /** 隐私与访问: one entry for screen privacy, notification scope and app experience. */
 @Composable
-private fun PrivacySection(vm: SettingsViewModel = hiltViewModel()) {
+private fun PrivacySection(open: (io.github.jackwener.dsh.nav.Route) -> Unit, vm: SettingsViewModel = hiltViewModel()) {
     val c = Dsh.colors
     val s by vm.settings.collectAsStateWithLifecycle()
     var modelMenu by remember { mutableStateOf(false) }
@@ -1070,6 +1066,11 @@ private fun PrivacySection(vm: SettingsViewModel = hiltViewModel()) {
                     { i -> vm.setQuarantineEffort(if (i == 0) null else levels[i - 1].id) })
             }
         }
+    }
+    SettingsCard {
+        SettingsRow(stringResource(R.string.privacy_per_app), stringResource(R.string.privacy_per_app_desc),
+            divider = false, onClick = { open(io.github.jackwener.dsh.nav.AppPrivacyListRoute) },
+            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
     }
     GlobalRedactionRules(vm)
 }

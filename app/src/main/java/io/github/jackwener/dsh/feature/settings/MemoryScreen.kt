@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -122,18 +120,19 @@ fun MemorySection(vm: MemoryViewModel = hiltViewModel()) {
         else -> code
     }
 
-    LazyColumn(Modifier.fillMaxWidth()) {
-        item {
+    // SettingsPage already owns a verticalScroll; a nested LazyColumn here crashes on infinite height.
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        run {
             Text(stringResource(R.string.memory_desc), Modifier.padding(start = 4.dp, top = 4.dp, bottom = 12.dp),
                 style = DshType.xs13, color = c.labelTertiary)
         }
-        item {
+        run {
             SettingsCard(Modifier.padding(bottom = 12.dp)) {
                 SettingsRow(stringResource(R.string.memory_enabled), stringResource(R.string.memory_enabled_desc),
                     divider = false, trailing = { DSwitch(enabled, vm::setEnabled) })
             }
         }
-        item {
+        run {
             SettingsCard(Modifier.padding(bottom = 12.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.memory_add), style = DshType.s14, color = c.labelPrimary)
@@ -157,7 +156,7 @@ fun MemorySection(vm: MemoryViewModel = hiltViewModel()) {
                 }
             }
         }
-        items(memories, key = { "${it.kind}/${it.key}" }) { e ->
+        memories.forEach { e ->
             SettingsCard(Modifier.padding(bottom = 8.dp)) {
                 Row(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -175,11 +174,11 @@ fun MemorySection(vm: MemoryViewModel = hiltViewModel()) {
                 }
             }
         }
-        if (memories.isEmpty()) item {
+        if (memories.isEmpty()) run {
             Text(stringResource(R.string.memory_empty), Modifier.padding(start = 4.dp, top = 12.dp, bottom = 12.dp),
                 style = DshType.xs13, color = c.labelTertiary)
         }
-        item {
+        run {
             SettingsCard(Modifier.padding(top = 12.dp, bottom = 12.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.memory_macros), style = DshType.s14, color = c.labelPrimary)
@@ -195,7 +194,7 @@ fun MemorySection(vm: MemoryViewModel = hiltViewModel()) {
                 }
             }
         }
-        items(macros, key = { it.id }) { m ->
+        macros.forEach { m ->
             SettingsCard(Modifier.padding(bottom = 8.dp)) {
                 Row(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -208,7 +207,7 @@ fun MemorySection(vm: MemoryViewModel = hiltViewModel()) {
                 }
             }
         }
-        item {
+        run {
             Spacer(Modifier.height(8.dp))
             DButton(stringResource(R.string.memory_clear), { clearConfirm = true }, variant = BtnVariant.Danger, size = BtnSize.Sm)
             Spacer(Modifier.height(16.dp))
