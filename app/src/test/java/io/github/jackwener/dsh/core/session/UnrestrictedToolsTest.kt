@@ -21,7 +21,9 @@ class UnrestrictedToolsTest {
         assertTrue("Full preset must not auto-allow onceOnly calls",
             policy.contains("!outward && !presetOnce && risk != Risk.dangerous && (!unrestricted || unrestrictedOptIn)"))
         assertTrue("session grants must go through the delegation predicate",
-            src.contains("if (ctx.canDelegate && !ApprovalPolicy.needsExplicitCard(tool) && sessionGrants.allows"))
+            src.contains("sessionGranted = sessionGrants.allows(sessionId, ctx.scope) != null") &&
+                File("src/main/java/io/github/jackwener/dsh/core/session/PermissionGate.kt").readText()
+                    .contains("if (q.canDelegate && !q.outward && !ApprovalPolicy.needsExplicitCard(tool) && q.sessionGranted)"))
         assertTrue("AllowSession button must require the delegation predicate", src.contains("val canAlways = ctx.canDelegate"))
         assertTrue("card must show unrestricted warning", src.contains("unrestricted = ctx.unrestricted,"))
         assertTrue("untrusted turns must block delegation", src.contains("untrusted = live.untrustedSinceUser,") &&
