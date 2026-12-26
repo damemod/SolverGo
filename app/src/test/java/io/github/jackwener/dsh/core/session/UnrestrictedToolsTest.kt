@@ -13,11 +13,15 @@ class UnrestrictedToolsTest {
         val src = File("src/main/java/io/github/jackwener/dsh/core/session/SessionStore.kt").readText()
         val context = File("src/main/java/io/github/jackwener/dsh/core/session/ApprovalContext.kt").readText()
         val eligibility = File("src/main/java/io/github/jackwener/dsh/core/session/ApprovalEligibility.kt").readText()
+        val policy = File("src/main/java/io/github/jackwener/dsh/core/session/ApprovalPolicy.kt").readText()
         assertTrue("free shell channels must be listed", eligibility.contains("\"adb_shell\", \"termux_run\""))
         assertTrue("engine shell tools must be listed", eligibility.contains("\"bash\", \"pwsh\", \"terminal_send\", \"terminal_open\""))
-        assertTrue("preset auto-allow must respect informed opt-in", src.contains("(!ctx.unrestricted || ctx.unrestrictedOptIn)"))
-        assertTrue("Full preset must not auto-allow onceOnly calls", src.contains("!ctx.outward && !ctx.presetOnce && ctx.risk != Risk.dangerous"))
-        assertTrue("session grants must go through the delegation predicate", src.contains("if (ctx.canDelegate && sessionGrants.allows"))
+        assertTrue("preset auto-allow must respect informed opt-in",
+            policy.contains("(!unrestricted || unrestrictedOptIn)"))
+        assertTrue("Full preset must not auto-allow onceOnly calls",
+            policy.contains("!outward && !presetOnce && risk != Risk.dangerous && (!unrestricted || unrestrictedOptIn)"))
+        assertTrue("session grants must go through the delegation predicate",
+            src.contains("if (ctx.canDelegate && !ApprovalPolicy.needsExplicitCard(tool) && sessionGrants.allows"))
         assertTrue("AllowSession button must require the delegation predicate", src.contains("val canAlways = ctx.canDelegate"))
         assertTrue("card must show unrestricted warning", src.contains("unrestricted = ctx.unrestricted,"))
         assertTrue("untrusted turns must block delegation", src.contains("untrusted = live.untrustedSinceUser,") &&

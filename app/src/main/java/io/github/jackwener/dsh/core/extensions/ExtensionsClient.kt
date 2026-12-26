@@ -26,11 +26,38 @@ fun interface ExtRpc {
 class ExtException(val error: UserError, cause: Throwable? = null) : Exception(error.message, cause)
 
 /** Method names of PLUGINS-DESIGN §14 (registered by `@dsh-android/plugin-extensions`, row `android-extensions`). */
-@Serializable data class BuiltinConfigEntry(val entryId: String, val rowId: String? = null, val module: String, val configurable: Boolean = true)
+@Serializable data class BuiltinConfigEntry(
+    val entryId: String,
+    val module: String,
+    val configurable: Boolean = true,
+)
 @Serializable data class BuiltinConfigList(val entries: List<BuiltinConfigEntry> = emptyList())
+
+/** Upstream `pluginInventory/list` snapshot bridged through `android/ext/inventory`. */
+@Serializable data class InventorySnapshot(
+    val entries: List<InventoryEntry> = emptyList(),
+    val commands: List<InventoryCommand> = emptyList(),
+    val tools: List<InventoryTool> = emptyList(),
+)
+@Serializable data class InventoryEntry(
+    val entryId: String,
+    val moduleName: String,
+    val enabled: Boolean = false,
+    val fiberPhase: String? = null,
+    val diagnostic: String? = null,
+    val meta: InventoryMeta? = null,
+)
+@Serializable data class InventoryMeta(
+    val title: LocalizedText? = null,
+    val description: LocalizedText? = null,
+    val icon: String? = null,
+)
+@Serializable data class InventoryCommand(val name: String, val description: String? = null, val owner: String)
+@Serializable data class InventoryTool(val name: String, val owner: String)
 
 object ExtMethods {
     const val LIST = "android/ext/list"
+    const val INVENTORY = "android/ext/inventory"
     const val RESOLVE = "android/ext/resolve"
     const val INSPECT = "android/ext/inspect"
     const val INSTALL = "android/ext/install"
@@ -113,6 +140,7 @@ class ExtensionsClient(private val rpc: ExtRpc) {
     }
 
     suspend fun list(): ExtList = call(ExtMethods.LIST, ExtList.serializer())
+    suspend fun inventory(): InventorySnapshot = call(ExtMethods.INVENTORY, InventorySnapshot.serializer())
     suspend fun commands(): List<PluginCommand> = call(ExtMethods.COMMANDS, PluginCommandList.serializer()).commands
     suspend fun resolve(input: String): ResolveResult = call(ExtMethods.RESOLVE, ResolveResult.serializer(), obj { put("input", input) })
     suspend fun inspect(input: String): InspectResult = call(ExtMethods.INSPECT, InspectResult.serializer(), obj { put("input", input) })

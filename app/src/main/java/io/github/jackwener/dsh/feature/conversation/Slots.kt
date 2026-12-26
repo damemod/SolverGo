@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,10 +27,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonObject
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +48,7 @@ import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.DCheckbox
+import io.github.jackwener.dsh.core.designsystem.DIcon
 import io.github.jackwener.dsh.core.designsystem.DInput
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshType
@@ -60,7 +63,9 @@ import io.github.jackwener.dsh.core.designsystem.glow
 import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.model.Risk
 import io.github.jackwener.dsh.core.session.ApprovalOutcome
+import io.github.jackwener.dsh.core.session.ApprovalExplanation
 import io.github.jackwener.dsh.core.session.Block
+import io.github.jackwener.dsh.core.session.FileMovePlan
 import io.github.jackwener.dsh.core.session.InvisibleText
 import io.github.jackwener.dsh.core.session.PendingApproval
 import io.github.jackwener.dsh.core.session.PendingPermission
@@ -186,6 +191,15 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
     // C5: render the same semantic projection the store bound to displayedIntentDigest.
     val intent = a.intent ?: io.github.jackwener.dsh.core.session.ApprovalIntent.project(a.toolName, shownArgs)
     val fullArgs = remember(shownArgs) { shownArgs?.takeIf { it.isNotBlank() && it != "{}" }?.let(::prettyJson) }
+    // F-19: a multi-row file_move is a plan table, not an all-or-nothing blob. Only the rows
+    // the user checks run; the checked subset is dispatched as a new, narrower call.
+    val plan = remember(shownArgs) {
+        runCatching {
+            val obj = io.github.jackwener.dsh.core.engine.RpcJson.parseToJsonElement(shownArgs.orEmpty()) as? JsonObject
+            obj?.let(FileMovePlan::parse)
+        }.getOrNull()
+    }
+    var checked by remember(a.requestKey) { mutableStateOf(setOf<Int>()) }
     // Plain mode keeps raw arguments folded; standard mode opens short arguments directly. Unparseable
     // intents always open the raw arguments (they are the only reliable description then).
     var expanded by remember(a.requestKey) {
@@ -213,6 +227,25 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
         // Both modes share one structure: semantic summary first, raw arguments behind one disclosure.
         if (intent.confidence) ApprovalIntentRows(intent, clickable = false, onToggle = null)
         else Text(stringResource(R.string.intent_unparsed), style = DshType.xs13, color = c.error)
+        val reasons = remember(a.requestKey) { ApprovalExplanation.reasons(a) }
+        if (reasons.isNotEmpty()) {
+            var showWhy by remember(a.requestKey) { mutableStateOf(false) }
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().clip(Radius.sm).clickable { showWhy = !showWhy }
+                    .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.why_ask), Modifier.weight(1f), style = DshType.xxs12, color = c.labelSecondary)
+                    DIcon(if (showWhy) R.drawable.dsw_chevron_up_outline else R.drawable.dsw_chevron_down_outline,
+                        size = 12.dp, tint = c.labelTertiary)
+                }
+                if (showWhy) Column(Modifier.padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    reasons.forEach { r ->
+                        Text("· " + whyReason(r), style = DshType.xxs12, color = c.labelTertiary)
+                    }
+                    Text("· " + privacyFlow(context, a.toolName, a.outward), style = DshType.xxs12, color = c.labelTertiary)
+                }
+            }
+        }
+        if (plan != null && plan.items.size >= 2) FilePlanRows(plan, checked, { checked = it })
         ApprovalArguments(fullArgs, expanded) { expanded = !expanded }
         // say what "始终允许" would cover here, so the grant is never a blind whole-tool switch.
         a.scope?.let { scope ->
@@ -221,10 +254,52 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
             Text(stringResource(R.string.approval_scope_note, label, a.scopeTtlMinutes), style = DshType.xs13, color = c.labelSecondary)
         }
     }) {
+        if (plan != null && plan.items.size >= 2 && checked.isNotEmpty()) {
+            DButton(stringResource(R.string.plan_run_selected, checked.size),
+                { answered = true; onAnswer(ApprovalOutcome.SelectedPlan(checked)) },
+                variant = BtnVariant.Primary, enabled = !answered)
+        }
         DButton(stringResource(R.string.reject), { answered = true; onAnswer(ApprovalOutcome.Reject) }, variant = BtnVariant.Outline, enabled = !answered)
         DButton(stringResource(R.string.allow_once), { answered = true; onAnswer(ApprovalOutcome.AllowOnce) },
-            variant = if (a.canAlwaysAllow) BtnVariant.Outline else BtnVariant.Primary, enabled = !answered)
+            variant = if (a.canAlwaysAllow || (plan != null && plan.items.size >= 2)) BtnVariant.Outline else BtnVariant.Primary,
+            enabled = !answered)
         if (a.canAlwaysAllow) DButton(stringResource(R.string.always_allow), { answered = true; onAnswer(ApprovalOutcome.AllowSession) }, enabled = !answered)
+    }
+}
+
+/** F-19 checklist for a bulk file_move plan: default none checked, explicit selection required. */
+@Composable
+private fun FilePlanRows(
+    plan: FileMovePlan.Plan,
+    checked: Set<Int>,
+    onChange: (Set<Int>) -> Unit,
+) {
+    val c = Dsh.colors
+    Column(Modifier.fillMaxWidth().clip(Radius.md).background(c.selector).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.plan_select_rows, plan.items.size),
+                Modifier.weight(1f), style = DshType.xs13m, color = c.labelSecondary)
+            Text(stringResource(if (checked.size == plan.items.size) R.string.plan_clear_all else R.string.plan_select_all),
+                Modifier.pressable({
+                    onChange(if (checked.size == plan.items.size) emptySet() else plan.items.indices.toSet())
+                }, Radius.xs).padding(horizontal = 6.dp, vertical = 2.dp),
+                style = DshType.xxs12, color = c.brandPrimary)
+        }
+        Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            plan.items.forEachIndexed { i, item ->
+                val on = i in checked
+                Row(Modifier.fillMaxWidth().pressable({ onChange(if (on) checked - i else checked + i) }, Radius.xs)
+                    .padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DCheckbox(on, null)
+                    Text("${InvisibleText.strip(item.from)}  →  ${InvisibleText.strip(item.to)}",
+                        style = DshType.xxs12, color = if (on) c.labelPrimary else c.labelSecondary,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
     }
 }
 
@@ -402,9 +477,10 @@ private fun takeoverKind(kind: String) = when (kind) {
 @Composable
 fun QuestionCard(q: PendingQuestion, onSubmit: (Map<String, Pair<List<String>, String?>>) -> Unit, onSkip: () -> Unit) {
     val c = Dsh.colors
-    var page by remember(q.requestKey) { mutableStateOf(0) }
-    val selected = remember(q.requestKey) { mutableStateMapOf<String, Set<String>>() }
-    val custom = remember(q.requestKey) { mutableStateMapOf<String, String>() }
+    // Drafts survive Activity recreation (rotation, background kill) without any store or migration.
+    var page by rememberSaveable(q.requestKey) { mutableStateOf(0) }
+    var selected by rememberSaveable(q.requestKey) { mutableStateOf(emptyMap<String, Set<String>>()) }
+    var custom by rememberSaveable(q.requestKey) { mutableStateOf(emptyMap<String, String>()) }
     var submitting by remember(q.requestKey) { mutableStateOf(false) }
     var invalid by remember(q.requestKey) { mutableStateOf(false) }
     val question = q.questions.getOrNull(page) ?: return
@@ -423,7 +499,7 @@ fun QuestionCard(q: PendingQuestion, onSubmit: (Map<String, Pair<List<String>, S
                     .pressable({
                         invalid = false
                         val cur = selected[question.id] ?: emptySet()
-                        selected[question.id] = if (question.multi) (if (on) cur - opt.label else cur + opt.label) else setOf(opt.label)
+                        selected = selected + (question.id to if (question.multi) (if (on) cur - opt.label else cur + opt.label) else setOf(opt.label))
                     }, Radius.md).padding(6.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (question.multi) Box(Modifier.padding(top = 4.dp)) { DCheckbox(on, null) }
                     else Box(Modifier.padding(top = 2.dp).size(20.dp).clip(Radius.xs).background(if (on) c.brandPrimary else c.selector), contentAlignment = Alignment.Center) {
@@ -436,7 +512,7 @@ fun QuestionCard(q: PendingQuestion, onSubmit: (Map<String, Pair<List<String>, S
                 }
             }
             Box(Modifier.padding(vertical = 6.dp)) {
-                DInput(custom[question.id] ?: "", { custom[question.id] = it; invalid = false }, placeholder = stringResource(R.string.q_custom), singleLine = false)
+                DInput(custom[question.id] ?: "", { custom = custom + (question.id to it); invalid = false }, placeholder = stringResource(R.string.q_custom), singleLine = false)
             }
             if (invalid) Text(stringResource(R.string.q_invalid), style = DshType.xxs12, color = c.error)
         }
@@ -469,3 +545,26 @@ fun FieldLabel(text: String) = Text(text, style = DshType.xs13.copy(fontWeight =
 private fun ReenableAfter(answered: Boolean, ms: Long = 15_000, reset: () -> Unit) {
     LaunchedEffect(answered) { if (answered) { delay(ms); reset() } }
 }
+
+@Composable
+private fun whyReason(r: ApprovalExplanation.Reason): String = when (r.key) {
+    "risk" -> stringResource(R.string.why_risk, r.arg.orEmpty())
+    "outward" -> stringResource(R.string.why_outward)
+    "no_finality" -> stringResource(R.string.why_no_finality)
+    "unrestricted" -> stringResource(R.string.why_unrestricted)
+    "untrusted" -> stringResource(R.string.why_untrusted)
+    "unverifiable" -> stringResource(R.string.why_unverifiable)
+    "rule" -> stringResource(R.string.why_rule, r.arg.orEmpty())
+    "no_scope" -> stringResource(R.string.why_no_scope)
+    "whole_tool" -> stringResource(R.string.why_whole_tool)
+    else -> r.key
+}
+
+@Composable
+private fun privacyFlow(context: android.content.Context, tool: String, outward: Boolean): String =
+    when (ApprovalExplanation.privacyFlow(tool, outward)) {
+        "outward" -> context.getString(R.string.privacy_flow_outward)
+        "local" -> context.getString(R.string.privacy_flow_local)
+        "media" -> context.getString(R.string.privacy_flow_media)
+        else -> context.getString(R.string.privacy_flow_text)
+    }

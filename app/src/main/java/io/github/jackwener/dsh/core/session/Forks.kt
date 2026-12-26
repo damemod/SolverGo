@@ -26,8 +26,6 @@ object Forks {
     /** Events after which a human message no longer opens its turn (plugin-guard session-fork.js `CONTENT`). */
     private val CONTENT = setOf("assistant/message", "assistant/attempt", "tool/call", "tool/result", "turn/end", "app/error", "app/stopped")
 
-    private fun LoggedEvent.isHumanPrompt() = type == "user/message" && data.o("source")?.s("kind") == "user" && !isReplacement()
-
     /**
      * How much of the app's log ([events], in log order) a fork keeps: the index the copy ends before.
      * The engine cuts its own log by the same rule (session-fork.js `forkBoundary`): before the turn

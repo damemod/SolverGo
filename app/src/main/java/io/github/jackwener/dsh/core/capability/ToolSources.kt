@@ -14,15 +14,23 @@ object ToolSources {
         "file_read", "file_search", "file_list", "file_stat",
         "notification_list", "contacts_search", "sms_read", "call_log_read", "calendar_read",
         "clipboard_get", "app_info", "app_list", "app_note", "app_guide", "location_get", "read_untrusted",
+        // All three device-shell/phone-control paths can return arbitrary external text (including
+        // screen dumps and file contents), so they share the same provenance boundary as screen_*.
+        "adb_op", "adb_shell", "termux_run",
     )
 
     fun isUntrusted(tool: String): Boolean =
         tool in UNTRUSTED_TOOLS || UNTRUSTED_PREFIXES.any { tool.startsWith(it) }
 
-    /** Action tools whose result is a short local status, not external prose. */
-    private val ACTION_TOOLS = setOf(
-        "screen_tap", "screen_swipe", "screen_scroll", "screen_type", "screen_key",
-        "screen_back", "screen_home", "screen_wait", "screen_set_wheel", "screen_long_press",
+    /**
+     * Screen action results are not automatically local status: `after()` embeds the changed screen
+     * or OCR text, which is external content and must be labelled untrusted (Q-27 level 1).
+     * These markers distinguish such embedded screen text from a short tap confirmation.
+     */
+    private val SCREEN_TEXT = Regex(
+        "Screen now(?: \\(read #\\d+\\)| —)|changes since read #|-- text recognized from the screenshot|" +
+            "the field now shows:|Condition met —|Timed out waiting —|no structural read available|" +
+            "Element .*\\[\\d+,\\d+\\]|\\bclass=.*\\btext="
     )
 
     /**
@@ -32,12 +40,15 @@ object ToolSources {
      * Reads and image-bearing results are untrusted; empty/"no text" reads are not.
      */
     fun carriesUntrusted(tool: String, result: io.github.jackwener.dsh.core.capability.ToolResult): Boolean {
-        if (tool in ACTION_TOOLS) return false
         if (!result.ok) return false
         if (result.content.any { it is io.github.jackwener.dsh.core.capability.Content.Image }) return true
         val text = result.content.filterIsInstance<io.github.jackwener.dsh.core.capability.Content.Text>()
             .joinToString("\n") { it.text }.trim()
         if (text.isEmpty()) return false
+        // Screen reads always return external app/OCR content; an action tool only becomes untrusted
+        // when its own status embeds such content (after() snapshots, element dumps, OCR text).
+        if (tool == "screen_read" || tool == "screen_capture" || tool == "screen_ocr") return text !in EMPTY_RESULT_MARKERS
+        if (tool.startsWith("screen_") || tool == "adb_op") return SCREEN_TEXT.containsMatchIn(text)
         if (!isUntrusted(tool)) return false
         return text !in EMPTY_RESULT_MARKERS
     }
@@ -55,5 +66,5 @@ object ToolSources {
         else -> "external_text"
     }
 
-    private val STRUCTURED_LOCAL_TOOLS = setOf("device_status", "setting_get", "location_get", "adb_op")
+    private val STRUCTURED_LOCAL_TOOLS = setOf("device_status", "setting_get", "location_get")
 }

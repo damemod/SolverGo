@@ -73,6 +73,7 @@ import io.github.jackwener.dsh.core.extensions.RestartState
 import io.github.jackwener.dsh.core.extensions.SourceKind
 import io.github.jackwener.dsh.core.extensions.UserError
 import io.github.jackwener.dsh.nav.IndexesRoute
+import io.github.jackwener.dsh.nav.BuiltinPluginRoute
 import io.github.jackwener.dsh.nav.BuiltinPluginsRoute
 import io.github.jackwener.dsh.feature.settings.SettingsPage
 import io.github.jackwener.dsh.nav.MarketEntryRoute
@@ -122,6 +123,8 @@ fun extensionsPageTitle(route: Route, vm: ExtensionsViewModel = hiltViewModel())
         is MarketEntryRoute -> vm.market.state.value.entries.firstOrNull { it.second.name == route.name }?.second?.title(lang) ?: route.name
         IndexesRoute -> stringResource(R.string.ext_manage_indexes)
         BuiltinPluginsRoute -> stringResource(R.string.ext_builtin)
+        is BuiltinPluginRoute -> vm.inventory.value?.entries?.firstOrNull { it.moduleName == route.module }
+            ?.meta?.title?.get(lang)?.ifBlank { null } ?: route.module
         is McpRoute -> route.id?.let { id -> vm.settings.value.mcpServers.firstOrNull { it.id == id }?.name ?: id } ?: stringResource(R.string.ext_mcp_new)
         else -> stringResource(R.string.set_extensions)
     }
@@ -139,6 +142,7 @@ fun ExtensionsSubPage(route: Route, onBack: () -> Unit, toSection: () -> Unit, o
         is MarketEntryRoute -> MarketEntryPage(vm, route.url, route.name, onInstalled = onBack)
         IndexesRoute -> IndexesPage(vm)
         BuiltinPluginsRoute -> BuiltinPluginsScreen(vm)
+        is BuiltinPluginRoute -> BuiltinPluginScreen(vm, route.module)
         is McpRoute -> McpEditorPage(vm, route.id, route.npm, onDone = onBack)
         else -> {}
     }
@@ -163,17 +167,92 @@ private fun ExtensionsTabs(vm: ExtensionsViewModel, open: (Route) -> Unit) {
     }
 }
 
-/** 内置插件: real config forms through the same android/ext/config/get|set channel as installed plugins. */
+/** 内置插件: one entry per upstream Loader module, from `pluginInventory/list`. */
 @Composable
-private fun BuiltinPluginsScreen(vm: ExtensionsViewModel) {
+private fun BuiltinPluginsScreen(vm: ExtensionsViewModel, open: (Route) -> Unit = {}) {
     val c = Dsh.colors
-    val builtins by vm.builtins.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.loadBuiltins() }
+    val inventory by vm.inventory.collectAsStateWithLifecycle()
+    val loadError by vm.inventoryError.collectAsStateWithLifecycle()
+    val lang = language()
+    LaunchedEffect(Unit) { vm.loadInventory(); vm.loadBuiltins() }
     Text(stringResource(R.string.ext_builtin_desc), Modifier.padding(vertical = 8.dp), style = DshType.xs13, color = c.labelTertiary)
-    if (builtins.entries.isEmpty()) EmptyNote(stringResource(R.string.ext_builtin_none))
-    else builtins.entries.forEach { e ->
-        SettingsGroupTitle(e.module)
-        ConfigForm(vm, e.entryId)
+    loadError?.let { Text(stringResource(R.string.ext_builtin_load_failed, it), Modifier.padding(vertical = 8.dp), style = DshType.xs13, color = c.error) }
+    val groups = inventory?.entries.orEmpty().groupBy { it.moduleName }
+    if (inventory != null && groups.isEmpty()) EmptyNote(stringResource(R.string.ext_builtin_none))
+    SettingsCard {
+        groups.entries.forEachIndexed { i, (module, rows) ->
+            val title = rows.firstNotNullOfOrNull { it.meta?.title?.get(lang)?.ifBlank { null } } ?: module
+            val desc = rows.firstNotNullOfOrNull { it.meta?.description?.get(lang)?.ifBlank { null } }
+            val tools = inventory?.tools?.count { t -> rows.any { it.entryId == t.owner || it.moduleName == t.owner } } ?: 0
+            val commands = inventory?.commands?.count { cmd -> rows.any { it.entryId == cmd.owner || it.moduleName == cmd.owner } } ?: 0
+            val phase = rows.firstOrNull { it.fiberPhase == "failed" }?.fiberPhase
+                ?: rows.firstOrNull { it.fiberPhase == "active" }?.fiberPhase
+                ?: rows.firstOrNull()?.fiberPhase
+            SettingsRow(title, desc ?: stringResource(R.string.ext_builtin_summary, phaseLabel(phase), tools, commands),
+                divider = i > 0, onClick = { open(BuiltinPluginRoute(module)) },
+                leading = { StateDot(builtinDot(phase, rows.all { !it.enabled })) },
+                trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
+        }
+    }
+}
+
+@Composable
+private fun builtinDot(phase: String?, disabled: Boolean): DotKind = when {
+    phase == "failed" -> DotKind.Error
+    phase == "pending" || phase == "loading" -> DotKind.Warn
+    disabled || phase == null -> DotKind.Idle
+    else -> DotKind.Done
+}
+
+@Composable
+private fun phaseLabel(phase: String?) = stringResource(when (phase) {
+    "active" -> R.string.ext_builtin_phase_active
+    "failed" -> R.string.ext_builtin_phase_failed
+    "pending", "loading" -> R.string.ext_builtin_phase_waiting
+    else -> R.string.ext_builtin_phase_inactive
+})
+
+/** One built-in plugin: status, tools/commands it contributes, and its real config forms. */
+@Composable
+private fun BuiltinPluginScreen(vm: ExtensionsViewModel, module: String) {
+    val c = Dsh.colors
+    val inventory by vm.inventory.collectAsStateWithLifecycle()
+    val builtins by vm.builtins.collectAsStateWithLifecycle()
+    val lang = language()
+    LaunchedEffect(Unit) { vm.loadInventory(); vm.loadBuiltins() }
+    val rows = inventory?.entries.orEmpty().filter { it.moduleName == module }
+    val ids = rows.map { it.entryId }.toSet()
+    val matches = { owner: String -> owner == module || owner in ids }
+    val tools = inventory?.tools.orEmpty().filter { matches(it.owner) }.map { it.name }
+    val commands = inventory?.commands.orEmpty().filter { matches(it.owner) }
+    val title = rows.firstNotNullOfOrNull { it.meta?.title?.get(lang)?.ifBlank { null } } ?: module
+    val desc = rows.firstNotNullOfOrNull { it.meta?.description?.get(lang)?.ifBlank { null } }
+    SettingsGroupTitle(title)
+    SettingsCard {
+        SettingsRow(phaseLabel(rows.firstOrNull { it.fiberPhase == "failed" }?.fiberPhase
+            ?: rows.firstOrNull { it.fiberPhase == "active" }?.fiberPhase
+            ?: rows.firstOrNull()?.fiberPhase),
+            desc ?: module, divider = false, stacked = true,
+            leading = { StateDot(builtinDot(rows.firstOrNull()?.fiberPhase, rows.all { !it.enabled })) })
+        rows.firstNotNullOfOrNull { it.diagnostic }?.let { d ->
+            Text(d.take(240), Modifier.padding(start = 52.dp, end = 16.dp, bottom = 10.dp),
+                style = DshType.xxs12, color = c.warnLabel, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    if (tools.isNotEmpty() || commands.isNotEmpty()) {
+        SettingsGroupTitle(stringResource(R.string.ext_builtin_capabilities))
+        SettingsCard {
+            SettingsRow(stringResource(R.string.ext_builtin_summary, phaseLabel(rows.firstOrNull()?.fiberPhase), tools.size, commands.size),
+                null, divider = false, stacked = true) {
+                if (tools.isNotEmpty()) Text(tools.joinToString(" · "), style = DshType.mono11, color = c.labelSecondary)
+                if (commands.isNotEmpty()) Text(commands.joinToString(" · ") { "/" + it.name }, style = DshType.mono11, color = c.labelSecondary)
+            }
+        }
+    }
+    val configIds = builtins.entries.filter { it.module == module }.map { it.entryId }
+    if (configIds.isNotEmpty()) {
+        SettingsGroupTitle(stringResource(R.string.ext_builtin_settings))
+        configIds.forEach { ConfigForm(vm, it) }
     }
 }
 

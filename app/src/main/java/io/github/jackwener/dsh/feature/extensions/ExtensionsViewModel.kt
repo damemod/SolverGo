@@ -12,6 +12,7 @@ import io.github.jackwener.dsh.core.engine.EngineManager
 import io.github.jackwener.dsh.core.engine.EngineState
 import io.github.jackwener.dsh.core.extensions.ChangeView
 import io.github.jackwener.dsh.core.extensions.BuiltinConfigList
+import io.github.jackwener.dsh.core.extensions.InventorySnapshot
 import io.github.jackwener.dsh.core.extensions.DetailResult
 import io.github.jackwener.dsh.core.extensions.ExtException
 import io.github.jackwener.dsh.core.extensions.ExtensionsRepository
@@ -112,6 +113,15 @@ class ExtensionsViewModel @Inject constructor(
     val builtins = MutableStateFlow<BuiltinConfigList>(BuiltinConfigList())
     fun loadBuiltins() = viewModelScope.launch {
         builtins.value = runCatching { client.builtinConfigList() }.getOrDefault(BuiltinConfigList())
+    }
+
+    /** Upstream Loader inventory + command/tool ownership, bridged over the SDK channel. */
+    val inventory = MutableStateFlow<InventorySnapshot?>(null)
+    val inventoryError = MutableStateFlow<String?>(null)
+    fun loadInventory() = viewModelScope.launch {
+        runCatching { client.inventory() }
+            .onSuccess { inventory.value = it; inventoryError.value = null }
+            .onFailure { inventoryError.value = it.message }
     }
 
     val log = MutableStateFlow<LogResult?>(null)

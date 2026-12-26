@@ -338,7 +338,7 @@ export function checkCommand(text, options = {}) {
 }
 
 function checkText(text, ctx, depth) {
-  if (depth > MAX_DEPTH) return undefined
+  if (depth > MAX_DEPTH) return verdict('nested-depth', `nests shell commands deeper than the inspectable limit of ${MAX_DEPTH}`, text)
   // Whole-text patterns that span pipes.
   const compact = text.replace(/\\\n/g, ' ')
   if (/(^|[\s;&|(])([A-Za-z_:.][\w:.]*)\s*\(\)\s*\{[^}]*\2\s*\|\s*\2\s*&/.test(compact) || /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(compact)) {
@@ -349,6 +349,10 @@ function checkText(text, ctx, depth) {
   }
   if (FETCHERS.test(compact) && SHELL_SINK.test(compact.slice(compact.search(FETCHERS)))) {
     return verdict('remote-payload', 'pipes downloaded content straight into a shell', compact)
+  }
+  const sink = SHELL_SINK.exec(compact)
+  if (sink && /\b(?:screencap|screenrecord|uiautomator|monkey)\b|\binput\s+(?:-[A-Za-z]+\s+(?:\S+\s+)?)*(?:tap|swipe|text|keyevent|keycombination|motionevent|draganddrop|roll|touchscreen)\b/.test(compact.slice(0, sink.index))) {
+    return verdict('screen-shell', 'pipes a screen command into a shell, bypassing the screen privacy and untrusted-result guards; use screen_* or adb_op UI_DUMP/SCREENCAP/INPUT_* instead', compact)
   }
   const { commands, nested } = splitCommands(compact)
   for (const inner of nested) {
@@ -432,10 +436,18 @@ const READ_ONLY = new Map(Object.entries({
   // Only -s/--set changes anything (`date -d tomorrow +%A`, `TZ=… date` are reads).
   date: lacks('-s', '--set', /^-[A-Za-z]*s/),
   find: lacks('-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'),
-  dumpsys: args => !args.some(w => /^(set|reset|unplug|enable|disable|clear|--reset|-c)$/.test(w)),
-  settings: args => ['get', 'list'].includes(firstWord(args.filter((w, i) => args[i - 1] !== '--user'))),
+  // Screen/UI/identity dumps can expose what is on screen or personal data; require approval.
+  dumpsys: args => !args.some(w => /^(set|reset|unplug|enable|disable|clear|--reset|-c)$/.test(w)) &&
+    !args.some(w => /^(window|activity|display|input|SurfaceFlinger|accessibility|notification|account|media_projection|telephony|keyguard)$/i.test(w)),
+  settings: args => {
+    const op = firstWord(args.filter((w, i) => args[i - 1] !== '--user'))
+    if (!['get', 'list'].includes(op)) return false
+    const pos = positional(args.filter((w, i) => args[i - 1] !== '--user')).slice(1)
+    if (op === 'list' && pos.some(w => /^(secure|global)$/.test(w))) return false
+    const sensitive = /^(enabled_accessibility_services|accessibility_enabled|android_id|adb_enabled|development_settings_enabled|lockscreen|screen_lock|password|pin|credential|bluetooth_address|input_method|user_)/i
+    return !pos.some(w => sensitive.test(w))
+  },
   pm: args => /^(list|path|dump|has-feature|resolve-activity|query-activities|query-services|query-receivers)$/.test(firstWord(args) ?? ''),
-  logcat: args => args.some(w => /^-[A-Za-z]*d/.test(w)) && !args.some(w => /^-[A-Za-z]*[cfG]/.test(w) || w === '--clear' || w.startsWith('--file')),
   ifconfig: args => args.length === 0,
 }))
 // `cmd <service> …` → the equivalent standalone tool.

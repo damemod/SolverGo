@@ -236,6 +236,12 @@ class TriggerHub @Inject constructor(
         val now = System.currentTimeMillis()
         if (s.dailyLimit > 0 && rules.runsSince(e.id, now - 86_400_000L) >= s.dailyLimit) return
         rules.get(e.id)?.let { rules.upsert(it.copy(lastFiredAt = now)) }
+        if (settings.current().shadowMode) {
+            rules.insertRun(RuleRunEntity(ruleId = e.id, firedAt = now, sessionId = null, outcome = "shadow"))
+            Notifications.post(context, Notifications.CHANNEL_TASKS, e.id.toInt() + 1000,
+                context.getString(R.string.notif_rule_ran, s.name), context.getString(R.string.rule_shadow_note), null)
+            return
+        }
         val sessionId = "$AUTO_SESSION_PREFIX${e.id}_${UUID.randomUUID()}"
         Log.i(TAG, "rule ${e.id} '${s.name}' fired by $events")
         val outcome = try {

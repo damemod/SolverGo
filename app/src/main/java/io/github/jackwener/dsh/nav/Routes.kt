@@ -35,8 +35,12 @@ sealed interface Route
 @Serializable data object PlatformWebRoute : Route
 
 @Serializable data object AutomationRoute : Route
+/** 使用总览: activity, usage, rules and the global audit trail in one place. */
+@Serializable data object OverviewRoute : Route
 /** A rule; id as a string (AutomationViewModel reads it from the SavedStateHandle). */
 @Serializable data class RuleRoute(val id: String) : Route
+/** Manual rule editor; id for editing an existing rule, template for starting from a preset. */
+@Serializable data class RuleEditorRoute(val id: String? = null, val template: String? = null) : Route
 
 /** The settings graph: its entry scopes the ViewModels the settings pages share. */
 @Serializable data object SettingsGraph
@@ -61,6 +65,8 @@ sealed interface Route
 @Serializable data object IndexesRoute : Route
 /** 扩展 → 内置插件（引擎随附能力与其应用侧设置入口）. */
 @Serializable data object BuiltinPluginsRoute : Route
+/** 扩展 → one built-in plugin's own page (status, tools/commands, settings). */
+@Serializable data class BuiltinPluginRoute(val module: String) : Route
 /** 扩展 → MCP editor: a server ([id]) or a new one (remote, or npm with [npm]). */
 @Serializable data class McpRoute(val id: String? = null, val npm: Boolean = false) : Route
 /** A plugin's panel page (#103), from the drawer, a plugin's detail page or another panel's link. */
@@ -71,6 +77,18 @@ sealed interface Route
 @Serializable data class AppNotesGroupRoute(val pkg: String) : Route
 /** 分应用隐私 → one app's policy. */
 @Serializable data class AppPrivacyDetailRoute(val pkg: String) : Route
+/** 关于 → 自检与诊断（权限状态、引擎自检、诊断与常驻，独立子页）. */
+@Serializable data object DiagnosticsRoute : Route
+/** 手机操控 → Shizuku 通道配置. */
+@Serializable data object ShellGuideRoute : Route
+/** 手机操控 → 自连 ADB 通道配置. */
+@Serializable data object LocalAdbRoute : Route
+/** 手机操控 → 后台屏配置. */
+@Serializable data object AgentScreenRoute : Route
+/** 手机权限 → 已授予权限清单. */
+@Serializable data object GrantedPermissionsRoute : Route
+/** 手机权限 → 存储访问（SAF 目录授权）. */
+@Serializable data object StorageAccessRoute : Route
 
 /** 设置 at [section] (a SettingsSection name; blank / unknown = the index). */
 fun settingsRoute(section: String?): Route = SettingsSection.of(section)?.let { SectionRoute(it) } ?: SettingsRoute

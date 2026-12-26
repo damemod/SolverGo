@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -50,6 +51,8 @@ import io.github.jackwener.dsh.core.designsystem.ShimmerText
 import io.github.jackwener.dsh.core.designsystem.Spinner
 import io.github.jackwener.dsh.core.designsystem.StateDot
 import io.github.jackwener.dsh.core.designsystem.DotKind
+import io.github.jackwener.dsh.core.designsystem.Tag
+import io.github.jackwener.dsh.core.designsystem.Tone
 import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.designsystem.Chevron
 import io.github.jackwener.dsh.core.session.Block
@@ -235,7 +238,13 @@ private fun ToolBody(t: Block.Tool, kind: BodyKind) {
         BodyKind.Question -> InOutCard(listOf(stringResource(R.string.col_in_short) to prettyJson(t.arguments), stringResource(R.string.col_out_short) to out))
         BodyKind.InOut -> InOutCard(listOf(stringResource(R.string.col_in_short) to prettyJson(t.arguments), stringResource(R.string.col_out_short) to out))
     }
-    if (t.state == ToolState.Error && kind != BodyKind.InOut && out.isBlank()) Text(t.error ?: "", style = DshType.xs13, color = c.error)
+    if (t.state == ToolState.Error && kind != BodyKind.InOut && out.isBlank()) {
+        Text(t.error ?: "", style = DshType.xs13, color = c.error)
+        ErrorGuidance.hintOf(t.error)?.let { hint ->
+            Spacer(Modifier.height(4.dp))
+            Text(stringResource(hint), style = DshType.xs13, color = c.labelSecondary)
+        }
+    }
 }
 
 private fun numbered(text: String, window: Int): String {
@@ -287,13 +296,23 @@ fun StepGroup(key: String, blocks: List<Block>, live: Boolean, sessionId: String
     val isLive = groupLive && live
     val expanded = if (isLive) !liveFolded else open
     val first = remember(tools.first().name) { ToolPresentation.info(tools.first().name) }
+    val progress = BatchProgress.of(tools)
     Column {
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).pressable({ if (isLive) liveFolded = !liveFolded else open = !open }, Radius.sm).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
                 if (expanded) Chevron(open = false) else DIcon(first.icon, size = 14.dp, tint = c.labelTertiary)
             }
             Spacer(Modifier.width(6.dp))
-            ShimmerText(ToolPresentation.groupTitle(context, tools, groupLive && live), DshType.row13.copy(fontSize = DshType.s14.fontSize), c.labelTertiary, groupLive && live)
+            ShimmerText(ToolPresentation.groupTitle(context, tools, groupLive && live), DshType.row13.copy(fontSize = DshType.s14.fontSize), c.labelTertiary, groupLive && live,
+                modifier = Modifier.weight(1f))
+            if (progress.total > 1) {
+                Tag(stringResource(R.string.batch_progress_n, progress.settled, progress.total),
+                    if (progress.complete) Tone.Success else Tone.Neutral)
+                if (progress.alerts > 0) {
+                    Spacer(Modifier.width(4.dp))
+                    Tag(stringResource(R.string.process_alerts_n, progress.alerts), Tone.Error)
+                }
+            }
         }
         ExpandBody(expanded) {
             // No inner scroller: the chat list scrolls, so the newest (live) step stays in view while following.
@@ -339,11 +358,14 @@ fun NoticeRow(b: Block.Notice) {
         b.kind == MODEL_SWITCH -> stringResource(R.string.model_switched_notice, b.text)
         b.kind == WORKDIR_CHANGE -> stringResource(R.string.workdir_changed_notice, io.github.jackwener.dsh.core.platform.Workspace.displayPath(
             io.github.jackwener.dsh.core.platform.Workspace.home(LocalContext.current).path, b.text))
+        b.kind == io.github.jackwener.dsh.core.session.STEERED_DRAFT -> "… " + b.text
         !b.resumed -> b.text
         else -> stringResource(if (b.kind == NETWORK_WAIT) R.string.network_resumed else R.string.engine_resumed)
     }
     // History, not a warning: a continuation that started, a model or working-directory switch.
-    val quiet = b.resumed || b.kind == MODEL_SWITCH || b.kind == WORKDIR_CHANGE
+    val quiet = b.resumed || b.kind == MODEL_SWITCH || b.kind == WORKDIR_CHANGE ||
+        b.kind == io.github.jackwener.dsh.core.session.STEERED_DRAFT ||
+        b.kind == io.github.jackwener.dsh.core.session.PLAN_EXECUTED
     Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(6.dp).clip(CircleShape).background(if (quiet) c.labelTertiary else c.warn))
         Spacer(Modifier.width(8.dp))

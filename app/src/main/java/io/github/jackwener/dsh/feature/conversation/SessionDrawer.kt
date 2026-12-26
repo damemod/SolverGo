@@ -73,6 +73,7 @@ fun SessionDrawer(
     /** Opens the session; [seq] is the matching event to jump to when a search hit was tapped. */
     onOpen: (String, Long?) -> Unit,
     onAutomation: () -> Unit,
+    onOverview: () -> Unit = {},
     /** Plugin panels offered here (#103, entry `sidebar`), opened with [onPanel]. */
     panels: List<PanelPage> = emptyList(),
     onPanel: (String) -> Unit = {},
@@ -120,6 +121,7 @@ fun SessionDrawer(
             Box(Modifier.weight(1f)) { workspace() }
         }
         PanelEntry(R.drawable.dsw_cordis_plugin_outline, stringResource(R.string.drawer_plugins)) { onSettings("Extensions") }
+        PanelEntry(R.drawable.dsw_folder_open_outline, stringResource(R.string.overview_title), onOverview)
         PanelEntry(R.drawable.dsw_clock_outline, stringResource(R.string.automation), onAutomation)
         PanelEntry(R.drawable.dsw_perm_workspace_write, stringResource(R.string.drawer_permissions)) { onSettings("Phone") }
         // Global privacy settings belong in the drawer; per-session approval records, grants and the
@@ -153,13 +155,18 @@ fun SessionDrawer(
         var archived by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(archived) { if (archived != null) { delay(5000); archived = null } }
         val archive: (String, Boolean) -> Unit = { id, on -> onArchive(id, on); archived = if (on) id else null }
+        val branched = remember(shown) { branchOrder(shown) }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (shown.isEmpty()) item { EmptyNote(stringResource(if (query.isBlank()) R.string.no_sessions else R.string.no_matching_sessions)) }
-            items(shown, key = { it.id }) { s ->
+            items(branched, key = { (s, _) -> s.id }) { (s, depth) ->
                 val hits = searchHits?.get(s.id)
-                SessionRow(s, status[s.id] ?: RowStatus.Idle, s.id == currentId, now,
-                    { onOpen(s.id, hits?.firstOrNull()?.seq) }, onRename, onPin, onMute, archive, onDelete,
-                    snippet = hits?.firstOrNull()?.snippet?.takeIf { query.isNotBlank() && !s.title.contains(query, ignoreCase = true) })
+                Row(Modifier.padding(start = (depth * 12).dp)) {
+                    if (depth > 0) Text("↳ ${io.github.jackwener.dsh.core.session.ForkKind.of(s.forkKind)?.id ?: "fork"}",
+                        style = DshType.xs13, color = c.labelCaption, modifier = Modifier.padding(end = 2.dp, top = 10.dp))
+                    SessionRow(s, status[s.id] ?: RowStatus.Idle, s.id == currentId, now,
+                        { onOpen(s.id, hits?.firstOrNull()?.seq) }, onRename, onPin, onMute, archive, onDelete,
+                        snippet = hits?.firstOrNull()?.snippet?.takeIf { query.isNotBlank() && !s.title.contains(query, ignoreCase = true) })
+                }
             }
         }
         archived?.let { id ->
@@ -259,4 +266,19 @@ private fun SessionRow(
         DButton(stringResource(R.string.cancel), { deleting = false }, variant = BtnVariant.Outline)
         DButton(stringResource(R.string.delete), { deleting = false; onDelete(s.id) }, variant = BtnVariant.Danger)
     }) { Text(stringResource(R.string.delete_session_body), style = DshType.s14, color = c.labelSecondary) }
+}
+
+/** Order sessions as a fork tree: branches appear right under the session they were made from. */
+internal fun branchOrder(rows: List<io.github.jackwener.dsh.core.data.SessionEntity>): List<Pair<io.github.jackwener.dsh.core.data.SessionEntity, Int>> {
+    val byId = rows.associateBy { it.id }
+    val children = rows.filter { it.forkOf != null && byId.containsKey(it.forkOf) }.groupBy { it.forkOf!! }
+    val out = ArrayList<Pair<io.github.jackwener.dsh.core.data.SessionEntity, Int>>(rows.size)
+    val seen = HashSet<String>()
+    fun visit(row: io.github.jackwener.dsh.core.data.SessionEntity, depth: Int) {
+        if (!seen.add(row.id)) return
+        out += row to depth
+        children[row.id].orEmpty().forEach { visit(it, minOf(depth + 1, 2)) }
+    }
+    rows.forEach { if (it.forkOf == null || !byId.containsKey(it.forkOf)) visit(it, 0) }
+    return out
 }

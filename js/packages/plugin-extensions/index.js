@@ -538,20 +538,27 @@ export function apply(ctx) {
 
   const methods = new Map(Object.entries({
     'android/ext/list': () => list(),
-    // Built-in plugin config discovery: the same config/get|set channel serves them, using the
-    // cordis entry id. Third-party bundle rows are excluded (already shown in their plugin detail).
-    'android/ext/builtin-config/list': async () => {
-      const thirdParty = new Set((await list()).plugins.flatMap(p => p.rows.map(r => r.id)))
-      const out = []
-      for (const entry of entries()) {
-        const id = await entryIdOf(entry)
-        const rowId = entry.options?.id
-        if (!id || thirdParty.has(rowId) || thirdParty.has(id)) continue
-        const configurable = entry.fiber?.runtime?.Config !== undefined || hasPlainConfig(entry.options?.config)
-        if (!configurable) continue
-        out.push({ entryId: id, rowId, module: entry.options?.name ?? entry.id, configurable })
-      }
-      return { entries: out.sort((a, b) => a.module.localeCompare(b.module) || a.entryId.localeCompare(b.entryId)) }
+    // Thin SDK bridge over upstream services: pluginInventory/list (every Loader entry,
+    // including built-ins we do not own) plus upstream command/tool ownership for feature entries.
+    'android/ext/inventory': async () => {
+      const snapshot = await ctx.get('pluginInventory')?.list() ?? { entries: [] }
+      const commands = []
+      const tools = []
+      try {
+        const reg = ctx.get('commands')
+        for (const c of reg?.list?.(undefined) ?? []) {
+          const owner = reg.ownerOf?.(c.name)?.rowId
+          if (owner) commands.push({ name: c.name, description: c.description, owner })
+        }
+      } catch {}
+      try {
+        const t = ctx.get('tools')
+        for (const tool of t?.getAll?.() ?? []) {
+          const owner = t.ownerOf?.(tool.name)?.rowId
+          if (owner) tools.push({ name: tool.name, owner })
+        }
+      } catch {}
+      return { ...snapshot, commands, tools }
     },
     'android/ext/resolve': async params => {
       const r = await resolveInput(need(params, 'input'))

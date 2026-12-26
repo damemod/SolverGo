@@ -77,6 +77,7 @@ import io.github.jackwener.dsh.core.model.RuleAction
 import io.github.jackwener.dsh.core.model.RuleSpec
 import io.github.jackwener.dsh.core.model.Trigger
 import io.github.jackwener.dsh.core.trigger.TriggerHub
+import io.github.jackwener.dsh.core.trigger.RuleSpecException
 import io.github.jackwener.dsh.feature.settings.isZh
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -89,9 +90,16 @@ import javax.inject.Inject
 data class RuleRow(val entity: RuleEntity, val spec: RuleSpec?)
 
 @HiltViewModel
-class AutomationViewModel @Inject constructor(private val hub: TriggerHub, private val dao: RuleDao, saved: SavedStateHandle) : ViewModel() {
+class AutomationViewModel @Inject constructor(
+    private val hub: TriggerHub,
+    private val dao: RuleDao,
+    private val settings: io.github.jackwener.dsh.core.data.SettingsRepository,
+    saved: SavedStateHandle,
+) : ViewModel() {
     val rules = dao.observe().map { list -> list.map { RuleRow(it, hub.decode(it)) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val shadowMode = settings.settings.map { it.shadowMode }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    fun setShadowMode(on: Boolean) = viewModelScope.launch { settings.setShadowMode(on) }
     private val ruleId: Long? = saved.get<String>("id")?.toLongOrNull()
     val rule = (ruleId?.let { id -> dao.observeOne(id).map { e -> e?.let { RuleRow(it, hub.decode(it)) } } } ?: emptyFlow())
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -100,7 +108,27 @@ class AutomationViewModel @Inject constructor(private val hub: TriggerHub, priva
     fun delete(id: Long) = viewModelScope.launch { hub.delete(id) }
     /** Saves an edited spec (the editor only offers values validation accepts). */
     fun save(id: Long, spec: RuleSpec) = viewModelScope.launch { runCatching { hub.update(id, spec, null) } }
+    fun create(spec: RuleSpec) = viewModelScope.launch { runCatching { hub.create(spec) } }
+    /** Pure validation + prerequisite/caveat preview: no rule is stored and no tool runs. */
+    fun validate(spec: RuleSpec): Result<RuleSpec> = runCatching { hub.validate(spec) }
+    fun preview(spec: RuleSpec): RulePreview {
+        val valid = validate(spec)
+        val validated = valid.getOrNull()
+        return RulePreview(
+            problems = valid.exceptionOrNull()?.let { (it as? RuleSpecException)?.problems } ?: emptyList(),
+            spec = validated,
+            missing = validated?.let { hub.missingPrerequisites(it) } ?: emptyList(),
+            caveats = validated?.let { hub.caveats(it) } ?: emptyList(),
+        )
+    }
 }
+
+data class RulePreview(
+    val problems: List<String>,
+    val spec: RuleSpec?,
+    val missing: List<String>,
+    val caveats: List<String>,
+)
 
 private enum class RuleFilter { All, On, Off }
 
@@ -109,7 +137,13 @@ private enum class RuleFilter { All, On, Off }
  * rows with an enable switch and last trigger. Rules are created by talking to the agent.
  */
 @Composable
-fun AutomationScreen(onBack: () -> Unit, onNew: (String) -> Unit, onOpenRule: (Long) -> Unit, vm: AutomationViewModel = hiltViewModel()) {
+fun AutomationScreen(
+    onBack: () -> Unit,
+    onNew: (String) -> Unit,
+    onNewManual: () -> Unit,
+    onOpenRule: (Long) -> Unit,
+    vm: AutomationViewModel = hiltViewModel(),
+) {
     val c = Dsh.colors
     val zh = isZh()
     val context = LocalContext.current
@@ -121,7 +155,8 @@ fun AutomationScreen(onBack: () -> Unit, onNew: (String) -> Unit, onOpenRule: (L
     }.filter { r -> query.isBlank() || (r.spec?.name ?: "").contains(query, true) || (r.spec?.let { describeTrigger(it.trigger, zh) } ?: "").contains(query, true) }
     Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding().imePadding()) {
         DTopBar(stringResource(R.string.automation), onBack) {
-            DButton(stringResource(R.string.new_), { onNew(context.getString(R.string.new_rule_prefill)) }, size = BtnSize.Sm, icon = R.drawable.dsw_plus_outline, modifier = Modifier.padding(end = 8.dp))
+            DButton(stringResource(R.string.rule_via_ai), { onNew(context.getString(R.string.new_rule_prefill)) }, size = BtnSize.Sm, variant = BtnVariant.Outline, modifier = Modifier.padding(end = 6.dp))
+            DButton(stringResource(R.string.new_), onNewManual, size = BtnSize.Sm, icon = R.drawable.dsw_plus_outline, modifier = Modifier.padding(end = 8.dp))
         }
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             DInput(query, { query = it }, placeholder = stringResource(R.string.search_rules), minHeight = 36.dp)
@@ -130,6 +165,10 @@ fun AutomationScreen(onBack: () -> Unit, onNew: (String) -> Unit, onOpenRule: (L
                 FilterPill(stringResource(R.string.filter_on), filter == RuleFilter.On) { filter = RuleFilter.On }
                 FilterPill(stringResource(R.string.filter_off), filter == RuleFilter.Off) { filter = RuleFilter.Off }
             }
+            val shadow by vm.shadowMode.collectAsStateWithLifecycle()
+            SettingsRow(stringResource(R.string.rule_shadow_mode), stringResource(R.string.rule_shadow_desc),
+                divider = false, onClick = { vm.setShadowMode(!shadow) },
+                trailing = { DSwitch(shadow, { vm.setShadowMode(it) }) })
         }
         if (rules.isEmpty()) Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Whale(width = 40.dp, tint = c.labelCaption)
@@ -138,7 +177,10 @@ fun AutomationScreen(onBack: () -> Unit, onNew: (String) -> Unit, onOpenRule: (L
             Spacer(Modifier.height(6.dp))
             Text(stringResource(R.string.rules_empty_body), style = DshType.xs13, color = c.labelTertiary)
             Spacer(Modifier.height(16.dp))
-            DButton(stringResource(R.string.new_rule_via_chat), { onNew(context.getString(R.string.new_rule_prefill)) }, variant = BtnVariant.Outline)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DButton(stringResource(R.string.rule_new_title), onNewManual, variant = BtnVariant.Outline)
+                DButton(stringResource(R.string.rule_via_ai), { onNew(context.getString(R.string.new_rule_prefill)) })
+            }
         } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (shown.isEmpty()) item { EmptyNote(stringResource(R.string.no_matching_rules)) }
             items(shown, key = { it.entity.id }) { r -> RuleCard(r, zh, { onOpenRule(r.entity.id) }) { vm.toggle(r.entity.id, it) } }
@@ -172,7 +214,7 @@ private fun RuleCard(r: RuleRow, zh: Boolean, onClick: () -> Unit, onToggle: (Bo
 
 /** Rule detail: trigger, conditions, action, whitelisted tools, recent runs (open their sessions), delete. */
 @Composable
-fun RuleDetailScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit, vm: AutomationViewModel = hiltViewModel()) {
+fun RuleDetailScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit, onEdit: (Long) -> Unit, vm: AutomationViewModel = hiltViewModel()) {
     val c = Dsh.colors
     val zh = isZh()
     val context = LocalContext.current
@@ -181,7 +223,14 @@ fun RuleDetailScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit, vm: Au
     var deleting by remember { mutableStateOf(false) }
     val r = row
     Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding()) {
-        DTopBar(r?.spec?.name ?: stringResource(R.string.automation), onBack) { r?.let { DSwitch(it.entity.enabled, { on -> vm.toggle(it.entity.id, on) }) }; Spacer(Modifier.width(8.dp)) }
+        DTopBar(r?.spec?.name ?: stringResource(R.string.automation), onBack) {
+            r?.let {
+                DButton(stringResource(R.string.edit), { onEdit(it.entity.id) }, size = BtnSize.Sm, variant = BtnVariant.Outline)
+                Spacer(Modifier.width(8.dp))
+                DSwitch(it.entity.enabled, { on -> vm.toggle(it.entity.id, on) })
+            }
+            Spacer(Modifier.width(8.dp))
+        }
         if (r == null) return@Column
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding()) {
             val s = r.spec
@@ -240,7 +289,7 @@ private class LimitEdit(val title: Int, val hint: Int, val value: Int, val range
 
 /** 运行频率: the interval of an "every N minutes" rule, the cooldown (event rules) and the daily limit (#93). */
 @Composable
-private fun RuleLimits(s: RuleSpec, onSave: (RuleSpec) -> Unit) {
+fun RuleLimits(s: RuleSpec, onSave: (RuleSpec) -> Unit) {
     val c = Dsh.colors
     var editing by remember { mutableStateOf<LimitEdit?>(null) }
     val t = s.trigger

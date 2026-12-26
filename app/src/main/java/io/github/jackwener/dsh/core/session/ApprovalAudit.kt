@@ -62,6 +62,8 @@ object ApprovalAudit {
     const val SOURCE_ENGINE = "engine"
     const val SOURCE_RULE_AGENT = "rule-agent"
     const val SOURCE_RULE_STEPS = "rule-steps"
+    /** App-initiated user-selected action (F-19 plan table): the user's checklist is the consent. */
+    const val SOURCE_APP = "app"
 
     /**
      * 构造一条账本记录的数据体。
@@ -79,7 +81,7 @@ object ApprovalAudit {
      * @param argsDigest 引擎审批请求携带的参数摘要（仅摘要，不记参数原文）；缺省时省略
      * @param displayedIntentDigest 审批卡实际展示的语义投影摘要（C5 双绑定）；缺省时省略
      * @param bindingMethod 双绑定的生成方式（如 intent-projection+argsDigest）；缺省时省略
-     * @param finalitySink 判定时工具描述符的 finality_sink 快照；缺省时省略
+     * @param finalitySink 判定时生效的 finality_sink 值（已扣除 unrestricted）；缺省时省略
      * @param channel 执行通道（app/screen/shell/file/browser/network/rule）；缺省时省略
      * @param effectCode 执行点效果验证码（preflight_failed / premise_changed / effect_unverified /
      *                   setting_ignored_by_rom）；缺省时省略

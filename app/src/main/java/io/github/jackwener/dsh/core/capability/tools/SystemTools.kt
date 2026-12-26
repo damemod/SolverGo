@@ -173,6 +173,8 @@ class SystemTools @Inject constructor(
                 "No shell channel is ready for adb_op ${op.name} (${deviceShell.reason()}). Set up Shizuku/ADB or switch the control channel; nothing was done.")
         screenAccess.hideSelf()
         val fg = screenAccess.foreground(Display.DEFAULT_DISPLAY)
+        val cap = if (op == CommandCatalog.Op.UI_DUMP) null
+            else screenAccess.capture(ScreenTarget(Display.DEFAULT_DISPLAY, false))
         if (ScreenFocus.check(fg, null, context.packageName) == ScreenFocus.Verdict.SELF_WINDOW)
             return ToolResult.error("self_window",
                 "DSH's own approval or quick panel is still in front of the target app, so adb_op ${op.name} did nothing. Close it or wait a moment, then retry.")
@@ -190,16 +192,11 @@ class SystemTools @Inject constructor(
                 return redact(ToolResult.text(dumpText(snap, 12_000)))
             }
             CommandCatalog.Op.SCREENCAP -> {
-                val cap = screenAccess.capture(ScreenTarget(Display.DEFAULT_DISPLAY, false))
-                val bmp = cap.bitmap ?: return ToolResult.error("channel_unavailable",
+                val bmp = cap?.bitmap ?: return ToolResult.error("channel_unavailable",
                     "The screenshot could not be captured on the selected channel (${screenAccess.lastError ?: "no image"}); nothing was done.")
-                val interactive = context.getSystemService(android.os.PowerManager::class.java).isInteractive
-                if (android.os.Build.VERSION.SDK_INT < 34 && interactive && ScreenAccess.isBlank(bmp))
-                    return ToolResult.error("screen_protected",
-                        "The page blocks screenshots (payment/password/secure page); use screen_capture or hand_to_user instead of reading a black frame.")
-                val safe = if (patterns.isEmpty()) bmp else ocr.redact(bmp, patterns)
+                val safe = ocr.redact(bmp, patterns)
                     ?: return ToolResult.error("screen_redaction_failed",
-                        "Screenshot text recognition failed, so the user's screen redaction rules could not be applied; nothing was captured.")
+                        "Screenshot privacy check could not be completed (text recognition failed or a protected field was detected); nothing was captured.")
                 val img = Images.encode(safe)
                 val k = safe.width.toFloat() / img.width
                 val caption = (if (img.width == safe.width) "image ${img.width}x${img.height} = screen pixels"
@@ -212,12 +209,21 @@ class SystemTools @Inject constructor(
                 val beforeOut = screenAccess.structure(Display.DEFAULT_DISPLAY, fresh = true)
                 val beforeDump = beforeOut.structure?.snap ?: return ToolResult.error("screen_unavailable",
                     "The screen hierarchy could not be read before the action (${beforeOut.error ?: screenAccess.lastError ?: "unknown error"}); nothing was done.")
+                if (ScreenFocus.check(beforeDump.packageName, fg, context.packageName) != ScreenFocus.Verdict.OK)
+                    return ToolResult.error("screen_changed",
+                        "The screen changed while reading it; call adb_op UI_DUMP / screen_read again before acting; nothing was done.")
+                if (cap?.bitmap != null && ScreenAccess.isBlank(cap.bitmap))
+                    return ToolResult.error("screen_protected",
+                        "The page blocks screenshots (payment/password/secure page); use hand_to_user instead of operating it blind.")
                 val r = deviceShell.execArgv(argv, timeoutS * 1000L)
                 if (r.code != 0) return ToolResult.error("failed",
                     "adb_op ${op.name} failed via ${r.via} (exit ${r.code}): ${r.output.trim().take(300)}")
                 delay(400)
                 val afterOut = screenAccess.structure(Display.DEFAULT_DISPLAY, fresh = true)
                 val afterDump = afterOut.structure?.snap
+                val afterFg = afterDump?.packageName ?: screenAccess.foreground(Display.DEFAULT_DISPLAY)
+                val afterPatterns = ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, afterFg)
+                fun redactAfter(result: ToolResult) = ScreenPrivacy.redactResult(result, afterPatterns)
                 val doneX = when (op) {
                     CommandCatalog.Op.INPUT_TAP -> "Tapped at ${params.int("x")},${params.int("y")}"
                     CommandCatalog.Op.INPUT_SWIPE -> "Swiped ${params.int("x1")},${params.int("y1")} → ${params.int("x2")},${params.int("y2")}"
@@ -237,7 +243,7 @@ class SystemTools @Inject constructor(
                     else -> ActionOutcome.Effective
                 }
                 val screenText = afterDump?.let { "\nScreen now — " + dumpText(it) }.orEmpty()
-                return redact(ToolResult.text("$doneX (structured adb_op, via ${r.via})\n$effect$screenText")
+                return redactAfter(ToolResult.text("$doneX (structured adb_op, via ${r.via})\n$effect$screenText")
                     .withOutcome(outcome, afterDump?.let { dumpFrame(it).fingerprint }))
             }
             else -> return ToolResult.error("invalid_args", "op ${op.name} is not a screen operation")

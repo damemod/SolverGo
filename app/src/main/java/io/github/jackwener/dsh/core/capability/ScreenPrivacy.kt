@@ -65,7 +65,7 @@ object ScreenPrivacy {
     }
 
     fun redact(text: String?, regexes: List<Regex>): String? {
-        val source = text ?: return null
+        val source = text?.let(ScreenMask::mask) ?: return null
         if (regexes.isEmpty()) return source
         var out: String = source
         for (r in regexes) out = r.replace(out, REDACTED)
@@ -74,7 +74,6 @@ object ScreenPrivacy {
 
     fun redactLines(lines: List<OcrLine>, raw: Collection<String>): List<OcrLine> {
         val regexes = compile(raw)
-        if (regexes.isEmpty()) return lines
         return lines.map { it.copy(text = redact(it.text, regexes) ?: it.text) }
     }
 
@@ -82,7 +81,6 @@ object ScreenPrivacy {
      *  tool itself redacts them (ScreenTools/ScreenContext do so for screenshots). */
     fun redactResult(r: ToolResult, raw: Collection<String>): ToolResult {
         val regexes = compile(raw)
-        if (regexes.isEmpty()) return r
         val content = r.content.map { c -> if (c is Content.Text) Content.Text(redact(c.text, regexes) ?: c.text) else c }
         return ToolResult(r.ok, content, r.errorCode, r.errorMessage?.let { redact(it, regexes) }, r.outcome, r.screen, r.card)
     }

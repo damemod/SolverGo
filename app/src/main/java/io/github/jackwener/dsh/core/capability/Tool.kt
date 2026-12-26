@@ -37,7 +37,7 @@ data class ToolDescriptor(
      */
     val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     /** Whether this capability can back a delegated session grant (free-form shell cannot). */
-    @SerialName("finality_sink") val finalitySink: Boolean = true,
+    @SerialName("finality_sink") val finalitySink: Boolean = false,
     /** Execution channel: app API/Intent, screen, shell, file, browser, network or rule. */
     val channel: ToolChannel = ToolChannel.APP,
     /**
@@ -45,7 +45,7 @@ data class ToolDescriptor(
      * [preflight]/[postflight] probes, or the tool's own structured readback such as screen locate).
      * False forces a per-call decision and is shown on the approval card as "cannot pre-verify".
      */
-    @SerialName("preflight_verifiable") val preflightVerifiable: Boolean = true,
+    @SerialName("preflight_verifiable") val preflightVerifiable: Boolean = false,
     /** Declarative read probes run before the tool body; a failure stops the call. */
     val preflight: List<ReadQuery> = emptyList(),
     /** Declarative read probe run after a successful tool body; a mismatch is recorded, never auto-retried. */

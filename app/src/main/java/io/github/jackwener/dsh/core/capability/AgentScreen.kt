@@ -409,9 +409,14 @@ class AgentScreen @Inject constructor(
     suspend fun frame(displayId: Int, maxWidth: Int = 0): ByteArray? =
         runCatching { withContext(Dispatchers.IO) { shizuku.service().captureDisplay(displayId, maxWidth) } }.getOrNull()
 
-    /** An app window is there but two frames 300 ms apart are all black: a protected (FLAG_SECURE) page. */
+    /**
+     * An app window is there but two frames 300 ms apart are all black: a protected (FLAG_SECURE)
+     * page. Works without the accessibility service by using the shell task list for window presence.
+     */
     suspend fun showsProtected(displayId: Int): Boolean {
-        if (runCatching { DshAccessibilityService.instance?.snapshot(displayId)?.packageName }.getOrNull() == null) return false
+        val hasWindow = runCatching { DshAccessibilityService.instance?.snapshot(displayId)?.packageName }.getOrNull() != null ||
+            tasks().any { it.displayId == displayId && it.packageName.isNotBlank() }
+        if (!hasWindow) return false
         suspend fun blank() = runCatching { withContext(Dispatchers.IO) { shizuku.service().frameBlank(displayId) } }.getOrDefault(-1) == 1
         if (!blank()) return false
         delay(300)

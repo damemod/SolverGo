@@ -244,6 +244,8 @@ data class ComposerActions(
     /** #15: toggle automatic translation of expanded thinking. */
     val autoTranslate: Boolean = false,
     val onAutoTranslate: (() -> Unit)? = null,
+    /** F-02: let the user pick read-only device facts to attach (local conversations only). */
+    val onStatusBundle: (() -> Unit)? = null,
 )
 
 /**
@@ -498,6 +500,11 @@ fun Composer(
                         PlusTile(R.drawable.dsw_fullscreen_outline, stringResource(R.string.menu_image), Modifier.weight(1f)) { plusOpen = false; launchImages() }
                         PlusTile(R.drawable.dsw_camera_outline, stringResource(R.string.menu_camera), Modifier.weight(1f)) { plusOpen = false; launchCamera() }
                         if (remoteLabel == null) PlusTile(R.drawable.dsw_paperclip_outline, stringResource(R.string.menu_file), Modifier.weight(1f)) { plusOpen = false; launchFile() }
+                    }
+                    val onStatus = actions.onStatusBundle
+                    if (remoteLabel == null && onStatus != null) {
+                        MenuDivider()
+                        MenuItem(stringResource(R.string.status_bundle_title), { plusOpen = false; onStatus() }, R.drawable.dsw_gauge_outline)
                     }
                     if (actions.onUsage != null || actions.onAutoTranslate != null) {
                         MenuDivider()

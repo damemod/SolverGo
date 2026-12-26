@@ -73,7 +73,13 @@ import io.github.jackwener.dsh.feature.trajectory.TrajectoryView
  * 对话 / 轨迹 toggle for the same session.
  */
 @Composable
-fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: () -> Unit, onPanel: (String) -> Unit = {}) {
+fun HomeScreen(
+    vm: HomeViewModel,
+    onSettings: (String?) -> Unit,
+    onAutomation: () -> Unit,
+    onOverview: () -> Unit = {},
+    onPanel: (String) -> Unit = {},
+) {
     var drawerStop by remember { mutableStateOf(DrawerStop.Closed) }
     val closeDrawer = { drawerStop = DrawerStop.Closed }
     val sessions by vm.sessions.collectAsStateWithLifecycle()
@@ -116,6 +122,7 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
                 onNew = { vm.newSession(null); onClose() },
                 onOpen = { id, seq -> if (seq != null) vm.openHit(id, seq) else vm.open(id); onClose() },
                 onAutomation = { onClose(); onAutomation() },
+                onOverview = { onClose(); onOverview() },
                 panels = vm.panelPages.collectAsStateWithLifecycle().value,
                 onPanel = { id -> onClose(); onPanel(id) },
                 onSettings = { section -> onClose(); onSettings(section) },
@@ -139,6 +146,7 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
                 onNew = { vm.newSession(null); closeDrawer() },
                 onSessions = onExpand,
                 onAutomation = { closeDrawer(); onAutomation() },
+                onOverview = { closeDrawer(); onOverview() },
                 onSettings = { closeDrawer(); onSettings("Phone") },
             )
         },
@@ -391,6 +399,24 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
     val home = remember { io.github.jackwener.dsh.core.platform.Workspace.home(context) }
     val toast = { res: Int -> android.widget.Toast.makeText(context, res, android.widget.Toast.LENGTH_LONG).show() }
     val pickFolder = rememberWorkingDirPicker(vm, workingDirectory, home, toast)
+    // F-02: read-only status facts are collected only when the user opens the picker.
+    var statusOpen by remember { mutableStateOf(false) }
+    var statusBundle by remember { mutableStateOf(StatusBundle()) }
+    var statusFields by remember { mutableStateOf(setOf(
+        StatusBundle.Field.TIME, StatusBundle.Field.FOREGROUND,
+        StatusBundle.Field.NETWORK, StatusBundle.Field.SAF_ROOTS,
+    )) }
+    if (statusOpen) LaunchedEffect(statusOpen) {
+        statusBundle = collectStatusBundle(context, vm.settings.value)
+    }
+    if (statusOpen) StatusPickerDialog(statusBundle, statusFields,
+        onToggle = { f -> statusFields = if (f in statusFields) statusFields - f else statusFields + f },
+        onDismiss = { statusOpen = false },
+        onAttach = {
+            val text = statusBundle.serialize(statusFields)
+            if (text.isNotEmpty()) composer.text = listOf(text, composer.text).filter { it.isNotBlank() }.joinToString("\n\n")
+            statusOpen = false
+        })
     val send = {
         val text = prepare(composer.outgoingText(context))
         val images = composer.images.map { it.mime to it.base64 }
@@ -458,6 +484,7 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             autoTranslate = settings.autoTranslateThinking,
             onAutoTranslate = { vm.setAutoTranslateThinking(!settings.autoTranslateThinking) },
                 onAutomation = onAutomation,
+                onStatusBundle = if (remote == null) ({ statusOpen = true }) else null,
                 // The folder picker browses this phone; a remote conversation starts in its host's directory (#51).
                 onWorkingDirectory = if (remote != null) null else pickFolder,
                 workingDirectory = workingDirectory?.takeIf { remote == null }?.let { io.github.jackwener.dsh.core.platform.Workspace.displayPath(home.path, it) },

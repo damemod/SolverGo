@@ -590,16 +590,23 @@ object TextSync {
 
 // ---- settings cards -----------------------------------------------------------------------------
 
-/** dsh settings card: R20, 0.5 dp border-l4, bg-layer-2; rows separated by hairlines. */
+/**
+ * dsh settings card: R20, bg-layer-2, rows separated by hairlines. Day/night differentiation comes
+ * from the active theme pack's [DshColors.isDark]: light cards get a soft lifted shadow and a
+ * quiet hairline (white-on-white surfaces need elevation), dark cards rely on surface luminance
+ * and drop the shadow (a shadow would be invisible and only muddy the border).
+ */
 @Composable
 fun SettingsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val c = Dsh.colors
-    Column(modifier.fillMaxWidth().clip(Radius.xl).background(c.bgLayer2).border(Hairline, c.borderL4, Radius.xl), content = content)
+    val elevation = if (c.isDark) Modifier else Modifier.shadow(2.dp, Radius.xl, ambientColor = Color(0x0A000000), spotColor = Color(0x14000000))
+    Column(elevation.then(modifier).fillMaxWidth().clip(Radius.xl).background(c.bgLayer2)
+        .border(Hairline, if (c.isDark) c.borderL2 else c.borderL3, Radius.xl), content = content)
 }
 
 @Composable
 fun SettingsGroupTitle(text: String) =
-    Text(text, Modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp), style = DshType.s14m, color = Dsh.colors.labelSecondary)
+    Text(text, Modifier.padding(start = 4.dp, top = 18.dp, bottom = 8.dp), style = DshType.s14m, color = Dsh.colors.labelSecondary)
 
 /**
  * One settings row. On narrow screens dsh stacks the label above the control; short trailing
@@ -619,7 +626,7 @@ fun SettingsRow(
     val c = Dsh.colors
     Column {
         if (divider) Box(Modifier.padding(start = 36.dp).fillMaxWidth().height(Hairline).background(c.borderL2))
-        val base = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 10.dp)
+        val base = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 12.dp)
         if (stacked) Column(base, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = DshType.s14, color = titleColor)

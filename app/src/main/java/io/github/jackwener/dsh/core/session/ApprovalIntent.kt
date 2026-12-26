@@ -77,7 +77,7 @@ object ApprovalIntent {
         fun add(key: FieldKey, value: String?) {
             if (value.isNullOrBlank()) return
             val clean = InvisibleText.strip(value)
-            if (clean.length > 160) truncated = true
+            if (clean != value || clean.length > 160) truncated = true
             f += Field(key, clean.cut())
         }
         fun addAll(vararg pairs: Pair<FieldKey, String?>) = pairs.forEach { (k, v) -> add(k, v) }
@@ -126,6 +126,7 @@ object ApprovalIntent {
                     CommandCatalog.Op.INPUT_KEY -> add(FieldKey.KEY, arg("key"))
                     else -> Unit
                 }
+                if (op?.screen == true) add(FieldKey.SCOPE, "screen")
                 val rest = args.entries.filter { it.key !in used }
                 limited(rest, 4)
                 rest.take(4).forEach { (k, v) ->
@@ -135,9 +136,18 @@ object ApprovalIntent {
             tool in setOf("bash", "pwsh", "shell", "adb_shell", "termux_run") -> {
                 val cmd = a.s("command")
                 add(FieldKey.COMMAND, cmd)
-                val first = cmd?.trim()?.lineSequence()?.firstOrNull()?.trim().orEmpty()
-                add(FieldKey.ACTION, first.substringBefore(' ').takeIf { it.isNotBlank() })
-                add(FieldKey.TARGET, first.substringAfter(' ', "").takeIf { it.isNotBlank() })
+                if (cmd != null && tool != "pwsh") {
+                    // Project the entire command, not its first line or first token: chained commands,
+                    // pipelines, redirects and `bash -c` payloads must all appear in the displayed
+                    // intent so a later edit cannot execute under the same consent digest.
+                    val p = ShellSemantic.project(cmd)
+                    add(FieldKey.ACTION, p.actions.joinToString(" → ").takeIf { it.isNotBlank() })
+                    p.targets.take(3).forEach { add(FieldKey.TARGET, it) }
+                    p.destinations.take(3).forEach { add(FieldKey.DESTINATION, it) }
+                    p.assignments.take(2).forEach { add(FieldKey.NOTE, "env: $it") }
+                    p.notes.take(3).forEach { add(FieldKey.NOTE, it) }
+                    if (p.truncated) truncated = true
+                }
                 add(FieldKey.SCOPE, listOfNotNull(a.s("cwd") ?: a.s("workdir"), a.s("timeoutMs")?.let { it + "ms" }).joinToString(" · "))
             }
             tool in setOf("file_write", "write", "edit", "str_replace_editor", "file_edit") -> {
@@ -157,8 +167,10 @@ object ApprovalIntent {
             tool == "file_move" -> {
                 val items = a["items"] as? JsonArray
                 if (items != null) {
-                    limited(items, 4)
-                    items.take(4).forEach { el ->
+                    // F-19: show every row in the plan (up to the same cap the checklist accepts),
+                    // so the consent digest covers all rows the engine would execute.
+                    limited(items, FileMovePlan.MAX_ROWS)
+                    items.take(FileMovePlan.MAX_ROWS).forEach { el ->
                         val o = el as? JsonObject ?: return@forEach
                         add(FieldKey.PATH, o.s("from"))
                         add(FieldKey.DESTINATION, o.s("to"))
@@ -184,14 +196,15 @@ object ApprovalIntent {
                 add(FieldKey.TARGET, a.s("node") ?: a.s("id"))
                 add(FieldKey.MODE, listOfNotNull(a.b("append")?.let { if (it) "append" else "replace" },
                     a.b("submit")?.let { if (it) "submit" else null }).joinToString(" · "))
+                if (tool == "screen_type") add(FieldKey.SCOPE, a.s("screen"))
             }
             tool in setOf("screen_swipe", "screen_scroll", "browser_scroll") -> {
                 val coords = listOfNotNull(a.s("x1"), a.s("y1"), a.s("x2"), a.s("y2"))
                 add(FieldKey.DIRECTION, a.s("direction") ?: coords.takeIf { it.size == 4 }?.let { "(" + it[0] + ", " + it[1] + ") → (" + it[2] + ", " + it[3] + ")" })
                 add(FieldKey.SCOPE, a.s("screen"))
             }
-            tool == "screen_key" -> add(FieldKey.KEY, a.s("key"))
-            tool == "screen_set_wheel" -> addAll(FieldKey.VALUE to a.s("value"), FieldKey.TARGET to a.s("node"))
+            tool == "screen_key" -> addAll(FieldKey.KEY to a.s("key"), FieldKey.SCOPE to a.s("screen"))
+            tool == "screen_set_wheel" -> addAll(FieldKey.VALUE to a.s("value"), FieldKey.TARGET to a.s("node"), FieldKey.SCOPE to a.s("screen"))
             tool == "screen_wait" -> {
                 add(FieldKey.CONTENT, a.s("text"))
                 add(FieldKey.PACKAGE, a.s("package"))
@@ -246,10 +259,17 @@ object ApprovalIntent {
                 add(FieldKey.SCOPE, a.s("stream"))
             }
             tool == "alarm_set" -> add(FieldKey.WHEN, a.s("hour")?.let { h -> "%02d:%02d".format(h.toIntOrNull() ?: 0, a.s("minute")?.toIntOrNull() ?: 0) })
-            tool in setOf("rule_create", "rule_update", "rule_delete") -> {
-                add(FieldKey.TARGET, (a["rule"] as? JsonObject)?.s("name") ?: a.s("id"))
-                add(FieldKey.SCOPE, a.arr("allowedTools").takeIf { it.isNotEmpty() }?.joinToString(", "))
-                if (a["rule"] is JsonObject) truncated = true
+            tool in ApprovalPolicy.AUTOMATION_WRITE_TOOLS -> {
+                // Separate authorization must show what the unattended run will actually do, not a
+                // truncated summary: trigger, instruction/steps and the tool whitelist.
+                val rule = a["rule"] as? JsonObject
+                add(FieldKey.TARGET, rule?.s("name") ?: a.s("id"))
+                add(FieldKey.WHEN, rule?.get("trigger")?.toString())
+                val action = rule?.get("action") as? JsonObject
+                add(FieldKey.CONTENT, action?.s("prompt") ?: action?.get("steps")?.toString())
+                add(FieldKey.VALUE, a.s("enabled"))
+                add(FieldKey.SCOPE, (rule?.arr("allowedTools") ?: a.arr("allowedTools")).takeIf { it.isNotEmpty() }?.joinToString(", "))
+                limited(rule?.entries.orEmpty(), 8)
             }
             tool == "media_control" -> add(FieldKey.ACTION, a.s("action"))
             tool == "hand_to_user" -> {

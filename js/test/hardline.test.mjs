@@ -29,6 +29,7 @@ const blocked = {
     'screencap -p /sdcard/s.png', 'screenrecord /sdcard/s.mp4', 'uiautomator dump /sdcard/ui.xml',
     'input tap 100 200', 'input -d 0 swipe 1 2 3 4 100', 'input text hello', 'input keyevent 4',
     'sh -c "input tap 1 2"', 'toybox input tap 1 2', 'monkey -p com.example 1',
+    'echo "input tap 1 2" | sh', 'echo "screencap -p /sdcard/s.png" | bash',
   ],
 }
 const allowed = [
@@ -68,11 +69,18 @@ test('cd only moves later commands; a narrower directory stays allowed', () => {
 })
 test('read-only shell commands are recognised (auto-approved by plugin-guard)', () => {
   for (const cmd of ['ls -la /sdcard', 'getprop ro.build.version.release', 'dumpsys battery', 'settings get global airplane_mode_on',
-    'cmd package list packages -3', 'cd /sdcard && ls | head -20', 'find . -name "*.jpg" 2>/dev/null | wc -l', 'logcat -d -t 50', 'cat $(ls *.txt)']) {
+    'cmd package list packages -3', 'cd /sdcard && ls | head -20', 'find . -name "*.jpg" 2>/dev/null | wc -l', 'cat $(ls *.txt)']) {
     assert.ok(isReadOnlyCommand(cmd), cmd)
   }
   for (const cmd of ['rm a', 'ls > out.txt', 'env', 'find . -delete', 'sort -o x y', 'settings put global x 1', 'tail -f log',
-    'echo $(rm x)', 'PATH=/x ls', 'sed -i s/a/b/ f', 'dumpsys battery set level 5', './run.sh', 'ls &> f']) {
+    'echo $(rm x)', 'PATH=/x ls', 'sed -i s/a/b/ f', 'dumpsys battery set level 5', './run.sh', 'ls &> f',
+    'dumpsys window windows', 'dumpsys activity top', 'dumpsys SurfaceFlinger', 'settings get secure android_id',
+    'settings list secure', 'settings get secure enabled_accessibility_services', 'logcat -d -t 50']) {
     assert.ok(!isReadOnlyCommand(cmd), cmd)
   }
+})
+test('nesting deeper than the hardline can inspect is blocked, not skipped', () => {
+  const deep = 'eval "'.repeat(8) + 'input tap 100 200' + '"'.repeat(8)
+  assert.equal(checkCommand(deep, opts)?.rule, 'nested-depth')
+  assert.equal(isReadOnlyCommand(deep), false)
 })

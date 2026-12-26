@@ -136,6 +136,10 @@ data class Settings(
         io.github.jackwener.dsh.core.platform.ControlMode.Auto,
     /** 任务结束后自动总结经验: after a turn that worked in an app, one short model call distills App 经验 notes. */
     val reflectExperience: Boolean = true,
+    /** Inject a frozen snapshot of the user's on-device memory into the first prompt of local sessions. */
+    val memoryEnabled: Boolean = true,
+    /** Automation shadow mode: rules fire and are recorded, but no tools or agent turns run. */
+    val shadowMode: Boolean = false,
     /** Third-party OpenAI-compatible providers (keys live in SecretStore, never here). */
     val providers: List<ProviderConfig> = emptyList(),
     /** Third-party 推理强度 per route + model ([ReasoningLevels.key] → level id); absent = the model's default. */
@@ -265,6 +269,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val agentScreen = booleanPreferencesKey("agent_screen")
         val controlMode = stringPreferencesKey("control_mode")
         val reflect = booleanPreferencesKey("reflect_experience")
+        val memoryEnabled = booleanPreferencesKey("memory_enabled")
+        val shadowMode = booleanPreferencesKey("shadow_mode")
         val voiceOnAssist = booleanPreferencesKey("voice_on_assist")
         val pluginRegistry = stringPreferencesKey("plugin_registry_mode")
         val pluginRegistryCustom = stringPreferencesKey("plugin_registry_custom")
@@ -355,6 +361,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         agentScreen = this[K.agentScreen] ?: true,
         controlMode = io.github.jackwener.dsh.core.platform.ControlMode.of(this[K.controlMode]),
         reflectExperience = this[K.reflect] ?: true,
+        shadowMode = this[K.shadowMode] ?: false,
+        memoryEnabled = this[K.memoryEnabled] ?: true,
         voiceOnAssist = this[K.voiceOnAssist] ?: true,
         pluginRegistry = RegistryMode.of(this[K.pluginRegistry]),
         pluginRegistryCustom = this[K.pluginRegistryCustom] ?: "",
@@ -474,6 +482,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setAgentScreen(on: Boolean) = context.store.edit { it[K.agentScreen] = on }
     suspend fun setControlMode(mode: io.github.jackwener.dsh.core.platform.ControlMode) = context.store.edit { it[K.controlMode] = mode.id }
     suspend fun setReflectExperience(on: Boolean) = context.store.edit { it[K.reflect] = on }
+    suspend fun setShadowMode(on: Boolean) = context.store.edit { it[K.shadowMode] = on }
+    suspend fun setMemoryEnabled(on: Boolean) = context.store.edit { it[K.memoryEnabled] = on }
     suspend fun setVoiceOnAssist(on: Boolean) = context.store.edit { it[K.voiceOnAssist] = on }
     suspend fun setAutoUpdateCheck(on: Boolean) = context.store.edit { it[K.autoUpdateCheck] = on }
     suspend fun setAutoTitle(on: Boolean) = context.store.edit { it[K.autoTitle] = on }

@@ -23,12 +23,14 @@ import io.github.jackwener.dsh.core.capability.ActionOutcome
 import io.github.jackwener.dsh.core.capability.AgentScreen
 import io.github.jackwener.dsh.core.capability.AppKnowledge
 import io.github.jackwener.dsh.core.capability.CallContext
+import io.github.jackwener.dsh.core.capability.CoordinateGate
 import io.github.jackwener.dsh.core.capability.Card
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.capability.Frame
 import io.github.jackwener.dsh.core.capability.InvalidArgsException
 import io.github.jackwener.dsh.core.capability.LimitNotice
 import io.github.jackwener.dsh.core.capability.OcrLine
+import io.github.jackwener.dsh.core.capability.OcrException
 import io.github.jackwener.dsh.core.capability.OutwardAction
 import io.github.jackwener.dsh.core.capability.PermissionMissingException
 import io.github.jackwener.dsh.core.capability.SchemaBuilder
@@ -36,6 +38,7 @@ import io.github.jackwener.dsh.core.capability.ScreenDiff
 import io.github.jackwener.dsh.core.capability.ScreenFocus
 import io.github.jackwener.dsh.core.capability.ScreenOcr
 import io.github.jackwener.dsh.core.capability.ScreenPrivacy
+import io.github.jackwener.dsh.core.capability.ScreenSpot
 import io.github.jackwener.dsh.core.capability.ScreenTarget
 import io.github.jackwener.dsh.core.capability.ScreenAccess
 import io.github.jackwener.dsh.core.capability.StableIds
@@ -85,6 +88,7 @@ class ScreenTools @Inject constructor(
     private val knowledge: AppKnowledge,
     private val guard: ActionGuard,
     private val settings: SettingsRepository,
+    private val coordinateGate: CoordinateGate,
 ) : ToolSet {
     /** What the model has seen of one screen of one conversation. */
     private class View {
@@ -93,6 +97,9 @@ class ScreenTools @Inject constructor(
         @Volatile var shown: Frame? = null
         @Volatile var reads = 0
         @Volatile var ocr: List<OcrLine> = emptyList()
+        /** Local neighbourhood fingerprint of each `t<n>` from the observation it came from. */
+        @Volatile var ocrSpots: Map<Int, Long> = emptyMap()
+        @Volatile var ocrGeneration = 0
         @Volatile var lastPackage: String? = null
     }
     private val views = ConcurrentHashMap<String, View>()
@@ -158,16 +165,27 @@ class ScreenTools @Inject constructor(
 
     /** Text recognition fallback (§3.3); also resets the `t` ids when not run. */
     private suspend fun ocrSection(t: ScreenTarget, f: Frame, v: View, force: Boolean): String {
-        if (!force && f.readableCount >= ScreenOcr.SPARSE) { v.ocr = emptyList(); return "" }
+        if (!force && f.readableCount >= ScreenOcr.SPARSE) { clearOcr(v); return "" }
         val bmp = screenshot(t)
-        if (bmp == null) { v.ocr = emptyList(); return if (force) "\n(text recognition unavailable: no screenshot of this screen)" else "" }
-        if (ScreenAccess.isBlank(bmp)) { v.ocr = emptyList(); return if (force) "\n(text recognition skipped: the page is protected)" else "" }
-        val lines = runCatching { ocr.read(bmp) }.getOrElse { v.ocr = emptyList(); return "\n(text recognition failed: ${it.message})" }
+        if (bmp == null) { clearOcr(v); return if (force) "\n(text recognition unavailable: no screenshot of this screen)" else "" }
+        if (ScreenAccess.isBlank(bmp)) { clearOcr(v); return if (force) "\n(text recognition skipped: the page is protected)" else "" }
+        val lines = runCatching { ocr.read(bmp) }.getOrElse { clearOcr(v); return "\n(text recognition failed: ${it.message})" }
         val st = settings.current()
         val safe = ScreenPrivacy.redactLines(lines, ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, f.packageName))
-        v.ocr = safe
+        storeOcr(v, bmp, safe)
         if (safe.isEmpty()) return "\n-- text recognized from the screenshot: none --"
         return "\n-- text recognized from the screenshot (tap with node \"t<n>\") --\n" + ScreenOcr.render(safe)
+    }
+
+    private fun clearOcr(v: View) {
+        v.ocr = emptyList()
+        v.ocrSpots = emptyMap()
+    }
+
+    private fun storeOcr(v: View, bmp: Bitmap, lines: List<OcrLine>) {
+        v.ocr = lines
+        v.ocrSpots = lines.withIndex().associate { (i, l) -> (i + 1) to ocr.spotKey(bmp, l.x, l.y) }
+        v.ocrGeneration++
     }
 
     /** First time in an app: its usage knowledge, if any. The agent screen also mutes apps that arrive on it. */
@@ -189,19 +207,26 @@ class ScreenTools @Inject constructor(
                 (screenAccess.lastError?.let { " ($it)" } ?: "") +
                 "; enable the DSH accessibility service (needed for a background screen's structure) or Shizuku/ADB.")
         if (ScreenAccess.isBlank(bmp)) return protectedScreen(call, t, "screen_read")
-        val lines = runCatching { ocr.read(bmp) }.getOrNull() ?: return ToolResult.error("failed",
-            "Text recognition did not finish (bounded to ${ScreenOcr.DEFAULT_TIMEOUT_MS / 1000}s) and no structural read is available.")
+        val lines = try {
+            ocr.read(bmp)
+        } catch (e: OcrException) {
+            return ToolResult.error(e.reason, "${e.message} Call screen_read again to retry.")
+        }
         val st = settings.current()
         val pkg = packageOf(t.displayId)
         val safe = ScreenPrivacy.redactLines(lines,
             ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, pkg))
         val v = view(call, t.displayId)
+        val textBefore = v.ocr.map { it.text }
+        v.shown = null // no structural base for a diff until a structural read succeeds
+        val g = ++v.reads
         if (pkg != null) v.lastPackage = pkg
-        v.ocr = safe
+        storeOcr(v, bmp, safe)
         val text = if (safe.isEmpty()) "(no text recognized; no accessibility service)"
             else "-- text recognized from the screenshot (tap with node \"t<n>\") --\n" + ScreenOcr.render(safe)
         val why = screenAccess.lastError?.let { "\n(no structural read: $it)" } ?: ""
-        return ToolResult.text("(no accessibility service; OCR fallback)$why\n$text").withOutcome(ActionOutcome.ReadChanged, null)
+        return ToolResult.text("(no accessibility service; OCR fallback; read #$g)$why\n$text")
+            .withOutcome(if (textBefore == safe.map { it.text }) ActionOutcome.ReadUnchanged else ActionOutcome.ReadChanged, null)
     }
 
     /**
@@ -219,17 +244,26 @@ class ScreenTools @Inject constructor(
             // The background screen cannot be structurally read without accessibility, and the shell
             // uiautomator backend only sees the main display. Use its recognized text as the only
             // available effect measure instead of claiming "effect unknown" without looking.
+            if (t.agent && agent.showsProtected(t.displayId)) return protectedScreen(call, t, "screen")
             val bmp = screenshot(t)
-            val lines = bmp?.takeIf { !ScreenAccess.isBlank(it) }?.let { runCatching { ocr.read(it) }.getOrNull() }
-            if (lines != null) {
+            if (bmp != null && ScreenAccess.isBlank(bmp)) return protectedScreen(call, t, "screen")
+            val lines = bmp?.let { runCatching { ocr.read(it) }.getOrNull() }
+            if (bmp != null && lines != null) {
                 val st = settings.current()
                 val pkg = packageOf(t.displayId)
+                when (ScreenFocus.check(pkg, v.lastPackage, context.packageName)) {
+                    ScreenFocus.Verdict.SELF_WINDOW -> return ToolResult.error("self_window",
+                        "DSH's own panel came to the front; nothing was acted on. Call screen_read again.")
+                    ScreenFocus.Verdict.CHANGED -> return ToolResult.error("screen_changed",
+                        "The screen changed to $pkg since the last read (${v.lastPackage}); stop and call screen_read before acting again.")
+                    ScreenFocus.Verdict.OK -> Unit
+                }
                 val safe = ScreenPrivacy.redactLines(lines,
                     ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, pkg))
                 val beforeText = v.ocr.map { it.text }
                 val lastPkg = v.lastPackage
                 if (pkg != null) v.lastPackage = pkg
-                v.ocr = safe
+                storeOcr(v, bmp, safe)
                 val afterText = safe.map { it.text }
                 val noEffect = beforeText.isNotEmpty() && beforeText == afterText
                 val effects = buildList {
@@ -243,6 +277,7 @@ class ScreenTools @Inject constructor(
                 return ToolResult.text((listOf(done) + effects + screenText).joinToString("\n"))
                     .withOutcome(if (noEffect) ActionOutcome.NoEffect else if (beforeText.isEmpty()) null else ActionOutcome.Effective, null)
             }
+            clearOcr(v)
             val why = screenAccess.lastError ?: "no accessibility service or shell structure read is available"
             return ToolResult.text(done + "\nEffect: could not be read back ($why). Verify the screen before retrying.")
         }
@@ -296,7 +331,8 @@ class ScreenTools @Inject constructor(
 
     /** A protected (FLAG_SECURE) page cannot be seen, so it is not operated blind: it goes to the user. */
     private suspend fun protectedScreen(call: CallContext, t: ScreenTarget, toolName: String): ToolResult {
-        val pkg = DshAccessibilityService.instance?.snapshot(t.displayId)?.packageName ?: "this app"
+        clearOcr(view(call, t.displayId))
+        val pkg = packageOf(t.displayId) ?: DshAccessibilityService.instance?.snapshot(t.displayId)?.packageName ?: "this app"
         return takeover(call, t, toolName, "${agent.label(pkg)} 的当前页面禁止截图（支付、密码等安全页面），需要你在手机上完成这一步。", "secure_page",
             "The screen of $pkg is protected (screenshots are blocked)")
     }
@@ -490,16 +526,16 @@ class ScreenTools @Inject constructor(
                 if (t.agent && agent.showsProtected(d)) return protectedScreen(call, t, name)
                 val captured = screenAccess.capture(t)
                 if (captured.errorCode == ERROR_SECURE_WINDOW) return protectedScreen(call, t, name)
-                val bmp = captured.bitmap ?: throw IllegalStateException(
+                val bmp = captured.bitmap ?: return ToolResult.error("screen_capture_unavailable",
                     if (mode == ControlMode.Auto) "Screenshot failed: no screenshot channel worked. Enable accessibility or Shizuku/ADB."
                     else "Screenshot failed on the selected ${mode.id} channel. Set it up or switch the control channel in Settings → Phone control.")
                 val interactive = context.getSystemService(PowerManager::class.java).isInteractive
-                if (Build.VERSION.SDK_INT < 34 && interactive && ScreenAccess.isBlank(bmp)) return protectedScreen(call, t, name)
+                if ((t.agent || interactive) && ScreenAccess.isBlank(bmp)) return protectedScreen(call, t, name)
                 val st = settings.current()
                 val privacyPatterns = ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, packageOf(d))
-                val safe = if (privacyPatterns.isEmpty()) bmp else ocr.redact(bmp, privacyPatterns)
+                val safe = ocr.redact(bmp, privacyPatterns)
                     ?: return ToolResult.error("screen_redaction_failed",
-                        "Screenshot text recognition failed, so the user's screen redaction rules could not be applied; nothing was captured.")
+                        "Screenshot privacy check could not be completed (text recognition failed or a protected secret field was seen); nothing was captured.")
                 val img = Images.encode(safe)
                 val k = safe.width.toFloat() / img.width
                 val caption = (if (img.width == safe.width) "image ${img.width}x${img.height} = screen pixels"
@@ -526,19 +562,58 @@ class ScreenTools @Inject constructor(
                 // text ids still work through Shizuku/ADB alone, and the screenshot readback measures
                 // the effect when one is available.
                 if (r0 == null) {
-                    if (px != null && py != null) {
-                        val done = if (tapAt(px.toFloat(), py.toFloat(), long, d)) "Tapped at $px,$py" else "Tap was cancelled"
-                        return after(call, t, null, done, watch)
+                    val v = view(call, d)
+                    val expected = v.lastPackage
+                    val pkg = packageOf(d)
+                    if (t.agent && agent.showsProtected(d)) return protectedScreen(call, t, name)
+                    when (ScreenFocus.check(pkg, expected, context.packageName)) {
+                        ScreenFocus.Verdict.SELF_WINDOW -> return ToolResult.error("self_window",
+                            "DSH's own approval or quick panel is in front; nothing was tapped. Call screen_read again after it hides.")
+                        ScreenFocus.Verdict.CHANGED -> return ToolResult.error("screen_changed",
+                            "The screen changed since the last read: expected $expected, now $pkg. Call screen_read and choose the target again; nothing was tapped.")
+                        ScreenFocus.Verdict.OK -> Unit
                     }
+                    if (!coordinateGate.admit(SystemClock.elapsedRealtime())) return ToolResult.error("coordinate_rate_limit",
+                        "Too many coordinate/OCR taps without a structural read; call screen_read or use element ids first. Nothing was tapped.")
+                    var fresh = screenshot(t)
+                    if (fresh != null && ScreenAccess.isBlank(fresh)) return protectedScreen(call, t, name)
                     val node = args.str("node")
                     val text = args.str("text")
-                    val line = when {
-                        node != null && node.startsWith("t") -> view(call, d).ocr.getOrNull((node.drop(1).toIntOrNull() ?: 0) - 1)
-                        text != null -> view(call, d).ocr.firstOrNull { it.text.contains(text, ignoreCase = true) }
+                    val target: Pair<Int, OcrLine>? = when {
+                        node != null && node.startsWith("t") -> {
+                            val idx = node.drop(1).toIntOrNull()
+                            val line = idx?.let { v.ocr.getOrNull(it - 1) }
+                                ?: throw InvalidArgsException("Unknown text id $node; call screen_read again for current t<n> ids")
+                            idx to line
+                        }
+                        text != null -> v.ocr.withIndex().firstOrNull { it.value.text.contains(text, ignoreCase = true) }
+                            ?.let { (i, l) -> (i + 1) to l }
                         else -> null
                     }
-                    if (line != null) {
-                        val done = if (tapAt(line.x.toFloat(), line.y.toFloat(), long, d)) "Tapped at ${line.x},${line.y} (OCR target)" else "Tap was cancelled"
+                    if (target != null) {
+                        val (idx, line) = target
+                        val hit = Hit(null, line.x, line.y, line.text)
+                        // The target neighbourhood must still be the one the model saw; a status-bar
+                        // tick elsewhere does not invalidate it, but a redrawn button does.
+                        if (fresh != null && ScreenSpot.changed(v.ocrSpots[idx], ocr.spotKey(fresh, line.x, line.y)))
+                            return ToolResult.error("screen_changed",
+                                "The text target [t$idx] moved or changed since the last read; call screen_read and choose it again; nothing was tapped.")
+                        val paced = pace(call, pkg, hit)
+                        if (paced != null) {
+                            fresh = screenshot(t)
+                            if (fresh != null && ScreenAccess.isBlank(fresh)) return protectedScreen(call, t, name)
+                            if (ScreenFocus.check(packageOf(d), expected, context.packageName) != ScreenFocus.Verdict.OK ||
+                                fresh != null && ScreenSpot.changed(v.ocrSpots[idx], ocr.spotKey(fresh, line.x, line.y)))
+                                return ToolResult.error("screen_changed",
+                                    "The screen changed while waiting; call screen_read and choose the target again; nothing was tapped.")
+                        }
+                        val tapped = tapAt(line.x.toFloat(), line.y.toFloat(), long, d)
+                        if (tapped && outward(hit)) pkg?.let { guard.pacing.noteDone(it, SystemClock.elapsedRealtime()) }
+                        val done = if (tapped) "Tapped at ${line.x},${line.y} (OCR target [t$idx])" else "Tap was cancelled"
+                        return after(call, t, null, listOfNotNull(paced, done).joinToString("\n"), watch)
+                    }
+                    if (px != null && py != null) {
+                        val done = if (tapAt(px.toFloat(), py.toFloat(), long, d)) "Tapped at $px,$py" else "Tap was cancelled"
                         return after(call, t, null, done, watch)
                     }
                     return ToolResult.error("accessibility_required",
@@ -614,6 +689,13 @@ class ScreenTools @Inject constructor(
                     val append = args.bool("append") == true
                     val before = read(call, d, fresh = true)
                     if (before != null) {
+                        when (ScreenFocus.check(before.frame.packageName, view(call, d).lastPackage, context.packageName)) {
+                            ScreenFocus.Verdict.SELF_WINDOW -> return ToolResult.error("self_window",
+                                "DSH's own panel is in front; nothing was typed. Call screen_read again.")
+                            ScreenFocus.Verdict.CHANGED -> return ToolResult.error("screen_changed",
+                                "The screen changed since the last read; call screen_read and choose the field again; nothing was typed.")
+                            ScreenFocus.Verdict.OK -> Unit
+                        }
                         // The shell structure identifies an editable field; tapping it makes the
                         // shell `input text` land in that field. Replacing a field that already has
                         // text needs select-all, which shell input cannot do reliably: say so
@@ -638,8 +720,7 @@ class ScreenTools @Inject constructor(
                                 "Neither shell input nor the DSH input method accepted the text; enable accessibility or tap the field and retry.")
                         val method = typed.method
                         val submitted = if (args.bool("submit") == true) {
-                            shellKey(66, d)
-                            " and pressed Enter"
+                            if (shellKey(66, d)) " and pressed Enter (shell)" else " (submit requested, but Enter could not be sent; tap the submit button)"
                         } else ""
                         return after(call, t, before.frame, "Entered text ($method, field ${before.frame.ids[idx]})$submitted", watch)
                     }
@@ -652,10 +733,11 @@ class ScreenTools @Inject constructor(
                         ?: return ToolResult.error("input_failed",
                             "Neither shell input nor the DSH input method accepted the text; enable accessibility or tap the field and retry.")
                     val replaceLost = !append && d != Display.DEFAULT_DISPLAY && ascii
-                    if (args.bool("submit") == true) shellKey(66, d)
+                    val submitted = if (args.bool("submit") == true && !shellKey(66, d))
+                        " (submit requested, but Enter could not be sent; tap the submit button)" else ""
                     val watch = if (t.agent) agent.watch(call.sessionId) else null
                     val note = if (replaceLost) " — the field was not cleared (replacing needs accessibility)" else ""
-                    return after(call, t, null, "Entered text (${typed.method}$note; no structural read; verify on screen).", watch)
+                    return after(call, t, null, "Entered text (${typed.method}$note; no structural read; verify on screen)$submitted", watch)
                 }
                 val r = read(call, d, fresh = true) ?: return ToolResult.error("screen_unreadable",
                     "The screen could not be read; nothing was typed. Call screen_read and retry.")
@@ -722,8 +804,22 @@ class ScreenTools @Inject constructor(
                     // last screen_read of this display; element ids cannot be resolved.
                     val raw = args.reqStr("node")
                     val id = StableIds.normalize(raw)
-                    val line = id.drop(1).toIntOrNull()?.takeIf { id.startsWith("t") }?.let { view(call, d).ocr.getOrNull(it - 1) }
-                        ?: throw InvalidArgsException("Unknown text id $raw: the screen has no structural read, so only a current t<n> id from screen_read works")
+                    val idx = id.drop(1).toIntOrNull()?.takeIf { id.startsWith("t") }
+                    val v = view(call, d)
+                    val line = idx?.let { v.ocr.getOrNull(it - 1) }
+                        ?: throw InvalidArgsException("Unknown text id $raw: call screen_read again for current t<n> ids")
+                    val fresh = screenshot(t)
+                    when (ScreenFocus.check(packageOf(d), v.lastPackage, context.packageName)) {
+                        ScreenFocus.Verdict.SELF_WINDOW -> return ToolResult.error("self_window",
+                            "DSH's own panel is in front; nothing was changed. Call screen_read again.")
+                        ScreenFocus.Verdict.CHANGED -> return ToolResult.error("screen_changed",
+                            "The screen changed since the last read; call screen_read and choose the wheel again.")
+                        ScreenFocus.Verdict.OK -> Unit
+                    }
+                    if (fresh != null && ScreenAccess.isBlank(fresh)) return protectedScreen(call, t, name)
+                    if (fresh != null && ScreenSpot.changed(v.ocrSpots[idx], ocr.spotKey(fresh, line.x, line.y)))
+                        return ToolResult.error("screen_changed",
+                            "The text target [t$idx] moved or changed since the last read; call screen_read and choose it again.")
                     Hit(null, line.x, line.y, line.text)
                 } ?: throw InvalidArgsException("Give node: the id of the wheel or of the value it shows (call screen_read first)")
                 val (x, y) = hit.node?.let { n -> Rect().also(n::getBoundsInScreen).let { it.centerX() to it.centerY() } } ?: (hit.x to hit.y)
@@ -769,7 +865,7 @@ class ScreenTools @Inject constructor(
                     val before = read(call, d, fresh = true)
                     val watch = if (t.agent) agent.watch(call.sessionId) else null
                     val res = shellSwipe(d, x1, y1, x2, y2, duration, "swipe", "Swiped (shell input)")
-                    return if (before != null && res.ok) after(call, t, before.frame, "Swiped (shell input)", watch) else res
+                    return if (res.ok) after(call, t, before?.frame, "Swiped (shell input)", watch) else res
                 }
                 if (DshAccessibilityService.instance == null) return ToolResult.error("accessibility_required", "Swipe needs Shizuku/ADB or accessibility.")
                 val before = read(call, d, fresh = true)?.frame
@@ -794,7 +890,7 @@ class ScreenTools @Inject constructor(
                     val before = read(call, d, fresh = true)
                     val watch = if (t.agent) agent.watch(call.sessionId) else null
                     val res = shellSwipe(d, p[0], p[1], p[2], p[3], 350, "scroll", "Scrolled $dir (shell input)")
-                    return if (before != null && res.ok) after(call, t, before.frame, "Scrolled $dir (shell input)", watch) else res
+                    return if (res.ok) after(call, t, before?.frame, "Scrolled $dir (shell input)", watch) else res
                 }
                 if (DshAccessibilityService.instance == null) return ToolResult.error("accessibility_required", "Scrolling an element needs accessibility or a shell coordinate scroll.")
                 val r = read(call, d, fresh = true) ?: return ToolResult.error("screen_unreadable", "The screen could not be read; nothing was scrolled.")
@@ -853,10 +949,8 @@ class ScreenTools @Inject constructor(
                     }
                 }
                 if (key == "lock_screen") return ToolResult.text(done)
-                return if (r != null) {
-                    val watch = if (t.agent) agent.watch(call.sessionId) else null
-                    after(call, t, r.frame, done, watch)
-                } else ToolResult.text(done)
+                val watch = if (t.agent) agent.watch(call.sessionId) else null
+                return after(call, t, r?.frame, done, watch)
             }
         },
         object : ScreenTool("screen_wait", Risk.read, true,
@@ -884,16 +978,29 @@ class ScreenTools @Inject constructor(
                         // without accessibility); a screenshot failure means the condition is
                         // unobservable, not false.
                         val bmp = screenshot(t)
-                        val lines = bmp?.takeIf { !ScreenAccess.isBlank(it) }?.let { runCatching { ocr.read(it) }.getOrNull() }
+                        val blank = bmp?.let(ScreenAccess::isBlank) == true
+                        val lines = bmp?.takeIf { !blank }?.let { runCatching { ocr.read(it) }.getOrNull() }
                         val st = settings.current()
                         val p = packageOf(t.displayId)
                         if (p != null) pkgNow = p
-                        if (lines != null) {
+                        if (bmp != null && lines != null) {
                             val safe = ScreenPrivacy.redactLines(lines,
                                 ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, p))
-                            v.ocr = safe
+                            storeOcr(v, bmp, safe)
                             hasText = text == null || safe.any { it.text.contains(text, true) }
-                        } else hasText = text == null
+                        } else {
+                            clearOcr(v)
+                            if (text != null) {
+                                // No observation of the text condition: never claim "Condition met"
+                                // (or "gone") from a failed/blank screenshot.
+                                return ToolResult.error("screen_unreadable",
+                                    "The screen could not be read to check '$text'" +
+                                        (screenAccess.lastError?.let { " ($it)" } ?: "") +
+                                        (if (blank) " (the page is protected)" else "") +
+                                        "; enable accessibility or fix the screenshot channel, then retry.")
+                            }
+                            hasText = true
+                        }
                     }
                     val ok = (pkg == null || pkgNow == pkg) && (if (gone && text != null) !hasText else hasText)
                     if (ok || SystemClock.elapsedRealtime() > until) {

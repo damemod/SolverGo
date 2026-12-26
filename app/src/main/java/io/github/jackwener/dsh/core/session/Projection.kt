@@ -152,7 +152,7 @@ object CardNotes {
     const val PREFIX = "[DSH note] "
 
     fun pending(events: List<LoggedEvent>): String? {
-        val since = events.indexOfLast { it.type == "user/message" && it.data.o("source")?.s("kind") == "user" && !it.isReplacement() }
+        val since = events.indexOfLast { it.isHumanPrompt() }
         val notes = events.subList(since + 1, events.size).filter { it.type == UNDO_EVENT }.mapNotNull { it.data.s("note") }
         if (notes.isEmpty()) return null
         return PREFIX + "Since your last turn the user tapped Undo on result cards, so these changes were reverted on the phone: " +
@@ -162,10 +162,22 @@ object CardNotes {
     fun isNote(text: String?) = text?.startsWith(PREFIX) == true
 }
 
-/** The user's own words of a `user/message`: its text blocks without the app's [CardNotes]. */
+/** App-side context blocks prepended to a prompt: logged for audit, hidden from the user's bubble. */
+object AppContextBlocks {
+    const val MEMORY_PREFIX = "[DSH memory] "
+
+    fun isAppContext(text: String?): Boolean =
+        CardNotes.isNote(text) || text?.startsWith(MEMORY_PREFIX) == true
+}
+
+/** A human-authored `user/message` (not a replacement, control notice or app prompt). */
+internal fun LoggedEvent.isHumanPrompt(): Boolean =
+    type == "user/message" && data.o("source")?.s("kind") == "user" && !isReplacement()
+
+/** The user's own words of a `user/message`: its text blocks without the app's context blocks. */
 fun userTextOf(content: JsonElement?): String = (content as? JsonArray)?.mapNotNull {
     val o = it as? JsonObject ?: return@mapNotNull null
-    if (o.s("type") == "text" && !CardNotes.isNote(o.s("text"))) o.s("text") else null
+    if (o.s("type") == "text" && !AppContextBlocks.isAppContext(o.s("text"))) o.s("text") else null
 }?.joinToString("\n")?.trim() ?: textOf(content)
 
 /** `kind` of the `app/notice` that turns a turn's offline failure into a wait for the network (SessionStore.waitForNetwork). */
@@ -199,6 +211,10 @@ const val MODEL_SWITCH = "model-selection"
  * notice's text is the new directory, from the [WORKDIR_RECORDS] record before it.
  */
 const val WORKDIR_CHANGE = "working-directory"
+/** [Block.Notice.kind] of a short streamed draft preserved when the user steered a new message into a running turn. */
+const val STEERED_DRAFT = "steered-draft"
+/** [Block.Notice.kind] of the app's record of checked rows executed from a file plan (F-19). */
+const val PLAN_EXECUTED = "plan-executed"
 
 /**
  * Event types recording a conversation's directory in `data.cwd`: dsh 0.3's, and the one dsh 0.2.2 wrote,
@@ -342,6 +358,8 @@ data class Turn(
     val outcome: TurnOutcome? = null,
     /** This turn's own todo list (dsh's todos are turn-scoped); null when it wrote none. */
     val todos: List<TodoItem>? = null,
+    /** Deterministic account of completed/pending calls when the user stopped this turn. */
+    val stopSummary: String? = null,
 ) {
     val todoCounts: TodoCounts? get() = todos?.let { TodoCounts.of(it) } ?: outcome?.todos
     val endReason: EndReason? get() = endReasonOf(status, outcome, todoCounts)
@@ -400,9 +418,27 @@ data class AuditEntry(
     val callId: String?,
     val source: String? = null,
     val ruleId: String? = null,
+    val sessionId: String = "",
 )
 
 object Projector {
+    /** Parse one `app/audit` log event; shared by the conversation and global overview projections. */
+    fun auditEntry(key: String, time: Long, d: JsonObject, sessionId: String = "") = AuditEntry(
+        key = key,
+        sessionId = sessionId,
+        time = time,
+        tool = d.s("tool") ?: "",
+        scope = d.s("scope") ?: "",
+        result = d.s("result") ?: "",
+        preset = d.s("preset") ?: "",
+        risk = d.s("risk"),
+        outward = d.b("outward"),
+        stage = d.s("stage"),
+        callId = d.s("callId"),
+        source = d.s("source"),
+        ruleId = d.s("ruleId"),
+    )
+
     private class TurnB(val key: String, var number: Int?, var start: Long) {
         var user: UserMsg? = null
         val blocks = mutableListOf<Block>()
@@ -412,7 +448,8 @@ object Projector {
         var usage = Usage()
         var outcome: TurnOutcome? = null
         var todos: List<TodoItem>? = null
-        fun build() = Turn(key, number, user, blocks.toList(), start, end, status, error, usage, outcome, todos)
+        var stopSummary: String? = null
+        fun build() = Turn(key, number, user, blocks.toList(), start, end, status, error, usage, outcome, todos, stopSummary)
     }
 
     fun conversation(events: List<LoggedEvent>, running: Boolean): Conversation {
@@ -503,9 +540,17 @@ object Projector {
                     if (t != null && t.user == null && t.blocks.all { it is Block.Compaction || it is Block.Notice }) t.user = msg
                     else {
                         // Steered into the running turn (dsh logs it at the turn's next step): the turn
-                        // goes on under the user's message, as the same turn number.
-                        t?.let { close(it, e.time, TurnStatus.Steered) }
-                        turns += TurnB("t${e.seq}", t?.number, e.time).also { it.user = msg }
+                        // goes on under the user's message, as the same turn number. Keep a bounded
+                        // snippet of the interrupted stream so the user can see what was in flight.
+                        val draft = t?.let { prev ->
+                            val text = prev.blocks.filterIsInstance<Block.Text>().joinToString("") { it.text }.trim()
+                            close(prev, e.time, TurnStatus.Steered)
+                            text.take(160)
+                        }
+                        turns += TurnB("t${e.seq}", t?.number, e.time).also { nt ->
+                            nt.user = msg
+                            if (!draft.isNullOrBlank()) nt.blocks += Block.Notice("sn${e.seq}", draft, STEERED_DRAFT)
+                        }
                     }
                 }
                 "assistant/message" -> {
@@ -591,21 +636,11 @@ object Projector {
                     t.error = err
                     close(t, e.time, TurnStatus.Failed)
                 }
-                "app/stopped" -> open()?.let { close(it, e.time, TurnStatus.Stopped) }
-                "app/audit" -> audit += AuditEntry(
-                    key = "a${e.seq}",
-                    time = e.time,
-                    tool = d.s("tool") ?: "",
-                    scope = d.s("scope") ?: "",
-                    result = d.s("result") ?: "",
-                    preset = d.s("preset") ?: "",
-                    risk = d.s("risk"),
-                    outward = d.b("outward"),
-                    stage = d.s("stage"),
-                    callId = d.s("callId"),
-                    source = d.s("source"),
-                    ruleId = d.s("ruleId"),
-                )
+                "app/stopped" -> open()?.let { t ->
+                    close(t, e.time, TurnStatus.Stopped)
+                    t.stopSummary = d.s("summary")
+                }
+                "app/audit" -> audit += auditEntry("a${e.seq}", e.time, d)
                 CARD_EVENT -> d.s("callId")?.let { cards[it] = Cards.decode(d["card"]) }
                 UNDO_EVENT -> d.s("callId")?.let { undone += it }
                 "app/notice" -> {

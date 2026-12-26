@@ -91,6 +91,7 @@ class RuleTools @Inject constructor(
             int("id", "Automation id", required = true)
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
+                if (call.unattended) throw InvalidArgsException("Automations cannot delete automations")
                 hub.get().delete(args.long("id") ?: throw InvalidArgsException("id")); return ToolResult.text("Deleted")
             }
         },

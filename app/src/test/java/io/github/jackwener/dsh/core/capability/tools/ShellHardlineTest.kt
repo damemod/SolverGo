@@ -56,7 +56,15 @@ class ShellHardlineTest {
             "screencap -p /sdcard/s.png", "screenrecord /sdcard/s.mp4", "uiautomator dump /sdcard/ui.xml",
             "input tap 100 200", "input -d 0 swipe 1 2 3 4 100", "input text hello", "input keyevent 4",
             "cd /tmp && toybox input tap 1 2", "monkey -p com.example 1",
+            "sh -c \"input tap 1 2\"", "eval \"screencap -p /sdcard/s.png\"", "su -c 'input keyevent 4'",
+            "echo \"input tap 1 2\" | sh", "echo \"screencap -p /sdcard/s.png\" | bash",
         ).forEach { assertEquals(it, "screen-shell", blocked(it)?.rule) }
+    }
+
+    @Test fun `nesting deeper than the hardline can inspect fails closed`() {
+        var deep = "input tap 100 200"
+        repeat(8) { deep = "sh -c \"${deep.replace("\"", "\\\"")}\"" }
+        assertEquals("nested-depth", blocked(deep)?.rule)
     }
 
     @Test fun `screen-like text in arguments is not a shell command`() {

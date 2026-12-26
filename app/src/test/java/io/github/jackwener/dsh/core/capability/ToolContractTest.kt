@@ -3,6 +3,7 @@ package io.github.jackwener.dsh.core.capability
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,6 +44,13 @@ class ToolContractTest {
         assertTrue(json.contains("\"preflight_verifiable\":true"))
         assertTrue(json.contains("\"expect_arg\":\"value\""))
         assertEquals(ToolChannel.SHELL, descriptor.channel)
+    }
+
+    @Test fun `missing descriptor flags fail closed like the JS plugin`() {
+        val raw = """{"name":"adb_shell","group":"shell","description":"","inputSchema":{},"risk":"write","needsUnlock":false}"""
+        val d = io.github.jackwener.dsh.core.engine.RpcJson.decodeFromString<ToolDescriptor>(raw)
+        assertFalse(d.finalitySink)
+        assertFalse(d.preflightVerifiable)
     }
 
     @Test fun `quarantine tiers isolate by source exposure, never images or deterministic reads`() {

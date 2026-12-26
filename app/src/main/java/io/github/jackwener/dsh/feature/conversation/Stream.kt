@@ -321,7 +321,7 @@ private fun TurnView(
         turn.user?.let { if (DshNotice.isNotice(it.text)) DshNoticeRow(it.text) else UserMessage(it, compact, actions?.takeIf { _ -> it.messageId != null }) }
         if (process.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
-            if (!running) TurnHeader(turn, open) { open = !open }
+            if (!running) TurnHeader(turn, ProcessDigest.of(turn, outcomes), open) { open = !open }
             if (autoFoldProcess || open) {
                 Spacer(Modifier.height(if (running) 0.dp else 12.dp))
                 ProcessBlocks(turn.key, process, running, live.sessionId, onInspect, inlineCards, turnEnd, autoFoldProcess)
@@ -352,6 +352,10 @@ private fun TurnView(
         val end = turn.endReason
         if (turn.status == TurnStatus.Stopped && turn.error == null && !running && end != EndReason.Budget) {
             Spacer(Modifier.height(8.dp)); Tag(stringResource(R.string.stopped), Tone.Neutral)
+            turn.stopSummary?.takeIf { it.isNotBlank() }?.let { s ->
+                Spacer(Modifier.height(4.dp))
+                Text(s, style = DshType.xs13, color = Dsh.colors.labelSecondary)
+            }
         }
         if (end != null && end.continuable) EndCard(turn, end, canContinue = isLast && !live.running, onContinue, onOpenSettings)
         turn.error?.let { ErrorRow(it, onRetry, onOpenSettings, retryable = isLast && !live.running) }
@@ -425,11 +429,14 @@ private fun CommandResult(b: Block.Command, live: Boolean) {
     }
 }
 
-/** Turn header (dsh TurnProcessNodeView): "已完成，用时 …" + rotating chevron, hairline underline. */
+/**
+ * Turn process disclosure ("结论在外、证据在内、风险醒目"): status + audit capsules + chevron.
+ * Auto-collapses on settlement; the digest keeps step count, outcome count and refused/failed
+ * alerts visible while folded, so safety-relevant information is never hidden behind a tap.
+ */
 @Composable
-private fun TurnHeader(turn: Turn, open: Boolean, onToggle: () -> Unit) {
+private fun TurnHeader(turn: Turn, digest: ProcessDigest, open: Boolean, onToggle: () -> Unit) {
     val c = Dsh.colors
-    val context = LocalContext.current
     val text = when (turn.status) {
         TurnStatus.Completed, TurnStatus.MaxTokens -> stringResource(R.string.turn_done)
         TurnStatus.Failed -> stringResource(R.string.turn_failed)
@@ -438,8 +445,13 @@ private fun TurnHeader(turn: Turn, open: Boolean, onToggle: () -> Unit) {
         TurnStatus.Running -> ""
     }
     Column(Modifier.fillMaxWidth().pressable(onToggle, Radius.sm)) {
-        Row(Modifier.fillMaxWidth().height(33.dp).padding(bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
-            Text(text, Modifier.weight(1f), style = DshType.s14, color = c.labelTertiary)
+        Row(Modifier.fillMaxWidth().height(33.dp).padding(bottom = 8.dp), verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(text, style = DshType.s14, color = if (digest.risky) c.error else c.labelTertiary)
+            if (digest.steps > 0) Tag(stringResource(R.string.process_steps_n, digest.steps), Tone.Neutral)
+            if (digest.results > 0) Tag(stringResource(R.string.process_results_n, digest.results), Tone.Success)
+            if (digest.alerts > 0) Tag(stringResource(R.string.process_alerts_n, digest.alerts), Tone.Error)
+            Spacer(Modifier.weight(1f))
             Chevron(open = open)
         }
     }

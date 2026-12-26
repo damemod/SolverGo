@@ -23,7 +23,9 @@ import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.feature.account.LocalAccount
 import io.github.jackwener.dsh.feature.account.PlatformWebScreen
 import io.github.jackwener.dsh.feature.automation.AutomationScreen
+import io.github.jackwener.dsh.feature.overview.OverviewScreen
 import io.github.jackwener.dsh.feature.automation.RuleDetailScreen
+import io.github.jackwener.dsh.feature.automation.RuleEditorScreen
 import io.github.jackwener.dsh.feature.conversation.HomeScreen
 import io.github.jackwener.dsh.feature.conversation.HomeViewModel
 import io.github.jackwener.dsh.feature.extensions.ExtensionsSubPage
@@ -47,7 +49,9 @@ import io.github.jackwener.dsh.feature.settings.shellAccessOf
  */
 fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) {
     val open: (Route) -> Unit = { nav.navigate(it) }
-    composable<HomeRoute> { HomeScreen(home(), onSettings = { nav.openSettings(it) }, onAutomation = { nav.navigate(AutomationRoute) }, onPanel = { open(PanelRoute(it)) }) }
+    composable<HomeRoute> { HomeScreen(home(), onSettings = { nav.openSettings(it) },
+        onAutomation = { nav.navigate(AutomationRoute) }, onOverview = { nav.navigate(OverviewRoute) },
+        onPanel = { open(PanelRoute(it)) }) }
     composable<OnboardingRoute> { e -> OnboardingPage(nav, e, keyStep = false) }
     composable<OnboardingKeyRoute> { e -> OnboardingPage(nav, e, keyStep = true) }
     composable<EnhanceRoute> { e -> EnhanceStep(onDone = { nav.up(e) }) }
@@ -58,11 +62,25 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
         if (account != null && page != null) PlatformWebScreen(page, account) else Box(Modifier.fillMaxSize().dshBackground())
     }
     composable<AutomationRoute> { e ->
-        AutomationScreen(onBack = { nav.up(e) }, onNew = { prefill -> home().newSession(prefill); nav.toHome() }, onOpenRule = { open(RuleRoute(it.toString())) })
+        AutomationScreen(onBack = { nav.up(e) },
+            onNew = { prefill -> home().newSession(prefill); nav.toHome() },
+            onNewManual = { open(RuleEditorRoute()) },
+            onOpenRule = { open(RuleRoute(it.toString())) })
+    }
+    composable<OverviewRoute> { e ->
+        OverviewScreen(onBack = { nav.up(e) },
+            onOpenAutomation = { nav.navigate(AutomationRoute) },
+            onOpenRule = { open(RuleRoute(it.toString())) },
+            onOpenSession = { sid -> home().open(sid); nav.toHome() })
     }
     // Outside the settings graph: reached from the drawer as well as from a plugin's page; a page link pushes another.
     composable<PanelRoute> { e -> PanelScreen(onBack = { nav.up(e) }, onOpenPage = { open(PanelRoute(it)) }) }
-    composable<RuleRoute> { e -> RuleDetailScreen(onBack = { nav.up(e) }, onOpenSession = { sid -> home().open(sid); nav.toHome() }) }
+    composable<RuleRoute> { e -> RuleDetailScreen(onBack = { nav.up(e) },
+        onOpenSession = { sid -> home().open(sid); nav.toHome() },
+        onEdit = { id -> open(RuleEditorRoute(id.toString())) }) }
+    composable<RuleEditorRoute> { e ->
+        RuleEditorScreen(onBack = { nav.up(e) }, onDone = { nav.up(e) })
+    }
     navigation<SettingsGraph>(startDestination = SettingsRoute) {
         composable<SettingsRoute> { e -> InSettings(nav, e) { SettingsIndexScreen(onBack = { nav.up(e) }, open = open) } }
         composable<SectionRoute> { e ->
@@ -81,11 +99,30 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
         composable<MarketEntryRoute> { e -> ExtensionsPage(nav, e, e.toRoute<MarketEntryRoute>()) }
         composable<IndexesRoute> { e -> ExtensionsPage(nav, e, IndexesRoute) }
         composable<BuiltinPluginsRoute> { e -> ExtensionsPage(nav, e, BuiltinPluginsRoute) }
+        composable<BuiltinPluginRoute> { e -> ExtensionsPage(nav, e, e.toRoute<BuiltinPluginRoute>()) }
         composable<McpRoute> { e -> ExtensionsPage(nav, e, e.toRoute<McpRoute>()) }
         composable<AppNotesRoute> { e -> InSettings(nav, e) { AppNotesScreen(null, onBack = { nav.up(e) }, onOpen = { open(AppNotesGroupRoute(it)) }) } }
         composable<AppNotesGroupRoute> { e -> InSettings(nav, e) { AppNotesScreen(e.toRoute<AppNotesGroupRoute>().pkg, onBack = { nav.up(e) }) } }
         composable<AppPrivacyDetailRoute> { e -> InSettings(nav, e) {
             io.github.jackwener.dsh.feature.settings.AppPrivacyDetailScreen(e.toRoute<AppPrivacyDetailRoute>().pkg, onBack = { nav.up(e) }, onOpenNotes = { open(AppNotesGroupRoute(it)) })
+        } }
+        composable<DiagnosticsRoute> { e -> InSettings(nav, e) {
+            io.github.jackwener.dsh.feature.settings.DiagnosticsScreen(onBack = { nav.up(e) })
+        } }
+        composable<ShellGuideRoute> { e -> InSettings(nav, e) {
+            io.github.jackwener.dsh.feature.settings.ChannelGuideScreen(io.github.jackwener.dsh.feature.settings.ChannelGuide.Shizuku, onBack = { nav.up(e) })
+        } }
+        composable<LocalAdbRoute> { e -> InSettings(nav, e) {
+            io.github.jackwener.dsh.feature.settings.ChannelGuideScreen(io.github.jackwener.dsh.feature.settings.ChannelGuide.Adb, onBack = { nav.up(e) })
+        } }
+        composable<AgentScreenRoute> { e -> InSettings(nav, e) {
+            io.github.jackwener.dsh.feature.settings.ChannelGuideScreen(io.github.jackwener.dsh.feature.settings.ChannelGuide.Background, onBack = { nav.up(e) })
+        } }
+        composable<GrantedPermissionsRoute> { e -> InSettings(nav, e) {
+            io.github.jackwener.dsh.feature.settings.PermissionsScreen(grantedOnly = true, onBack = { nav.up(e) })
+        } }
+        composable<StorageAccessRoute> { e -> InSettings(nav, e) {
+            io.github.jackwener.dsh.feature.settings.StorageAccessScreen(onBack = { nav.up(e) })
         } }
     }
 }

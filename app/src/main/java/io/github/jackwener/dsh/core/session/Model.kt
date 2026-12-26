@@ -34,6 +34,10 @@ data class PendingApproval(
     val intent: ApprovalIntent.Data? = null,
     /** False when no deterministic read interface exists to verify the call's premise. */
     val preflightVerifiable: Boolean = true,
+    /** Effective finality sink at decision time (already excludes unrestricted tools). */
+    val finalitySink: Boolean = false,
+    /** Automation rule that triggered this run, when any. */
+    val ruleId: String? = null,
 )
 
 data class PendingQuestion(

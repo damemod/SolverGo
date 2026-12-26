@@ -10,6 +10,8 @@ import io.github.jackwener.dsh.core.capability.Cards
 import io.github.jackwener.dsh.core.capability.UndoLedger
 import io.github.jackwener.dsh.core.capability.ShotStore
 import io.github.jackwener.dsh.core.data.EventEntity
+import io.github.jackwener.dsh.core.data.MemoryLogic
+import io.github.jackwener.dsh.core.data.MemoryStore
 import io.github.jackwener.dsh.core.data.RuleDao
 import io.github.jackwener.dsh.core.data.SearchHit
 import io.github.jackwener.dsh.core.data.SessionDao
@@ -85,7 +87,13 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
-enum class ApprovalOutcome { AllowOnce, AllowSession, Reject }
+sealed interface ApprovalOutcome {
+    data object AllowOnce : ApprovalOutcome
+    data object AllowSession : ApprovalOutcome
+    data object Reject : ApprovalOutcome
+    /** F-19: user checked specific rows of a `file_move` plan; only those rows may execute. */
+    data class SelectedPlan(val selected: Set<Int>) : ApprovalOutcome
+}
 
 /** The engine refused a conversation's model route (`android/session/model`, #53). */
 class SessionModelRefused(val label: String, message: String, cause: Throwable) : Exception(message, cause)
@@ -116,6 +124,8 @@ class SessionStore @Inject constructor(
     private val safRootsStore: dagger.Lazy<io.github.jackwener.dsh.core.capability.tools.SafRootsStore>,
     /** How to put back what a Change card's call changed (docs/RESULT-CARDS.md §3). */
     private val undo: UndoLedger,
+    /** On-device user memory: frozen into the first prompt of a local conversation. */
+    private val memory: MemoryStore,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> android.util.Log.e(TAG, "session task crashed", e) })
     private val states = ConcurrentHashMap<String, MutableStateFlow<SessionLive>>()
@@ -566,6 +576,7 @@ class SessionStore @Inject constructor(
         val now = System.currentTimeMillis()
         val existing = dao.get(sessionId)
         val live = flowOf(sessionId).value
+        val cfg = settings.current()
         attempts.merge(sessionId, 1, Int::plus)
         // 来源由调用方证明，不能靠正文前缀：APP_PROMPT_PREFIX 是普通字符串 "[DSH] "，用户若在闲置
         // 会话输入 "[DSH] password=hunter2" 曾能冒充 App 提示词、跳过脱敏，明文进标题和引擎请求；
@@ -585,7 +596,7 @@ class SessionStore @Inject constructor(
         if (existing?.parentId == null) ownedRoots += sessionId
         // A conversation the user starts keeps its own model from now on (#53): the one picked in the
         // composer, else a copy of the default. Automation runs keep following the default.
-        val ownModel = live.model ?: settings.current().takeIf { existing == null && ruleId == null && ruleIdOfSession(sessionId) == null && live.hostId == null }?.let(SessionModels::default)
+        val ownModel = live.model ?: cfg.takeIf { existing == null && ruleId == null && ruleIdOfSession(sessionId) == null && live.hostId == null }?.let(SessionModels::default)
         if (existing == null) dao.upsert(SessionEntity(sessionId, sentText.lineSequence().first().take(40), now, now, ruleId, running = true, preset = live.preset.id, modeId = live.modeId,
             modelProvider = ownModel?.provider, modelId = ownModel?.model, modelEffort = ownModel?.effort, hostId = live.hostId))
         else dao.setRunning(sessionId, true)
@@ -633,9 +644,26 @@ class SessionStore @Inject constructor(
             sendPendingWorkingDirectory(sdk, sessionId)
             // What the user undid on result cards since the model last heard from them (§3): a note before the message.
             val note = CardNotes.pending(flowOf(sessionId).value.events)
+            // L2 user memory: one frozen snapshot on the first user prompt of a local conversation.
+            // Mid-session writes never mutate this prompt prefix, keeping the model's cache stable.
+            val snapshot = if (!appPrompt && live.hostId == null && cfg.memoryEnabled &&
+                live.events.none { it.isHumanPrompt() }) {
+                val entries = memory.memoriesNow()
+                val chosen = MemoryLogic.selectForInjection(entries, text, now = now)
+                if (chosen.isEmpty()) ""
+                else {
+                    // One local audit record of exactly which memories entered the prompt prefix.
+                    appendLocal(sessionId, "app/memory", buildJsonObject {
+                        putJsonArray("keys") { chosen.forEach { add(it.key) } }
+                        put("count", entries.size)
+                    })
+                    MemoryLogic.snapshot(entries, text, now = now)
+                }
+            } else ""
             val request = buildJsonObject {
                 put("sessionId", sessionId)
                 putJsonArray("contentBlocks") {
+                    if (snapshot.isNotEmpty()) addJsonObject { put("type", "text"); put("text", snapshot) }
                     note?.let { addJsonObject { put("type", "text"); put("text", it) } }
                     // sentText: credentials the user pasted are already masked (see the top of prompt()).
                     addJsonObject { put("type", "text"); put("text", sentText) }
@@ -859,9 +887,19 @@ class SessionStore @Inject constructor(
         try { target.stop() } finally { stoppingRuntimes -= key }
         cancelPending(target.hostId)
         running.forEach { id ->
+            // A stop can interrupt a batch of outward actions: record a deterministic account of
+            // what already took effect before closing the turn, so the user does not have to dig
+            // through the trajectory or repeat completed work on "continue".
+            val summary = runCatching {
+                StopSummary.fromEvents(
+                    dao.events(id).takeLast(300).map { StopSummary.Event(it.seq, it.type, it.json) },
+                    riskOf = { capabilities.descriptor(it)?.risk },
+                ).summary
+            }.getOrNull()
             dao.setRunning(id, false)
             autoContinued.remove(id)
-            appendLocal(id, "app/stopped", JsonObject(emptyMap()))
+            appendLocal(id, "app/stopped", if (summary.isNullOrBlank()) JsonObject(emptyMap())
+                else buildJsonObject { put("summary", summary) })
             mutate(id) { it.idle() }
         }
     }
@@ -1442,7 +1480,7 @@ class SessionStore @Inject constructor(
                 argsDigest = p.s("argsDigest"),
                 displayedIntentDigest = ctx.consent.displayedIntentDigest,
                 bindingMethod = ctx.consent.bindingMethod,
-                finalitySink = ctx.descriptor?.finalitySink,
+                finalitySink = ctx.finalitySink,
                 channel = ctx.descriptor?.channel?.id,
                 untrusted = flowOf(sessionId).value.untrustedSinceUser,
                 unrestricted = ctx.unrestricted,
@@ -1464,9 +1502,10 @@ class SessionStore @Inject constructor(
             bindings.expect(sessionId, cid, tool, p.s("argsDigest"), gen, System.currentTimeMillis(), ctx.consent)
         }
         if (ruleId != null) {
-            // Unattended: never prompt; allow only what the rule's owner approved.
+            // Unattended: never prompt; allow only what the rule's owner approved. Automation writes
+            // mint new unattended authority, so even a whitelisted rule cannot grant them.
             val spec = rules.get(ruleId)?.let { RpcJson.decodeFromString(RuleSpec.serializer(), it.specJson) }
-            val allowed = spec != null && tool in spec.allowedTools
+            val allowed = !ApprovalPolicy.needsExplicitCard(tool) && spec != null && tool in spec.allowedTools
             if (allowed) bindApproved()
             audit(ApprovalAudit.SCOPE_UNATTENDED, if (allowed) ApprovalAudit.RESULT_ALLOWED_ONCE else ApprovalAudit.RESULT_REJECTED, null, null, ruleId.toString(),
                 source = ApprovalAudit.SOURCE_RULE_AGENT, ruleId = ruleId.toString())
@@ -1477,7 +1516,7 @@ class SessionStore @Inject constructor(
             PermissionPreset.ReadOnly -> {
                 // Read-only adb_op catalog entries are read-only capabilities: they are allowed
                 // exactly like any other read tool, without a card, and never change the device.
-                if (ctx.risk == Risk.read && !ctx.outward) {
+                if (ApprovalPolicy.presetAutoAllows(tool, live.preset, ctx.risk, ctx.outward, ctx.presetOnce, ctx.unrestricted, ctx.unrestrictedOptIn)) {
                     audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, live.preset.id)
                     bindApproved()
                     return "allowed-once"
@@ -1485,17 +1524,15 @@ class SessionStore @Inject constructor(
                 audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_REJECTED, ctx.risk, ctx.outward, live.preset.id)
                 return "rejected"
             }
-            // P0′-SEC T0-3 + review: Full auto-allows only non-outward, non-dangerous tools. A
-            // dangerous tool (e.g. file_delete_confirm, whose probe token the model can obtain)
-            // must always show its approval card, otherwise two-stage deletion never reaches the
-            // user and the risk classification is meaningless.
-            PermissionPreset.Full -> if (!ctx.outward && !ctx.presetOnce && ctx.risk != Risk.dangerous && (!ctx.unrestricted || ctx.unrestrictedOptIn)) {
+            // P0′-SEC T0-3 + review: Full auto-allows only non-outward, non-dangerous tools;
+            // automation writes always require a separate card (ApprovalPolicy).
+            PermissionPreset.Full -> if (ApprovalPolicy.presetAutoAllows(tool, live.preset, ctx.risk, ctx.outward, ctx.presetOnce, ctx.unrestricted, ctx.unrestrictedOptIn)) {
                 audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, live.preset.id)
                 bindApproved()
                 return "allowed-once"
             }
             // P0′-SEC T0-3: Ask also confirms outward egress; only pure on-device reads auto-pass.
-            PermissionPreset.Ask -> if (!ctx.outward && !ctx.presetOnce && (ctx.risk == Risk.sensitive || ctx.risk == Risk.read) && (!ctx.unrestricted || ctx.unrestrictedOptIn)) {
+            PermissionPreset.Ask -> if (ApprovalPolicy.presetAutoAllows(tool, live.preset, ctx.risk, ctx.outward, ctx.presetOnce, ctx.unrestricted, ctx.unrestrictedOptIn)) {
                 audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, live.preset.id)
                 bindApproved()
                 return "allowed-once"
@@ -1504,7 +1541,8 @@ class SessionStore @Inject constructor(
         // a grant covers one scope (tool + the resource its arguments name), never a whole tool.
         // A different path / recipient / command asks again. Dangerous tools are never covered
         // (two-stage delete relies on this); outward tools ARE — the user decides that by the grant.
-        if (ctx.canDelegate && sessionGrants.allows(sessionId, ctx.scope) != null) {
+        // Automation writes are never covered by a session grant.
+        if (ctx.canDelegate && !ApprovalPolicy.needsExplicitCard(tool) && sessionGrants.allows(sessionId, ctx.scope) != null) {
             audit(ApprovalAudit.SCOPE_SESSION_GRANT, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, live.preset.id)
             bindApproved()
             return "allowed-once"
@@ -1555,6 +1593,50 @@ class SessionStore @Inject constructor(
                     audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_REJECTED, ctx.risk, ctx.outward, flowOf(sessionId).value.preset.id)
                     "rejected"
                 }
+                is ApprovalOutcome.SelectedPlan -> {
+                    val parsed = runCatching { RpcJson.parseToJsonElement(args.orEmpty()) as? JsonObject }.getOrNull()
+                    val plan = parsed?.let { FileMovePlan.parse(it) }
+                    val narrowed = plan?.narrowed(outcome.selected)
+                    val valid = plan != null && narrowed != null && tool == "file_move" &&
+                        outcome.selected.all { it in plan.items.indices }
+                    if (!valid) {
+                        audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_REJECTED, ctx.risk, ctx.outward, flowOf(sessionId).value.preset.id)
+                        "rejected"
+                    } else {
+                        // The engine's whole batch is refused; only the checked rows run as one
+                        // deterministic app-initiated call whose consent digest covers exactly those rows.
+                        audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_REJECTED, ctx.risk, ctx.outward, flowOf(sessionId).value.preset.id)
+                        val display = plan.display(outcome.selected)
+                        val dispatchedDigest = FileMovePlan.argsDigest(narrowed)
+                        val planCallId = "plan-${UUID.randomUUID()}"
+                        appendLocal(sessionId, ApprovalAudit.TYPE, ApprovalAudit.record(
+                            tool = tool,
+                            scope = ApprovalAudit.SCOPE_CARD,
+                            result = ApprovalAudit.RESULT_ALLOWED_ONCE,
+                            preset = flowOf(sessionId).value.preset.id,
+                            risk = ctx.risk?.name,
+                            outward = ctx.outward,
+                            callId = planCallId,
+                            source = ApprovalAudit.SOURCE_APP,
+                            argsDigest = dispatchedDigest,
+                            displayedIntentDigest = ApprovalIntent.binding(display, dispatchedDigest, System.currentTimeMillis()).displayedIntentDigest,
+                            bindingMethod = ApprovalIntent.ConsentBinding.METHOD,
+                        ), forcePersist = true)
+                        capabilities.invoke(buildJsonObject {
+                            put("tool", tool)
+                            put("sessionId", sessionId)
+                            put("callId", planCallId)
+                            put("args", narrowed)
+                            put("argsDigest", dispatchedDigest)
+                        }, viaEngine = false)
+                        appendLocal(sessionId, "app/notice", buildJsonObject {
+                            put("kind", PLAN_EXECUTED)
+                            put("text", context.getString(R.string.plan_executed_n, outcome.selected.size, plan.items.size))
+                            put("note", "$tool: executed ${outcome.selected.size}/${plan.items.size} checked rows")
+                        })
+                        "rejected"
+                    }
+                }
             }
         }
 
@@ -1571,7 +1653,8 @@ class SessionStore @Inject constructor(
                     val shownScope = if (canAlways) ctx.scope else null
                     val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, ctx.risk, canAlways, shownScope,
                         untrusted = ctx.untrusted, outward = ctx.outward, unrestricted = ctx.unrestricted,
-                        intent = ctx.intent, preflightVerifiable = descriptor?.preflightVerifiable ?: false), key, approvals, deferred) {
+                        intent = ctx.intent, preflightVerifiable = descriptor?.preflightVerifiable ?: false,
+                        finalitySink = ctx.finalitySink, ruleId = ruleId?.toString()), key, approvals, deferred) {
                         if (!AppVisibility.isForeground) announceWaiting(
                             sessionId, context.getString(R.string.notif_approval_title),
                             context.getString(R.string.notif_approval_text, tool), requestKey = quickAnswer)

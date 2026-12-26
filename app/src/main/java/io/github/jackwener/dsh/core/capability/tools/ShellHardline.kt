@@ -40,10 +40,78 @@ object ShellHardline {
      * INPUT_* keep those guards; free-form shell commands use them at their own risk and are
      * refused here at the floor.
      */
-    private val SCREEN_COMMAND = Regex(
-        "(?m)(?:^|[;&|()\\n])\\s*(?:[A-Za-z_][A-Za-z0-9_]*=\\S*\\s+)*(?:(?:busybox|toybox|toolbox)\\s+)?" +
-            "(?:(?:screencap|screenrecord|uiautomator|monkey)(?![\\w-])" +
-            "|input\\s+(?:-[A-Za-z]+\\s+(?:\\d+\\s+)?)*(?:tap|swipe|text|keyevent|keycombination|motionevent|draganddrop|roll|touchscreen)\\b)",
+    private val SCREEN_TOOLS = setOf("screencap", "screenrecord", "uiautomator", "monkey")
+    private val INPUT_ACTIONS = setOf("tap", "swipe", "text", "keyevent", "keycombination", "motionevent", "draganddrop", "roll", "touchscreen")
+    private val WRAPPERS = setOf("sudo", "command", "exec", "nohup", "time", "nice", "ionice", "stdbuf", "doas", "setsid", "unbuffer", "builtin", "env",
+        "busybox", "toybox", "toolbox")
+    private val SHELLS = setOf("sh", "bash", "mksh", "zsh", "dash", "ash", "ksh", "eval", "source", "su")
+    private val QUOTED = Regex("\"((?:\\\\.|[^\"\\\\])*)\"|'([^']*)'")
+    private const val MAX_DEPTH = 6
+    private val SHELL_HEAD = Regex(
+        "(?<![\\w-])(?:sh|bash|mksh|zsh|dash|ash|ksh|eval|source|su)(?![\\w-])")
+    private val SHELL_C = Regex(
+        "(?<![\\w-])(?:sh|bash|mksh|zsh|dash|ash|ksh|eval|source|su)(?![\\w-])\\s+(?:-[A-Za-z]+\\s+)*-c(?![\\w-])")
+
+    /**
+     * Count the longest chain of quoted shell payloads before inspecting any command inside it.
+     * Checking depth first guarantees that nesting beyond the inspectable limit fails closed with
+     * `nested-depth` rather than being reported as whichever inner payload happened to be found.
+     */
+    private fun nestingDepth(command: String, depth: Int = 0): Int {
+        if (depth > MAX_DEPTH) return depth
+        var max = depth
+        for (m in QUOTED.findAll(command)) {
+            val inner = m.groupValues[1].ifEmpty { m.groupValues[2] }.replace("\\\"", "\"")
+            if (SHELL_HEAD.containsMatchIn(inner)) max = maxOf(max, nestingDepth(inner, depth + 1))
+        }
+        return max
+    }
+
+    /** Mirrors the engine's `checkText` depth limit: unparseable nesting fails closed. */
+    private fun screenShell(command: String, depth: Int): Verdict? {
+        if (depth > MAX_DEPTH) return Verdict("nested-depth", "nests shell commands deeper than the inspectable limit of $MAX_DEPTH")
+        for (segment in command.split(Regex("[;&|\n]"))) {
+            val words = segment.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            var i = 0
+            // Assignment prefixes and wrappers only move the command word; they never hide a screen command.
+            while (i < words.size && (words[i].matches(Regex("^[A-Za-z_]\\w*=")) || words[i].lowercase() in WRAPPERS)) i++
+            if (i >= words.size) continue
+            val head = words[i].substringAfterLast('/').lowercase()
+            if (head in SCREEN_TOOLS) return Verdict("screen-shell",
+                "reads or controls the screen through a free-form shell command, bypassing the screen privacy and untrusted-result guards; use screen_* or adb_op UI_DUMP/SCREENCAP/INPUT_* instead")
+            if (head == "input") {
+                var j = i + 1
+                while (j < words.size) {
+                    val w = words[j]
+                    if (w.startsWith("-")) { j += if (w in setOf("-d", "-t", "-s", "-e", "--display")) 2 else 1; continue }
+                    if (w.lowercase() in INPUT_ACTIONS) return Verdict("screen-shell",
+                        "sends touches, keys or text through a free-form shell command, bypassing the screen privacy and untrusted-result guards; use screen_* or adb_op UI_DUMP/SCREENCAP/INPUT_* instead")
+                    break
+                }
+            }
+            if (head in SHELLS) {
+                // `sh -c "input tap 1 2"`, `eval "..."`, `su -c "..."` and similar nested shells.
+                for (m in QUOTED.findAll(segment)) {
+                    val inner = m.groupValues[1].ifEmpty { m.groupValues[2] }.replace("\\\"", "\"")
+                    screenShell(inner, depth + 1)?.let { return it }
+                }
+                val minusC = words.indexOfFirst { it == "-c" }
+                if (minusC >= 0 && words.getOrNull(minusC + 1) != null && !QUOTED.containsMatchIn(segment)) {
+                    screenShell(words.drop(minusC + 1).joinToString(" "), depth + 1)?.let { return it }
+                }
+            }
+        }
+        // `echo "input tap 1 2" | sh`: literal screen commands piped into a shell execute there.
+        if (Regex("\\|\\s*[A-Za-z_./]*\\b(?:sh|bash|mksh|zsh|dash|ash|ksh)\\b", RegexOption.IGNORE_CASE).containsMatchIn(command) &&
+            SCREEN_PAYLOAD.containsMatchIn(command.substringBeforeLast('|'))) {
+            return Verdict("screen-shell", "pipes a screen command into a shell, bypassing the screen privacy and untrusted-result guards")
+        }
+        return null
+    }
+
+    private val SCREEN_PAYLOAD = Regex(
+        "\\b(?:screencap|screenrecord|uiautomator|monkey)\\b" +
+            "|\\binput\\s+(?:-[A-Za-z]+\\s+(?:\\S+\\s+)?)*(?:tap|swipe|text|keyevent|keycombination|motionevent|draganddrop|roll|touchscreen)\\b",
         RegexOption.IGNORE_CASE)
 
     /** Roots that must never be recursively removed. */
@@ -69,8 +137,13 @@ object ShellHardline {
         if (WIPE.containsMatchIn(c)) return Verdict("wipe", "erases device data or triggers a factory reset")
         if (DISK.containsMatchIn(c)) return Verdict("disk-tool", "rewrites partitions or flashes the device")
         if (SELINUX_OFF.containsMatchIn(c)) return Verdict("selinux-off", "disables SELinux enforcement")
-        if (SCREEN_COMMAND.containsMatchIn(c)) return Verdict("screen-shell",
-            "reads or controls the screen through a free-form shell command, bypassing the screen privacy and untrusted-result guards; use screen_* or adb_op UI_DUMP/SCREENCAP/INPUT_* instead")
+        // Count nested shell invocations directly as well as quoted payloads: mixed escaping can
+        // defeat quote matching, but a long chain of `-c` wrappers must still fail closed.
+        if (nestingDepth(c) > MAX_DEPTH)
+            return Verdict("nested-depth", "nests shell commands deeper than the inspectable limit of $MAX_DEPTH")
+        if (SHELL_C.findAll(c).count() > MAX_DEPTH)
+            return Verdict("nested-depth", "nests shell commands deeper than the inspectable limit of $MAX_DEPTH")
+        screenShell(c, 0)?.let { return it }
         // dd writing onto a real block device (not a benign pseudo-device).
         DD_OF.find(c)?.let { m ->
             val target = m.groupValues[1].trim()

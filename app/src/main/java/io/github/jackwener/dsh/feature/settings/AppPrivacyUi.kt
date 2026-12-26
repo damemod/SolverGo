@@ -78,39 +78,52 @@ fun GlobalRedactionRules(vm: SettingsViewModel) {
     }
 }
 
-/** Per-app privacy list: one row per installed app, with status tags and a tap into the app's policy. */
+/** 分应用隐私的完整子页：自带顶栏与 LazyColumn，长应用列表不再和主隐私页的滚动叠在一起。 */
 @Composable
-fun AppPrivacyList(vm: SettingsViewModel, onOpen: (String) -> Unit) {
+fun AppPrivacyListScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onOpenNotes: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
     val c = Dsh.colors
     val s by vm.settings.collectAsStateWithLifecycle()
     val loaded by vm.installedApps.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.loadInstalledApps() }
     var q by remember { mutableStateOf("") }
-    SettingsGroupTitle(stringResource(R.string.privacy_per_app))
-    Text(stringResource(R.string.privacy_per_app_desc), Modifier.padding(start = 4.dp, bottom = 8.dp),
-        style = DshType.xs13, color = c.labelTertiary)
-    Box(Modifier.padding(bottom = 8.dp)) {
-        DInput(q, { q = it }, placeholder = stringResource(R.string.search), minHeight = 34.dp)
-    }
-    if (loaded == null) {
-        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { Spinner(20.dp) }
-    } else {
-        SettingsCard {
-            val shown = loaded.orEmpty().filter { q.isBlank() || it.first.contains(q, true) || it.second.contains(q, true) }
-            shown.forEachIndexed { i, (label, pkg) ->
-                val blocked = pkg in s.screenBlocked
-                val notifBlocked = pkg in s.notificationBlocked
-                val patterns = s.screenRedactionByApp[pkg].orEmpty().size
-                SettingsRow(label, pkg, divider = i > 0, onClick = { onOpen(pkg) },
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (blocked) Tag(stringResource(R.string.privacy_status_blocked), Tone.Error)
-                            if (notifBlocked) Tag(stringResource(R.string.privacy_status_notif), Tone.Warn)
-                            if (patterns > 0) Tag(stringResource(R.string.privacy_status_patterns, patterns), Tone.Neutral)
-                            DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary)
-                        }
-                    })
+    Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding().imePadding()) {
+        DTopBar(stringResource(R.string.privacy_per_app), onBack)
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp).navigationBarsPadding()) {
+            item {
+                Text(stringResource(R.string.privacy_per_app_desc), Modifier.padding(start = 4.dp, bottom = 8.dp),
+                    style = DshType.xs13, color = c.labelTertiary)
+                Box(Modifier.padding(bottom = 8.dp)) {
+                    DInput(q, { q = it }, placeholder = stringResource(R.string.search), minHeight = 34.dp)
+                }
+                // App 经验 belongs to the same per-app channel, not a separate row in the main privacy page.
+                SettingsCard(Modifier.padding(bottom = 12.dp)) {
+                    SettingsRow(stringResource(R.string.privacy_app_notes), stringResource(R.string.privacy_app_notes_desc),
+                        divider = false, onClick = onOpenNotes,
+                        trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
+                }
             }
+            if (loaded == null) {
+                item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { Spinner(20.dp) } }
+            } else {
+                val shown = loaded.orEmpty().filter { q.isBlank() || it.first.contains(q, true) || it.second.contains(q, true) }
+                items(shown, key = { it.second }) { (label, pkg) ->
+                    val blocked = pkg in s.screenBlocked
+                    val notifBlocked = pkg in s.notificationBlocked
+                    val patterns = s.screenRedactionByApp[pkg].orEmpty().size
+                    SettingsCard(Modifier.padding(bottom = 6.dp)) {
+                        SettingsRow(label, pkg, divider = false, onClick = { onOpen(pkg) },
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (blocked) Tag(stringResource(R.string.privacy_status_blocked), Tone.Error)
+                                    if (notifBlocked) Tag(stringResource(R.string.privacy_status_notif), Tone.Warn)
+                                    if (patterns > 0) Tag(stringResource(R.string.privacy_status_patterns, patterns), Tone.Neutral)
+                                    DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary)
+                                }
+                            })
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 }
