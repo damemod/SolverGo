@@ -295,11 +295,9 @@ private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Sett
             var heroFocused by remember { mutableStateOf(false) }
             val heroExpanded = heroFocused || !composer.isEmpty
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val heroWidth by animateDpAsState(
-                    metrics.composerWidth(maxWidth, heroExpanded, restFraction = 0.94f),
-                    tween(220, easing = FastOutSlowInEasing), label = "hero-composer-width",
-                )
-                Box(Modifier.width(heroWidth)) {
+                // New-session composer spans almost the full width (horizontal length, not height):
+                // no unused side margins and no width jump when focus expands the editor.
+                Box(Modifier.width((maxWidth - 12.dp).coerceAtLeast(200.dp))) {
                     ComposerSlot(vm, composer, settings, live, conv, hero = true, onAutomation = onAutomation,
                         onManageModes = { onSettings("Modes") }, onFocusChange = { heroFocused = it }, expanded = heroExpanded)
                 }
