@@ -51,6 +51,19 @@ class ShellHardlineTest {
         allowed("rm -rf /data/local/tmp/dsh-test-cache")
     }
 
+    @Test fun `direct screen capture and input through a shell string are blocked`() {
+        listOf(
+            "screencap -p /sdcard/s.png", "screenrecord /sdcard/s.mp4", "uiautomator dump /sdcard/ui.xml",
+            "input tap 100 200", "input -d 0 swipe 1 2 3 4 100", "input text hello", "input keyevent 4",
+            "cd /tmp && toybox input tap 1 2", "monkey -p com.example 1",
+        ).forEach { assertEquals(it, "screen-shell", blocked(it)?.rule) }
+    }
+
+    @Test fun `screen-like text in arguments is not a shell command`() {
+        allowed("echo \"input tap 1 2\" > /sdcard/note.txt")
+        allowed("grep -r screencap /sdcard/Download")
+    }
+
     @Test fun `ordinary commands and benign text are allowed`() {
         allowed("")
         allowed("   ")

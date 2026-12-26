@@ -708,19 +708,47 @@ class ScreenTools @Inject constructor(
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 val d = t.displayId
                 if (t.agent && agent.showsProtected(d)) return protectedScreen(call, t, name)
-                if (!controlMode().a11yScreen || DshAccessibilityService.instance == null) return ToolResult.error("accessibility_required",
-                    "Setting a wheel picker needs the accessibility service (the shell structure has no picker scroll actions).")
+                val mode = controlMode()
+                val a11y = DshAccessibilityService.instance.takeIf { mode.a11yScreen }
+                val shell = mode.shellScreen && deviceShell.available()
+                if (a11y == null && !shell) return ToolResult.error("accessibility_required",
+                    "Setting a wheel picker needs accessibility or Shizuku/ADB (shell drags); neither is available.")
                 val value = args.reqStr("value").trim().ifEmpty { throw InvalidArgsException("value is empty") }
-                val r = read(call, d, fresh = true) ?: return ToolResult.error("screen_unreadable", "The screen could not be read.")
-                val hit = locate(call, d, args.only("node"), r) ?: throw InvalidArgsException("Give node: the id of the wheel or of the value it shows (call screen_read first)")
+                val r = read(call, d, fresh = true)
+                val hit = if (r != null) {
+                    locate(call, d, args.only("node"), r)
+                } else {
+                    // Without a structural read the only valid id is a recognised-text id from the
+                    // last screen_read of this display; element ids cannot be resolved.
+                    val raw = args.reqStr("node")
+                    val id = StableIds.normalize(raw)
+                    val line = id.drop(1).toIntOrNull()?.takeIf { id.startsWith("t") }?.let { view(call, d).ocr.getOrNull(it - 1) }
+                        ?: throw InvalidArgsException("Unknown text id $raw: the screen has no structural read, so only a current t<n> id from screen_read works")
+                    Hit(null, line.x, line.y, line.text)
+                } ?: throw InvalidArgsException("Give node: the id of the wheel or of the value it shows (call screen_read first)")
                 val (x, y) = hit.node?.let { n -> Rect().also(n::getBoundsInScreen).let { it.centerX() to it.centerY() } } ?: (hit.x to hit.y)
                 val m = metrics(d)
                 val watch = if (t.agent) agent.watch(call.sessionId) else null
-                val setter = WheelSetter(svc(), d, m.heightPixels, m.density) {
+                val recognize: suspend () -> List<OcrLine>? = {
                     screenshot(t)?.takeUnless { ScreenAccess.isBlank(it) }?.let { b -> runCatching { ocr.read(b) }.getOrNull() }
                 }
+                val setter = if (a11y != null) {
+                    WheelSetter(a11y, d, m.heightPixels, m.density, recognize = recognize)
+                } else {
+                    WheelSetter(
+                        svc = null,
+                        displayId = d,
+                        screenHeight = m.heightPixels,
+                        density = m.density,
+                        elements = { screenAccess.structure(d, true).structure?.snap?.elements.orEmpty() },
+                        onDrag = { drag, display ->
+                            deviceShell.execArgv(SwipeFallback.argv(display, drag.x, drag.fromY, drag.x, drag.toY, drag.durationMs)).code == 0
+                        },
+                        recognize = recognize,
+                    )
+                }
                 return when (val out = setter.set(hit.node, x, y, value)) {
-                    is WheelSetter.Done -> after(call, t, r.frame, listOfNotNull(hit.note,
+                    is WheelSetter.Done -> after(call, t, r?.frame, listOfNotNull(hit.note,
                         "Wheel set: value \"${out.value}\" (from \"${out.from}\", ${out.attempts} attempts, method ${out.method})").joinToString("\n"), watch)
                     is WheelSetter.Failed -> ToolResult.error(out.code, listOfNotNull(hit.note, out.message).joinToString("\n"))
                 }

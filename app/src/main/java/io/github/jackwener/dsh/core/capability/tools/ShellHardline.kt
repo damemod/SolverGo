@@ -34,6 +34,18 @@ object ShellHardline {
 
     private val SELINUX_OFF = Regex("\\bsetenforce\\s+0\\b", RegexOption.IGNORE_CASE)
 
+    /**
+     * Direct screen capture or input through a shell string bypasses [ScreenPrivacy] and the
+     * untrusted-result pipeline. The structured screen tools and `adb_op` UI_DUMP / SCREENCAP /
+     * INPUT_* keep those guards; free-form shell commands use them at their own risk and are
+     * refused here at the floor.
+     */
+    private val SCREEN_COMMAND = Regex(
+        "(?m)(?:^|[;&|()\\n])\\s*(?:[A-Za-z_][A-Za-z0-9_]*=\\S*\\s+)*(?:(?:busybox|toybox|toolbox)\\s+)?" +
+            "(?:(?:screencap|screenrecord|uiautomator|monkey)(?![\\w-])" +
+            "|input\\s+(?:-[A-Za-z]+\\s+(?:\\d+\\s+)?)*(?:tap|swipe|text|keyevent|keycombination|motionevent|draganddrop|roll|touchscreen)\\b)",
+        RegexOption.IGNORE_CASE)
+
     /** Roots that must never be recursively removed. */
     private val PROTECTED = listOf(
         "/", "/sdcard", "/storage", "/storage/emulated", "/storage/emulated/0", "/storage/self",
@@ -57,6 +69,8 @@ object ShellHardline {
         if (WIPE.containsMatchIn(c)) return Verdict("wipe", "erases device data or triggers a factory reset")
         if (DISK.containsMatchIn(c)) return Verdict("disk-tool", "rewrites partitions or flashes the device")
         if (SELINUX_OFF.containsMatchIn(c)) return Verdict("selinux-off", "disables SELinux enforcement")
+        if (SCREEN_COMMAND.containsMatchIn(c)) return Verdict("screen-shell",
+            "reads or controls the screen through a free-form shell command, bypassing the screen privacy and untrusted-result guards; use screen_* or adb_op UI_DUMP/SCREENCAP/INPUT_* instead")
         // dd writing onto a real block device (not a benign pseudo-device).
         DD_OF.find(c)?.let { m ->
             val target = m.groupValues[1].trim()

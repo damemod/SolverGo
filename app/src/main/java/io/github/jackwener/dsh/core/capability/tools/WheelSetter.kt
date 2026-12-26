@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import io.github.jackwener.dsh.core.capability.OcrLine
+import io.github.jackwener.dsh.core.capability.UiElement
 import io.github.jackwener.dsh.core.capability.WheelColumn
 import io.github.jackwener.dsh.core.capability.WheelCycle
 import io.github.jackwener.dsh.core.capability.WheelItem
@@ -24,10 +25,17 @@ import kotlin.math.sign
  * arithmetic lives in [WheelPlan] / [WheelColumn] (pure, unit-tested).
  */
 internal class WheelSetter(
-    private val svc: DshAccessibilityService,
+    private val svc: DshAccessibilityService?,
     private val displayId: Int,
     private val screenHeight: Int,
     private val density: Float,
+    /**
+     * Structural elements of a fresh read when there is no accessibility service (the Shizuku/ADB
+     * `uiautomator` backend). They carry centres only, so a column is rebuilt around the pitch.
+     */
+    private val elements: (suspend () -> List<UiElement>)? = null,
+    /** A shell drag for non-accessibility control: true when `input swipe` exited 0. */
+    private val onDrag: (suspend (WheelPlan.Drag, Int) -> Boolean)? = null,
     /** Text lines recognized in a fresh screenshot of this screen, or null when there is none. */
     private val recognize: suspend () -> List<OcrLine>?,
 ) {
@@ -48,6 +56,8 @@ internal class WheelSetter(
     private var attempts = 0
     private var everMoved = false
     private var atEnd = false
+    /** A shell drag failed before any value could be read back. */
+    private var dragError: String? = null
     /** A read-back found no value (the wheel left the screen, or recognition failed). */
     private var lostRead = false
     private val methods = LinkedHashSet<String>()
@@ -88,6 +98,7 @@ internal class WheelSetter(
         if (!atEnd && !lostRead && byDrag(container, source, target, x)) return done(from)
 
         val shown = "The wheel now shows \"$cur\" (was \"$from\"; $attempts attempts${methods.takeIf { it.isNotEmpty() }?.let { ", tried ${it.joinToString("+")}" } ?: ""})."
+        dragError?.let { return Failed("wheel_drag_failed", "$shown $it Check the selected control channel and retry.") }
         return when {
             lostRead -> Failed("wheel_unreadable", "$shown After a move its value could no longer be read; check with screen_read (ocr: true) or screen_capture.")
             atEnd -> Failed("wheel_at_end", "$shown It stopped moving at its end before reaching \"$target\": that value is probably not offered (out of range or another format). Check the options shown.")
@@ -101,17 +112,34 @@ internal class WheelSetter(
     // ── sources ──────────────────────────────────────────────────────────────
 
     /** Text nodes on screen that form a column through the seed (custom-drawn wheels that still label their items). */
-    private fun treeSource(x: Int, y: Int, half: Int): Source? {
-        fun items(): List<WheelItem> = svc.snapshot(displayId).nodes.mapNotNull { n ->
-            val label = n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val r = Rect().also(n::getBoundsInScreen)
-            if (r.isEmpty || n.isEditable) null else WheelItem(label.take(40), r.left, r.top, r.right, r.bottom)
+    private suspend fun treeSource(x: Int, y: Int, half: Int): Source? {
+        val fromElements = svc == null
+        suspend fun rawItems(): List<WheelItem> = if (fromElements) {
+            elements?.invoke().orEmpty().mapNotNull { n ->
+                val label = n.label?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                if (n.editable) null else WheelItem(label.take(40), n.x - 1, n.y, n.x + 1, n.y)
+            }
+        } else {
+            svc!!.snapshot(displayId).nodes.mapNotNull { n ->
+                val label = n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val r = Rect().also(n::getBoundsInScreen)
+                if (r.isEmpty || n.isEditable) null else WheelItem(label.take(40), r.left, r.top, r.right, r.bottom)
+            }
         }
-        val first = WheelPlan.column(items(), x, y, half) ?: return null
+        // A shell read has centres only: measure the column pitch, then give every item one
+        // slot of height so WheelColumn can read the item covering the centre line.
+        suspend fun readItems(): List<WheelItem> {
+            val raw = rawItems()
+            if (!fromElements) return raw
+            val pitch = WheelPlan.column(raw, x, y, half)?.let { WheelPlan.pitchOf(it) }?.toInt()
+                ?: return raw
+            return raw.map { WheelItem.around(it.text, it.cx, it.cy, pitch) }
+        }
+        val first = WheelPlan.column(readItems(), x, y, half) ?: return null
         val center = (first.first().cy + first.last().cy) / 2
         return object : Source {
             override suspend fun column(): WheelColumn? =
-                WheelPlan.column(items(), x, center, half, minItems = 2)?.let { WheelColumn(it, center) }
+                WheelPlan.column(readItems(), x, center, half, minItems = 2)?.let { WheelColumn(it, center) }
         }
     }
 
@@ -275,7 +303,19 @@ internal class WheelSetter(
             val drags = WheelPlan.drags(steps * mapping, pitch / gain, x, top, bottom,
                 (screenHeight * 0.06).toInt(), (screenHeight * 0.94).toInt(), slop)
             if (drags.isEmpty()) return false
-            for (d in drags) svc.drag(d.x.toFloat(), d.fromY.toFloat(), d.toY.toFloat(), d.durationMs, HOLD_MS, displayId)
+            for (d in drags) {
+                val moved = if (onDrag != null) {
+                    onDrag.invoke(d, displayId)
+                } else {
+                    val a11y = svc ?: return false
+                    a11y.drag(d.x.toFloat(), d.fromY.toFloat(), d.toY.toFloat(), d.durationMs, HOLD_MS, displayId)
+                    true
+                }
+                if (!moved) {
+                    dragError = "The shell drag failed (input swipe did not exit successfully)."
+                    return false
+                }
+            }
             val planned = drags.sumOf { abs(it.toY - it.fromY) - slop }.toDouble() / pitch
             val before = cur
             val m = moveResult(source, before, maxOf(planned.toInt(), 1) * steps.sign)

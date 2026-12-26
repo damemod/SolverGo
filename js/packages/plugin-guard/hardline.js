@@ -32,6 +32,18 @@ const FETCHERS = /\b(curl|wget|nc|ncat|busybox\s+wget|toybox\s+wget)\b/
 const SHELL_SINK = /\|\s*(?:\S*\/)?(?:sudo\s+)?(?:sh|bash|mksh|zsh|dash|ash|ksh|su|eval|source|python3?|perl|node)\b/
 const SYSTEM_PACKAGE = /^(android|com\.android\..+|com\.google\.android\..+|com\.google\..+|com\.qualcomm\..+|com\.qti\..+|com\.mediatek\..+|com\.miui\..+|com\.xiaomi\..+|com\.huawei\..+|com\.hihonor\..+|com\.honor\..+|com\.samsung\..+|com\.sec\..+|com\.oplus\..+|com\.coloros\..+|com\.oppo\..+|com\.heytap\..+|com\.vivo\..+|com\.bbk\..+|com\.iqoo\..+|com\.oneplus\..+|com\.realme\..+|com\.meizu\..+|com\.lenovo\..+|com\.motorola\..+|com\.zte\..+|com\.nubia\..+|com\.transsion\..+|com\.asus\..+|com\.sony\..+|com\.lge\..+|com\.nothing\..+|org\.codeaurora\..+|vendor\..+)$/
 const POWER_COMMANDS = new Set(['reboot', 'shutdown', 'poweroff', 'halt'])
+const SCREEN_COMMANDS = new Set(['screencap', 'screenrecord', 'uiautomator', 'monkey'])
+const INPUT_ACTIONS = new Set(['tap', 'swipe', 'text', 'keyevent', 'keycombination', 'motionevent', 'draganddrop', 'roll', 'touchscreen'])
+/** The action word of `input ...` (skipping `-d <display>` and other option values). */
+function inputAction(argv) {
+  for (let i = 1; i < argv.length; i += 1) {
+    const w = argv[i]
+    if (w === '-d' || w === '-t' || w === '-s' || w === '-e' || w === '--display') { i += 1; continue }
+    if (w.startsWith('-')) continue
+    return w
+  }
+  return undefined
+}
 const DISK_TOOLS = new Set(['blkdiscard', 'wipefs', 'sgdisk', 'sfdisk', 'fdisk', 'gdisk', 'parted', 'flash_image', 'erase_image', 'flash_eraseall', 'mtd'])
 const MKFS = /^(mkfs(\..+)?|mke2fs|mkswap|make_ext4fs|make_f2fs|mkdosfs|mkfs_vfat|newfs_msdos|mkexfatfs|mkntfs)$/
 const BENIGN_DEV = /^\/dev\/(null|zero|random|urandom|stdout|stderr|stdin|tty|fd\/\d+)$/
@@ -288,6 +300,8 @@ function checkSimple(argv, redirects, ctx, segment, depth) {
   }
   if (DISK_TOOLS.has(cmd)) return verdict('disk-tool', `${cmd} rewrites disk partitions or flash`, segment)
   if (POWER_COMMANDS.has(cmd)) return verdict('power', `${cmd} powers off or restarts the phone`, segment)
+  if (SCREEN_COMMANDS.has(cmd)) return verdict('screen-shell', `${cmd} reads or controls the screen through a free-form shell command, bypassing the screen privacy and untrusted-result guards; use screen_* or adb_op UI_DUMP/SCREENCAP/INPUT_* instead`, segment)
+  if (cmd === 'input' && INPUT_ACTIONS.has(inputAction(a))) return verdict('screen-shell', 'input sends touches, keys or text through a free-form shell command, bypassing the screen privacy and untrusted-result guards; use screen_* or adb_op UI_DUMP/SCREENCAP/INPUT_* instead', segment)
   if (cmd === 'svc' && a[1] === 'power' && /^(reboot|shutdown)$/.test(a[2] ?? '')) return verdict('power', `svc power ${a[2]} restarts or powers off the phone`, segment)
   if (cmd === 'setprop' && /^sys\.powerctl$|^ctl\.(start|restart)$/.test(a[1] ?? '') && (a[1] === 'sys.powerctl' || /reboot|shutdown/.test(a[2] ?? ''))) return verdict('power', `setprop ${a[1]} restarts or powers off the phone`, segment)
   if (cmd === 'cmd' && a[1] === 'power' && /^(reboot|shutdown|reboot-safe-mode)$/.test(a[2] ?? '')) return verdict('power', `cmd power ${a[2]} restarts or powers off the phone`, segment)

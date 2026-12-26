@@ -25,6 +25,11 @@ const blocked = {
   'settings-delete': ['settings delete global adb_enabled', 'settings delete secure enabled_accessibility_services'],
   'wipe': ['wipe data', 'am broadcast -a android.intent.action.MASTER_CLEAR'],
   'disk-tool': ['blkdiscard /dev/block/sda'],
+  'screen-shell': [
+    'screencap -p /sdcard/s.png', 'screenrecord /sdcard/s.mp4', 'uiautomator dump /sdcard/ui.xml',
+    'input tap 100 200', 'input -d 0 swipe 1 2 3 4 100', 'input text hello', 'input keyevent 4',
+    'sh -c "input tap 1 2"', 'toybox input tap 1 2', 'monkey -p com.example 1',
+  ],
 }
 const allowed = [
   'ls -la /sdcard', 'rm -rf /sdcard/Download/tmp', 'rm -rf ./build', 'rm -rf ~/cache', 'rm /sdcard/Download/a.txt',
@@ -33,6 +38,7 @@ const allowed = [
   'settings get global airplane_mode_on', 'settings put system screen_brightness 100', 'base64 -d a.b64 > out.bin',
   'echo aGk= | base64 -d', 'cat file | sh -n', 'curl -s https://example.com -o page.html', 'grep -r reboot ./docs',
   'mkfs.ext4 ./disk.img', 'git commit -m "reboot fix"',
+  'echo "input tap 1 2" > notes.txt', 'grep -r screencap ./docs', 'ls /sdcard/screencap',
 ]
 
 for (const [rule, cmds] of Object.entries(blocked)) {

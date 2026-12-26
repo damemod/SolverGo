@@ -21,9 +21,9 @@ DSH-Android 让模型在你的手机上执行动作：读写文件、操作 App 
 
 ### 2. 无障碍服务与屏幕隐私
 
-读屏、点按、滑动、文字输入优先使用无障碍服务；没有无障碍但已授权 Shizuku / 自连 ADB 时，主屏仍可通过 shell 用户的 `uiautomator dump` 读取界面结构、通过 `input`/`screencap` 执行动作与截图。开启其中任一通道后，模型可读取当前屏幕上的文本内容（含其他 App 的界面），并可模拟点击与输入；仅后台屏的结构读取仍要求无障碍。
+读屏、点按、滑动、文字输入优先使用无障碍服务；没有无障碍但已授权 Shizuku / 自连 ADB 时，主屏仍可通过 shell 用户的 `uiautomator dump` 读取界面结构、通过 `input`/`screencap` 执行动作与截图。开启其中任一通道后，模型可读取当前屏幕上的文本内容（含其他 App 的界面），并可模拟点击与输入；仅后台屏的结构读取仍要求无障碍。滚轮选择器在 shell 通道下通过受控的 `input swipe` 拖拽并读回当前值完成；自由字符串形式的 `screencap`/`screenrecord`/`uiautomator`/`monkey`/`input` 命令会在 App 侧与引擎侧 hardline 中被拒绝，屏幕操作必须走带隐私门和不可信结果标记的 `screen_*` 或结构化 `adb_op` 屏幕操作。
 
-设置 → 手机操控 可选 自动 / Shizuku / 无线调试 ADB / 无障碍。它只是**通道偏好**：四种模式下审批、参数摘要与绑定、屏幕隐私（按包禁屏与正则脱敏）、DSH 自窗口/前台校验、结构化 `adb_op` 屏幕操作（`UI_DUMP`/`INPUT_TAP`/`INPUT_SWIPE`/`INPUT_KEY`/`SCREENCAP`，仅主屏，与 `screen_*` 同一守卫）完全一致；显式选定的通道不可用时返回 `channel_unavailable`，不会静默改用另一条更宽松的通道。Shizuku/ADB 是更完整的通道（不依赖无障碍即可结构读取、执行与截图），无障碍模式不需要 shell 即可操作主屏；两者都不授予超出既有审批/权限模式的权力。`adb_shell`/`termux_run`/`bash` 的自由字符串仍可绕过屏幕隐私门（本项目已登记的硬缺口），因此屏幕操作应使用 `screen_*` 或结构化 `adb_op` 屏幕操作，而不是自由 shell。
+设置 → 手机操控 可选 自动 / Shizuku / 无线调试 ADB / 无障碍。它只是**通道偏好**：四种模式下审批、参数摘要与绑定、屏幕隐私（按包禁屏与正则脱敏）、DSH 自窗口/前台校验、结构化 `adb_op` 屏幕操作（`UI_DUMP`/`INPUT_TAP`/`INPUT_SWIPE`/`INPUT_KEY`/`SCREENCAP`，仅主屏，与 `screen_*` 同一守卫）完全一致；显式选定的通道不可用时返回 `channel_unavailable`，不会静默改用另一条更宽松的通道。Shizuku/ADB 是更完整的通道（不依赖无障碍即可结构读取、执行与截图），无障碍模式不需要 shell 即可操作主屏；两者都不授予超出既有审批/权限模式的权力。自由字符串中的屏幕命令（`screencap`/`screenrecord`/`uiautomator`/`monkey`/`input` 的动作子命令）会被两侧 hardline 拒绝（规则 `screen-shell`），避免绕过屏幕隐私门；等价变形与脚本内容仍受 hardline 词法黑名单的固有限制，屏幕操作应使用 `screen_*` 或结构化 `adb_op` 屏幕操作，而不是自由 shell。
 
 **默认数字助手**：设为系统默认助手后，DSH 在唤起时通过 `AssistStructure` 读取当前页面结构并作为首次上下文；它不是操控通道，不增加读屏/点击/后台执行能力。该路径同样执行按包禁屏与正则脱敏，密码变体输入框被替换为占位符，应用声明 `isAssistBlocked` 或不可见的节点被跳过。
 
