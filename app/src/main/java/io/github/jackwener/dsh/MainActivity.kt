@@ -73,6 +73,7 @@ data class MainBoot(
     val theme: ThemeMode,
     val themePack: String,
     val customThemePacks: List<CustomThemePack>,
+    val fontScale: Float,
     val pastOnboarding: Boolean,
 )
 
@@ -87,7 +88,7 @@ class MainViewModel @Inject constructor(settings: SettingsRepository, secrets: S
         flow { emit(withContext(Dispatchers.IO) { secrets.read() != null || account.signedIn }) },
         settings.settings,
     ) { deepSeek, s ->
-        MainBoot(s.theme, s.themePack, s.customThemePacks,
+        MainBoot(s.theme, s.themePack, s.customThemePacks, s.fontScale,
             pastOnboarding(deepSeek, s.providers.any { p -> p.enabled }, s.onboardingSkipped))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 }
@@ -131,7 +132,7 @@ class MainActivity : ComponentActivity() {
             val theme = boot?.theme
             // Until the theme is known and the first page chosen (home / onboarding).
             splash.setKeepOnScreenCondition { theme == null || !navReady }
-            DshTheme(theme ?: ThemeMode.System, boot?.themePack, boot?.customThemePacks.orEmpty()) {
+            DshTheme(theme ?: ThemeMode.System, boot?.themePack, boot?.customThemePacks.orEmpty(), boot?.fontScale ?: 1f) {
                 val c = Dsh.colors
                 LaunchedEffect(c.isDark) { account.darkTheme = c.isDark }
                 // 用浏览器登录 (#49): the authorization page in a Custom Tab on top of this task.

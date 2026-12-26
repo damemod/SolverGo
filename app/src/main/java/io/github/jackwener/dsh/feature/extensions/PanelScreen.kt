@@ -48,6 +48,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.R
+import io.github.jackwener.dsh.core.designsystem.dshBackground
 import io.github.jackwener.dsh.core.designsystem.BtnSize
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.ChatImage
@@ -298,7 +299,7 @@ fun PanelScreen(onBack: () -> Unit, onOpenPage: (String) -> Unit, vm: PanelViewM
     LaunchedEffect(Unit) { vm.messages.collect { message = ExtText.error(context, it) } }
     LaunchedEffect(message) { if (message != null) { delay(4000); message = null } }
     val ready = engine == EngineState.Ready
-    Box(Modifier.fillMaxSize().background(c.bgBase).statusBarsPadding()) {
+    Box(Modifier.fillMaxSize().dshBackground().statusBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
             DTopBar(page?.displayTitle ?: vm.pageId.substringAfterLast('.'), onBack) {
                 if (ui.loading && ui.root != null) Box(Modifier.padding(end = 12.dp)) { Spinner(14.dp) }

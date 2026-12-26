@@ -190,6 +190,7 @@ class SettingsViewModel @Inject constructor(
     fun setAutoFoldProcess(enabled: Boolean) = viewModelScope.launch { repo.setAutoFoldProcess(enabled) }
     fun setCustomThemePacks(packs: List<io.github.jackwener.dsh.core.designsystem.CustomThemePack>) =
         viewModelScope.launch { repo.setCustomThemePacks(packs) }
+    fun setFontScale(scale: Float) = viewModelScope.launch { repo.setFontScale(scale) }
     fun setWorkDetails(w: WorkDetails) = viewModelScope.launch { repo.setWorkDetails(w) }
     fun setBusySend(b: BusySend) = viewModelScope.launch { repo.setBusySend(b) }
     fun setPlainApprovals(on: Boolean) = viewModelScope.launch { repo.setPlainApprovals(on) }

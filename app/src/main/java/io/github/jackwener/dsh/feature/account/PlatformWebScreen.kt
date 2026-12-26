@@ -63,6 +63,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.account.AccountRepository
 import io.github.jackwener.dsh.core.account.PlatformPage
+import io.github.jackwener.dsh.core.designsystem.dshBackground
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.DTopBar
@@ -158,7 +159,7 @@ fun PlatformWebScreen(page: PlatformPage, account: AccountRepository) {
 
     val title = if (page.signIn) stringResource(R.string.web_sign_in_title)
         else pageTitle?.takeUnless { it.isBlank() || it.startsWith("http") || it.startsWith("data:") } ?: stringResource(R.string.web_platform_title)
-    Column(Modifier.fillMaxSize().background(c.bgBase).statusBarsPadding().navigationBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding().navigationBarsPadding().imePadding()) {
         DTopBar(title, onBack = null) {
             // Sign-in has its own way out (用浏览器登录, below the page); a plain page (a payment
             // cashier, …) opens as it is in the default browser.
@@ -205,12 +206,12 @@ fun PlatformWebScreen(page: PlatformPage, account: AccountRepository) {
                     AndroidView(factory = { p }, modifier = Modifier.fillMaxSize(), onRelease = { w -> destroyPopupOnce(w) })
                 }
             }
-            if (failed) Column(Modifier.fillMaxSize().background(c.bgBase).padding(32.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            if (failed) Column(Modifier.fillMaxSize().dshBackground().padding(32.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.web_load_failed), style = DshType.s14, color = c.labelSecondary, textAlign = TextAlign.Center)
                 DButton(stringResource(R.string.retry), { failed = false; (popup ?: web)?.reload() }, variant = BtnVariant.Outline)
             }
-            if (blocked) Column(Modifier.fillMaxSize().background(c.bgBase).padding(32.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            if (blocked) Column(Modifier.fillMaxSize().dshBackground().padding(32.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.web_blocked_title), style = DshType.base16m, color = c.labelPrimary, textAlign = TextAlign.Center)
                 Text(stringResource(R.string.web_blocked_desc), style = DshType.s14, color = c.labelSecondary, textAlign = TextAlign.Center)

@@ -4,6 +4,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -15,13 +16,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
@@ -39,15 +41,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.jackwener.dsh.R
+import io.github.jackwener.dsh.core.designsystem.DIcon
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.IconBtn
 import io.github.jackwener.dsh.core.designsystem.LocalReducedMotion
 import io.github.jackwener.dsh.core.designsystem.Radius
+import io.github.jackwener.dsh.core.designsystem.pressable
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -68,14 +70,22 @@ data class DrawerMetrics(val rail: Dp, val full: Dp) {
     /** 0→1 reflows the page; beyond 1 (overlay) the page stays translated by the rail. */
     fun contentOffset(current: Dp): Dp = if (current <= rail) current else rail
 
-    /** Snap to the nearest stop; a single drag from Full to 0 lands directly on Closed. */
-    fun nearest(width: Dp): DrawerStop = when {
-        width < rail / 2 -> DrawerStop.Closed
-        width < (rail + full) / 2 -> DrawerStop.Rail
-        else -> DrawerStop.Full
+    /**
+     * Position decides the stop; a deliberate flick collapses straight to Closed (or opens to Full).
+     */
+    fun snap(width: Dp, velocityDpPerSec: Float = 0f): DrawerStop {
+        if (velocityDpPerSec < -FLICK_DP_S) return DrawerStop.Closed
+        if (velocityDpPerSec > FAST_FLICK_DP_S) return DrawerStop.Full
+        return when {
+            width < rail / 2 -> DrawerStop.Closed
+            width < (rail + full) / 2 -> DrawerStop.Rail
+            else -> DrawerStop.Full
+        }
     }
 
     companion object {
+        const val FLICK_DP_S = 320f
+        const val FAST_FLICK_DP_S = 900f
         fun of(windowWidth: Dp): DrawerMetrics {
             val rail = (windowWidth * 0.18f).coerceIn(64.dp, 80.dp)
             val full = (windowWidth * 0.85f).coerceIn(240.dp, 300.dp)
@@ -101,8 +111,6 @@ fun ProgressiveDrawer(
     onStopChange: (DrawerStop) -> Unit,
     drawerContent: @Composable (onClose: () -> Unit) -> Unit,
     railContent: @Composable (onOpen: () -> Unit) -> Unit,
-    /** Closed-state edge grip; shown on every page so the sidebar is always reachable. */
-    showHandle: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -131,7 +139,6 @@ fun ProgressiveDrawer(
         Box(
             Modifier.fillMaxSize().drawerDrag(
                 metrics = metrics,
-                stop = stop,
                 width = width,
                 onStart = { dragging = true },
                 onEnd = { next -> dragging = false; onStopChange(next) },
@@ -186,59 +193,47 @@ fun ProgressiveDrawer(
                 }
             }
 
-            // Closed-state edge grip (visual only; drag is handled by the fixed full-screen layer).
-            if (showHandle && stop == DrawerStop.Closed) {
-                val openSidebar = stringResource(R.string.open_sidebar)
-                Box(
-                    Modifier.align(Alignment.CenterStart).fillMaxHeight().width(EDGE_GRIP)
-                        .semantics { contentDescription = openSidebar },
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Box(
-                        Modifier.padding(start = 7.dp).width(3.dp).fillMaxHeight()
-                            .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(c.labelCaption.copy(alpha = 0.42f)),
-                )
-            }
-            }
         }
     }
 }
 
 /**
  * One stable full-screen horizontal drag detector. It uses the Initial pointer pass so clickable
- * children receive taps normally, while any horizontal drag (including from a row) is still seen.
- * In Closed state only drags from the left edge grip open the drawer.
+ * children receive taps normally, while any horizontal drag from anywhere on the screen pulls the
+ * drawer; vertical gestures are claimed by the O rail / lists before their own axis slop.
  */
 @Composable
 private fun Modifier.drawerDrag(
     metrics: DrawerMetrics,
-    stop: DrawerStop,
     width: MutableFloatState,
     onStart: () -> Unit,
     onEnd: (DrawerStop) -> Unit,
 ): Modifier {
     val density = LocalDensity.current
-    val stopNow = rememberUpdatedState(stop)
     val onStartNow = rememberUpdatedState(onStart)
     val onEndNow = rememberUpdatedState(onEnd)
     return pointerInput(metrics) {
-        var enabled = false
-        val edgePx = with(density) { EDGE_GRIP.toPx() }
+        var lastAt = 0L
+        var velocity = 0f
         detectHorizontalDragGestures(
-            onDragStart = { start ->
-                enabled = if (stopNow.value == DrawerStop.Closed) start.x <= edgePx else true
-                if (enabled) onStartNow.value()
+            onDragStart = { _ ->
+                lastAt = 0L
+                velocity = 0f
+                onStartNow.value()
             },
             onDragEnd = {
-                if (enabled) onEndNow.value(metrics.nearest(width.floatValue.dp))
-                enabled = false
+                if (System.currentTimeMillis() - lastAt > 80L) velocity = 0f
+                onEndNow.value(metrics.snap(width.floatValue.dp, velocity))
             },
-            onDragCancel = { enabled = false },
+            onDragCancel = { onEndNow.value(metrics.snap(width.floatValue.dp, 0f)) },
         ) { change, delta ->
-            if (!enabled) return@detectHorizontalDragGestures
             change.consume()
             val dp = with(density) { delta.toDp().value }
+            val dt = change.uptimeMillis - lastAt
+            if (lastAt > 0L && dt in 4L..100L) {
+                velocity = velocity * 0.6f + (dp / dt) * 1000f * 0.4f
+            }
+            lastAt = change.uptimeMillis
             width.floatValue = (width.floatValue + dp).coerceIn(0f, metrics.full.value)
         }
     }
@@ -253,6 +248,11 @@ fun DrawerRail(
     onSettings: () -> Unit,
 ) {
     val c = Dsh.colors
+    val circle = CircleShape
+    val borderedTile = Modifier.size(40.dp).clip(circle)
+        .background(c.bgBase).border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, circle)
+    val filledTile = Modifier.size(40.dp).clip(circle).background(c.hoverSolid)
+
     Column(
         Modifier.fillMaxHeight().fillMaxWidth().background(c.bgBase)
             .statusBarsPadding().navigationBarsPadding().padding(vertical = 12.dp),
@@ -261,12 +261,18 @@ fun DrawerRail(
     ) {
         IconBtn(R.drawable.dsw_whale, onSessions, size = 40.dp, iconSize = 26.dp,
             tint = c.labelPrimary, contentDescription = stringResource(R.string.open_sidebar))
-        IconBtn(R.drawable.dsw_new_chat_outline, onNew, size = 40.dp, iconSize = 18.dp,
-            contentDescription = stringResource(R.string.new_session))
-        IconBtn(R.drawable.dsw_clock_outline, onAutomation, size = 40.dp, iconSize = 18.dp,
-            contentDescription = stringResource(R.string.automation))
+        Box(filledTile.pressable(onNew, circle), contentAlignment = Alignment.Center) {
+            DIcon(R.drawable.dsw_new_chat_outline, size = 18.dp, tint = c.labelPrimary,
+                contentDescription = stringResource(R.string.new_session))
+        }
+        Box(borderedTile.pressable(onAutomation, circle), contentAlignment = Alignment.Center) {
+            DIcon(R.drawable.dsw_clock_outline, size = 18.dp, tint = c.labelSecondary,
+                contentDescription = stringResource(R.string.automation))
+        }
         Spacer(Modifier.weight(1f))
-        IconBtn(R.drawable.dsw_sliders_two_outline, onSettings, size = 40.dp, iconSize = 18.dp,
-            contentDescription = stringResource(R.string.settings))
+        Box(borderedTile.pressable(onSettings, circle), contentAlignment = Alignment.Center) {
+            DIcon(R.drawable.dsw_sliders_two_outline, size = 18.dp, tint = c.labelSecondary,
+                contentDescription = stringResource(R.string.settings))
+        }
     }
 }

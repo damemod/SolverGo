@@ -62,6 +62,7 @@ import io.github.jackwener.dsh.core.data.BallSize
 import io.github.jackwener.dsh.core.data.Effort
 import io.github.jackwener.dsh.core.data.ThemeMode
 import io.github.jackwener.dsh.core.data.WorkDetails
+import io.github.jackwener.dsh.core.designsystem.dshBackground
 import io.github.jackwener.dsh.core.designsystem.BtnSize
 import io.github.jackwener.dsh.core.designsystem.findActivity
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
@@ -131,7 +132,7 @@ enum class SettingsSection(val label: Int, val icon: Int) {
  */
 @Composable
 fun SettingsPage(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize().background(Dsh.colors.bgBase).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding()) {
         DTopBar(title, onBack)
         // IME insets first so focused fields and their buttons stay above the keyboard.
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding()
@@ -293,6 +294,21 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
                 { vm.setTheme(listOf(ThemeMode.Light, ThemeMode.Dark, ThemeMode.System)[it]) })
         }
         ThemePackSettingsRow(vm)
+        SettingsRow(stringResource(R.string.set_font_size), stringResource(R.string.set_font_size_desc), stacked = true) {
+            val scales = listOf(0.9f, 1f, 1.15f, 1.3f)
+            val labels = listOf(R.string.font_size_small, R.string.font_size_standard, R.string.font_size_large, R.string.font_size_xlarge)
+                .map { stringResource(it) }
+            val index = s.fontScale.let { v -> scales.indices.minByOrNull { kotlin.math.abs(scales[it] - v) } ?: 1 }
+            Segmented(labels, index, { vm.setFontScale(scales[it]) })
+        }
+        // Floating-ball appearance lives with the other look-and-feel controls; its permission
+        // switch stays in 入口点 because enabling it needs the overlay grant.
+        if (s.floatingBall && canOverlay) SettingsRow(stringResource(R.string.ball_status_setting), stringResource(R.string.ball_status_setting_desc),
+            trailing = { DSwitch(s.ballStatus, { vm.setBallStatus(it) }) })
+        if (s.floatingBall && canOverlay) SettingsRow(stringResource(R.string.ball_size_setting), stringResource(R.string.ball_size_setting_desc), stacked = true) {
+            Segmented(listOf(stringResource(R.string.ball_size_small), stringResource(R.string.ball_size_medium), stringResource(R.string.ball_size_large)),
+                s.ballSize.ordinal, { vm.setBallSize(BallSize.entries[it]) })
+        }
         SettingsRow(stringResource(R.string.auto_fold_process), stringResource(R.string.auto_fold_process_desc),
             onClick = { vm.setAutoFoldProcess(!s.autoFoldProcess) }) {
             io.github.jackwener.dsh.core.designsystem.DSwitch(s.autoFoldProcess, { vm.setAutoFoldProcess(it) })
@@ -327,12 +343,6 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
         SettingsRow(stringResource(R.string.floating_ball), stringResource(if (ballBlocked) R.string.overlay_needed else R.string.floating_ball_desc), divider = false,
             onClick = if (ballBlocked) openOverlay else null,
             trailing = { DSwitch(s.floatingBall && canOverlay, { on -> if (on && !canOverlay) openOverlay() else { wantBall = false; vm.setBall(on) } }) })
-        if (s.floatingBall && canOverlay) SettingsRow(stringResource(R.string.ball_status_setting), stringResource(R.string.ball_status_setting_desc),
-            trailing = { DSwitch(s.ballStatus, { vm.setBallStatus(it) }) })
-        if (s.floatingBall && canOverlay) SettingsRow(stringResource(R.string.ball_size_setting), stringResource(R.string.ball_size_setting_desc), stacked = true) {
-            Segmented(listOf(stringResource(R.string.ball_size_small), stringResource(R.string.ball_size_medium), stringResource(R.string.ball_size_large)),
-                s.ballSize.ordinal, { vm.setBallSize(BallSize.entries[it]) })
-        }
         SettingsRow(stringResource(R.string.default_assistant), stringResource(R.string.default_assistant_desc), onClick = { vm.openAssistantSettings(context) },
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -825,7 +835,7 @@ fun Onboarding(showKey: Boolean, onShowKey: (Boolean) -> Unit, onDone: () -> Uni
     val context = LocalContext.current
     var key by remember { mutableStateOf("") }
     LaunchedEffect(accountState.signedIn) { if (accountState.signedIn) onDone() }
-    Column(Modifier.fillMaxSize().background(c.bgBase).statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
+    Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(48.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

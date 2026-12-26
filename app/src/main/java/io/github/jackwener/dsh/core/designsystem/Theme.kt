@@ -1,6 +1,7 @@
 package io.github.jackwener.dsh.core.designsystem
 
 import android.provider.Settings
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
@@ -10,20 +11,33 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.core.view.WindowCompat
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.jackwener.dsh.core.data.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 private fun style(size: Int, line: Int, weight: Int = 400, family: FontFamily = FontFamily.Default) =
     TextStyle(fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight(weight), fontFamily = family)
@@ -85,11 +99,16 @@ val Hairline = 0.5.dp
 /** True when the user turned animations off (dsh disables shimmer/whale/spinners under reduced motion). */
 val LocalReducedMotion = staticCompositionLocalOf { false }
 
+/** Optional theme-pack backdrop image, drawn behind transparent page roots. */
+data class ThemeBackdrop(val image: ImageBitmap?, val dim: Float)
+val LocalThemeBackdrop = staticCompositionLocalOf { ThemeBackdrop(null, 0.55f) }
+
 @Composable
 fun DshTheme(
     mode: ThemeMode = ThemeMode.System,
     themePack: String? = ThemePacks.DEFAULT_ID,
     customThemePacks: List<CustomThemePack> = emptyList(),
+    fontScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
     val dark = when (mode) { ThemeMode.System -> isSystemInDarkTheme(); ThemeMode.Dark -> true; ThemeMode.Light -> false }
@@ -98,6 +117,20 @@ fun DshTheme(
     val scheme = remember(colors) { schemeOf(colors) }
     val selection = remember(colors) { TextSelectionColors(colors.business, Color(0x663B82F6)) }
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val effectiveFontScale = fontScale.coerceIn(0.85f, 1.35f)
+    val scaledDensity = remember(density, effectiveFontScale) { Density(density.density, effectiveFontScale) }
+    val backdrop by produceState(initialValue = ThemeBackdrop(null, pack.backgroundDim), pack.background, pack.backgroundDim) {
+        val name = pack.background
+        value = if (name == null) ThemeBackdrop(null, pack.backgroundDim) else ThemeBackdrop(
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    BitmapFactory.decodeFile(java.io.File(java.io.File(context.filesDir, "theme_bg"), name).absolutePath)?.asImageBitmap()
+                }.getOrNull()
+            },
+            pack.backgroundDim,
+        )
+    }
     val reduced = remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
     // System-bar icons follow the in-app theme, not the system night mode (enableEdgeToEdge's default).
     val view = LocalView.current
@@ -108,8 +141,10 @@ fun DshTheme(
     }
     CompositionLocalProvider(
         LocalDshColors provides colors,
+        LocalDensity provides scaledDensity,
         LocalReducedMotion provides reduced,
         LocalTextSelectionColors provides selection,
+        LocalThemeBackdrop provides backdrop,
     ) {
         MaterialTheme(colorScheme = scheme, typography = M3Typography, shapes = M3Shapes, content = content)
     }
@@ -118,6 +153,31 @@ fun DshTheme(
 object Dsh {
     val colors: DshColors
         @Composable @ReadOnlyComposable get() = LocalDshColors.current
+}
+
+/**
+ * Page-root background: solid [DshColors.bgBase], or the active theme pack's backdrop image
+ * center-cropped with its scrim. Use on full-screen roots so the image shows through.
+ */
+@Composable
+fun Modifier.dshBackground(): Modifier {
+    val c = Dsh.colors
+    val backdrop = LocalThemeBackdrop.current
+    return drawBehind {
+        drawRect(c.bgBase)
+        val img = backdrop.image ?: return@drawBehind
+        val scale = maxOf(size.width / img.width, size.height / img.height)
+        val w = (img.width * scale).roundToInt()
+        val h = (img.height * scale).roundToInt()
+        drawImage(
+            image = img,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(img.width, img.height),
+            dstOffset = IntOffset(((size.width - w) / 2f).roundToInt(), ((size.height - h) / 2f).roundToInt()),
+            dstSize = IntSize(w, h),
+        )
+        drawRect(c.bgBase.copy(alpha = backdrop.dim))
+    }
 }
 
 fun android.content.Context.findActivity(): android.app.Activity? {

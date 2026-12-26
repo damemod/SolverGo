@@ -44,12 +44,12 @@ fun WorkspaceSwitcher(current: String?, hosts: List<RemoteHost>, states: Map<Str
     var open by remember { mutableStateOf(false) }
     val host = hosts.firstOrNull { it.id == current }
     Box {
-        Row(Modifier.heightIn(min = 40.dp).widthIn(min = 40.dp).pressable({ open = true }, Radius.md).padding(horizontal = 6.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            Box {
-                DIcon(R.drawable.dsw_workspace_tree_outline, size = 18.dp, tint = c.labelSecondary, contentDescription = stringResource(R.string.remote_workspace))
-                if (host != null) Box(Modifier.align(Alignment.TopEnd).offset(8.dp, -3.dp)) { RemoteStateDot(states[host.id] ?: RemoteState.Idle) }
-            }
+        Row(Modifier.heightIn(min = 40.dp).pressable({ open = true }, Radius.sm).padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(host?.name ?: stringResource(R.string.remote_this_phone), style = DshType.xxs12, color = c.labelTertiary, maxLines = 1)
+            if (host != null) RemoteStateDot(states[host.id] ?: RemoteState.Idle)
+            DIcon(R.drawable.dsw_chevron_right_outline, size = 12.dp, tint = c.labelTertiary,
+                contentDescription = stringResource(R.string.remote_workspace))
         }
         DMenu(open, { open = false }) {
             MenuSectionTitle(stringResource(R.string.remote_workspace))

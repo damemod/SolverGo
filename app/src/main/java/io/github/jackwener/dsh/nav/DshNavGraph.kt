@@ -18,6 +18,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.navigation
 import androidx.navigation.toRoute
+import io.github.jackwener.dsh.core.designsystem.dshBackground
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.feature.account.LocalAccount
 import io.github.jackwener.dsh.feature.account.PlatformWebScreen
@@ -54,7 +55,7 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
         val account = LocalAccount.current
         val page = account?.page?.collectAsStateWithLifecycle()?.value
         // Between closing and the pop (MainActivity): a blank page, not a flash of the page below.
-        if (account != null && page != null) PlatformWebScreen(page, account) else Box(Modifier.fillMaxSize().background(Dsh.colors.bgBase))
+        if (account != null && page != null) PlatformWebScreen(page, account) else Box(Modifier.fillMaxSize().dshBackground())
     }
     composable<AutomationRoute> { e ->
         AutomationScreen(onBack = { nav.up(e) }, onNew = { prefill -> home().newSession(prefill); nav.toHome() }, onOpenRule = { open(RuleRoute(it.toString())) })

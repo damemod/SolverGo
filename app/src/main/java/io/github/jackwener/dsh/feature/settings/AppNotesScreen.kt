@@ -40,6 +40,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.capability.AppNotes
+import io.github.jackwener.dsh.core.designsystem.dshBackground
 import io.github.jackwener.dsh.core.designsystem.BtnSize
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.DButton
@@ -110,7 +111,7 @@ fun AppNotesScreen(open: String?, onBack: () -> Unit, onOpen: (String) -> Unit =
     val group = apps?.firstOrNull { it.pkg == open }
     // An app's page whose notes are all gone (deleted / cleared) goes back to the list.
     if (open != null && apps != null && group == null) LaunchedEffect(Unit) { onBack() }
-    Column(Modifier.fillMaxSize().background(c.bgBase).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding()) {
         DTopBar(group?.label ?: stringResource(R.string.app_notes), onBack) {
             val count = group?.notes?.size ?: apps.orEmpty().sumOf { it.notes.size }
             if (count > 0) DButton(stringResource(if (group != null) R.string.app_notes_clear else R.string.app_notes_clear_all),

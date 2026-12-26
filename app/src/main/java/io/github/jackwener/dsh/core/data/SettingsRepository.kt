@@ -103,6 +103,8 @@ data class Settings(
     val autoFoldProcess: Boolean = true,
     /** User-defined theme packs (name + accent seed); stored locally as JSON, never synced. */
     val customThemePacks: List<CustomThemePack> = emptyList(),
+    /** Global UI text scale (0.9 / 1.0 / 1.15 / 1.3); a custom theme pack may override it. */
+    val fontScale: Float = 1f,
     val workDetails: WorkDetails = WorkDetails.Standard,
     val busySend: BusySend = BusySend.Queue,
     /** Q-35: show a plain-language explanation on approval cards (original parameters stay visible). */
@@ -111,7 +113,7 @@ data class Settings(
     val autoTranslateThinking: Boolean = false,
     /** Turn navigator style: right-edge dashes, integrated left edge line, or off. */
     val turnRailStyle: io.github.jackwener.dsh.core.designsystem.TurnRailStyle =
-        io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Right,
+        io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Edge,
     /** Q-27②: optional Dual-LLM isolation tier (default off, user opt-in). */
     val isolationMode: io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode =
         io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode.OFF,
@@ -242,6 +244,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val theme = stringPreferencesKey("theme")
         val themePack = stringPreferencesKey("theme_pack")
         val customThemePacks = stringPreferencesKey("custom_theme_packs")
+        val fontScale = stringPreferencesKey("font_scale")
         val autoFoldProcess = booleanPreferencesKey("auto_fold_process")
         val workDetails = stringPreferencesKey("work_details")
         val busySend = stringPreferencesKey("busy_send")
@@ -328,12 +331,13 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         customThemePacks = runCatching {
             this[K.customThemePacks]?.let { json.decodeFromString(customPackList, it) }
         }.getOrNull()?.let(ThemePacks::sanitizeCustom) ?: emptyList(),
+        fontScale = (this[K.fontScale]?.toFloatOrNull() ?: 1f).coerceIn(0.85f, 1.35f),
         workDetails = this[K.workDetails]?.let { v -> WorkDetails.entries.firstOrNull { it.name == v } } ?: WorkDetails.Standard,
         busySend = this[K.busySend]?.let { v -> BusySend.entries.firstOrNull { it.name == v } } ?: BusySend.Queue,
         plainApprovals = this[K.plainApprovals] ?: false,
         autoTranslateThinking = this[K.autoTranslateThinking] ?: false,
         turnRailStyle = this[K.turnRailStyle]?.let(io.github.jackwener.dsh.core.designsystem.TurnRailStyle::of)
-            ?: io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Right,
+            ?: io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Edge,
         // Legacy boolean upgraded to the standard tier; new installs use the string key.
         isolationMode = this[K.isolationMode]?.let(io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode::of)
             ?: if (this[K.dualLlmIsolation] == true) io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode.STANDARD
@@ -440,6 +444,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setCustomThemePacks(packs: List<CustomThemePack>) = context.store.edit {
         it[K.customThemePacks] = json.encodeToString(customPackList, ThemePacks.sanitizeCustom(packs))
     }
+    suspend fun setFontScale(scale: Float) = context.store.edit { it[K.fontScale] = scale.coerceIn(0.85f, 1.35f).toString() }
     suspend fun setWorkDetails(v: WorkDetails) = context.store.edit { it[K.workDetails] = v.name }
     suspend fun setBusySend(v: BusySend) = context.store.edit { it[K.busySend] = v.name }
     suspend fun setPlainApprovals(on: Boolean) = context.store.edit { it[K.plainApprovals] = on }

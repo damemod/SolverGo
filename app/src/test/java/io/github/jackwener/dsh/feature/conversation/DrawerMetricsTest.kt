@@ -46,14 +46,22 @@ class DrawerMetricsTest {
         assertEquals(64.8f, m.contentOffset(300.dp).value, 0.01f)
     }
 
-    @Test fun `release settles to the nearest of the three stops`() {
+    @Test fun `release snaps by position to the nearest of three stops`() {
         val m = DrawerMetrics.of(320.dp) // rail = 64, full = 272
-        assertEquals(DrawerStop.Closed, m.nearest(0.dp))
-        assertEquals(DrawerStop.Closed, m.nearest(31.9.dp))
-        assertEquals(DrawerStop.Rail, m.nearest(32.dp))
-        assertEquals(DrawerStop.Rail, m.nearest(100.dp))
-        assertEquals(DrawerStop.Rail, m.nearest(167.9.dp))
-        assertEquals(DrawerStop.Full, m.nearest(168.dp))
-        assertEquals(DrawerStop.Full, m.nearest(272.dp))
+        assertEquals(DrawerStop.Closed, m.snap(0.dp))
+        assertEquals(DrawerStop.Closed, m.snap(31.9.dp))
+        assertEquals(DrawerStop.Rail, m.snap(32.dp))
+        assertEquals(DrawerStop.Rail, m.snap(64.dp))
+        assertEquals(DrawerStop.Rail, m.snap(167.9.dp))
+        assertEquals(DrawerStop.Full, m.snap(168.dp))
+        assertEquals(DrawerStop.Full, m.snap(272.dp))
+    }
+
+    @Test fun `a leftward flick closes completely and a fast rightward flick opens fully`() {
+        val m = DrawerMetrics.of(320.dp) // rail = 64, full = 272
+        assertEquals(DrawerStop.Closed, m.snap(64.dp, -400f))
+        assertEquals(DrawerStop.Closed, m.snap(240.dp, -500f))
+        assertEquals(DrawerStop.Rail, m.snap(100.dp, 500f))
+        assertEquals(DrawerStop.Full, m.snap(100.dp, 1000f))
     }
 }

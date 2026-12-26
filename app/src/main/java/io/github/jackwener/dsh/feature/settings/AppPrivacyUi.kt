@@ -30,6 +30,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.capability.ScreenPrivacy
+import io.github.jackwener.dsh.core.designsystem.dshBackground
 import io.github.jackwener.dsh.core.designsystem.BtnSize
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.DButton
@@ -130,7 +131,7 @@ fun AppPrivacyDetailScreen(
     var pattern by remember { mutableStateOf("") }
     var invalid by remember { mutableStateOf(false) }
     val patterns = s.screenRedactionByApp[pkg].orEmpty()
-    Column(Modifier.fillMaxSize().background(c.bgBase).statusBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding().imePadding()) {
         DTopBar(label, onBack)
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp).navigationBarsPadding()) {
             item { Text(pkg, Modifier.padding(start = 4.dp, top = 4.dp, bottom = 12.dp), style = DshType.xs13, color = c.labelTertiary) }

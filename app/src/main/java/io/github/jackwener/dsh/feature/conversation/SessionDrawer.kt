@@ -117,6 +117,7 @@ fun SessionDrawer(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DIcon(R.drawable.dsw_new_chat_outline, size = 14.dp, tint = c.labelPrimary)
             Text(stringResource(R.string.new_session), style = DshType.s14, color = c.labelPrimary)
+            Box(Modifier.weight(1f)) { workspace() }
         }
         PanelEntry(R.drawable.dsw_cordis_plugin_outline, stringResource(R.string.drawer_plugins)) { onSettings("Extensions") }
         PanelEntry(R.drawable.dsw_clock_outline, stringResource(R.string.automation), onAutomation)
@@ -130,7 +131,6 @@ fun SessionDrawer(
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.sessions), Modifier.weight(1f), style = DshType.xs13m, color = c.labelTertiary)
-            workspace()
             IconBtn(R.drawable.dsw_search_outline, { searching = !searching; if (!searching) { query = ""; onSearchQuery("") } }, size = 40.dp, iconSize = 14.dp, tint = c.labelTertiary,
                 contentDescription = stringResource(R.string.search_sessions))
             onPickWorkingDirectory?.let { pick ->
@@ -182,7 +182,9 @@ private fun PanelEntry(@DrawableRes icon: Int, label: String, onClick: () -> Uni
     val c = Dsh.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).pressable(onClick, Radius.md).padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        DIcon(icon, size = 16.dp, tint = c.labelSecondary)
+        Box(Modifier.size(24.dp).clip(Radius.sm).background(c.bgModule), contentAlignment = Alignment.Center) {
+            DIcon(icon, size = 13.dp, tint = c.labelSecondary)
+        }
         Text(label, style = DshType.s14, color = c.labelPrimary)
     }
 }

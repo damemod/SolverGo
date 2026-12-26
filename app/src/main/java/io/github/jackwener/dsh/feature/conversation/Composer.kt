@@ -335,6 +335,11 @@ fun Composer(
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val toKeyboard = { runCatching { focus.requestFocus() }; keyboard?.show(); Unit }
+    // At rest the editor is not composed; tapping the placeholder expands first, then focuses it.
+    var focusPending by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(expanded, focusPending) {
+        if (expanded && focusPending) { focusPending = false; toKeyboard() }
+    }
     // Speech found no recognizer: fall back to typing.
     val noRecognizer = (voice?.state as? io.github.jackwener.dsh.feature.voice.VoiceState.Failed)?.error == io.github.jackwener.dsh.feature.voice.VoiceError.NoRecognizer
     androidx.compose.runtime.LaunchedEffect(noRecognizer) { if (noRecognizer) toKeyboard() }
@@ -412,7 +417,8 @@ fun Composer(
     val slash = slashQuery?.let { q -> (commands + pluginEntries).filter { SlashCommands.matches(q, it.id, it.label) } }.orEmpty()
 
     Column(
-        modifier.fillMaxWidth().elevated(Radius.panel, c.borderL2, 8.dp).clip(Radius.panel).background(c.inputMajor).padding(top = 8.dp),
+        modifier.fillMaxWidth().elevated(Radius.panel, c.borderL2, 8.dp).clip(Radius.panel).background(c.inputMajor)
+            .padding(top = if (expanded) 8.dp else 0.dp),
     ) {
         if (slash.isNotEmpty()) Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp)) {
             slash.forEach { cmd -> MenuItem(cmd.label, { voice?.cancel(); state.text = ""; cmd.run() }, cmd.icon, cmd.description) }
@@ -451,29 +457,35 @@ fun Composer(
             stringResource(if (model.isDeepSeek) R.string.images_text_only_deepseek else R.string.images_text_only,
                 if (model.isDeepSeek) modelLabel(model.model) else model.label),
             Modifier.padding(horizontal = 14.dp, vertical = 4.dp), style = DshType.xxs12, color = c.amber)
-        BasicTextField(
-            state.editor,
-            Modifier.fillMaxWidth().heightIn(min = if (hero) 52.dp else 36.dp, max = 216.dp).padding(start = 14.dp, end = 8.dp, top = 4.dp).focusRequester(focus)
-                .onFocusChanged { onFocusChange(it.isFocused) },
-            textStyle = DshType.base16.copy(color = c.labelPrimary),
-            cursorBrush = SolidColor(c.business),
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            // Typing while voice writes into the draft takes over from it (programmatic edits don't pass here).
-            inputTransformation = voice?.let { v -> InputTransformation { if (v.active && !asCharSequence().contentEquals(originalText)) v.onUserEdit() } },
-            decorator = { inner ->
-                Box {
-                    if (state.editor.text.isEmpty()) Text(placeholder, style = DshType.base16, color = c.labelCaption, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    inner()
-                }
-            },
-        )
-        if (voice != null) io.github.jackwener.dsh.feature.voice.VoiceStrip(voice, toKeyboard)
-        Spacer(Modifier.height(10.dp))
+        // At rest the composer is a single compact pill (README); focusing or carrying a draft
+        // reveals the editor row and the extra setting chips.
+        if (expanded) {
+            BasicTextField(
+                state.editor,
+                Modifier.fillMaxWidth().heightIn(min = if (hero) 52.dp else 44.dp, max = 216.dp)
+                    .padding(start = 14.dp, end = 8.dp, top = 4.dp).focusRequester(focus)
+                    .onFocusChanged { onFocusChange(it.isFocused) },
+                textStyle = DshType.base16.copy(color = c.labelPrimary),
+                cursorBrush = SolidColor(c.business),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                // Typing while voice writes into the draft takes over from it (programmatic edits don't pass here).
+                inputTransformation = voice?.let { v -> InputTransformation { if (v.active && !asCharSequence().contentEquals(originalText)) v.onUserEdit() } },
+                decorator = { inner ->
+                    Box {
+                        if (state.editor.text.isEmpty()) Text(placeholder, style = DshType.base16, color = c.labelCaption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        inner()
+                    }
+                },
+            )
+            if (voice != null) io.github.jackwener.dsh.feature.voice.VoiceStrip(voice, toKeyboard)
+            Spacer(Modifier.height(10.dp))
+        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
         // dsh control-row layout: below 400 dp the permission chip drops its label.
         val narrow = maxWidth < 400.dp
         val compactRing = maxWidth < 360.dp
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 8.dp, end = 8.dp, bottom = if (expanded) 8.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
                 Box(Modifier.size(32.dp).clip(CircleShape).background(c.hoverSolid)
                     .border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, CircleShape)
@@ -499,6 +511,11 @@ fun Composer(
                         }
                     }
                 }
+            }
+            if (!expanded) {
+                Text(placeholder, Modifier.weight(1f).padding(horizontal = 4.dp)
+                    .pressable({ focusPending = true; onFocusChange(true) }),
+                    style = DshType.base16, color = c.labelCaption, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (showChips && expanded) Box {
                 // Full access is marked by the warn tone; on narrow screens every mode is icon-only.
@@ -527,11 +544,10 @@ fun Composer(
                 }
             }
             if (showChips && expanded && mode != null) ModeChip(mode, modes, modeLocked, narrow, onMode, onManageModes, modeOpen, { modeOpen = it }, settled)
-            // The context ring and model chip take only the space left, so Send always stays on screen.
+            // The model chip takes only the space left, so Send always stays on screen.
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
             if (showChips && expanded && remoteLabel != null) Text(remoteLabel, Modifier.weight(1f, fill = false).padding(horizontal = 6.dp), style = DshType.xs13m,
                 color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (showChips && expanded && remoteLabel == null && contextTokens > 0) ContextRing(contextTokens, model.contextWindow, model.contextSource, compact = compactRing)
             if (showChips && remoteLabel == null) Box(Modifier.weight(1f, fill = false)) {
                 // Third-party models: the levels the engine reports for them (#46); the chip names the level in effect.
                 val defaultLabel = stringResource(R.string.effort_default)
@@ -541,17 +557,29 @@ fun Composer(
                 // A DeepSeek model shows its dsh name; anything else the name the engine or the provider gives it.
                 val chipLabel = if (model.isDeepSeek) modelLabel(model.model) else model.label
                 val modelDesc = stringResource(R.string.model_chip_desc, chipLabel, effortLabel)
-                Row(Modifier.heightIn(min = 32.dp).widthIn(max = 200.dp).clip(CircleShape)
-                    .background(c.hoverSolid).border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, CircleShape)
-                    .pressable({ if (settled()) modelOpen = true }, CircleShape)
-                    .semantics(mergeDescendants = true) { contentDescription = modelDesc }.padding(start = 10.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(chipLabel.removePrefix("DeepSeek-"), Modifier.weight(1f, fill = false), style = DshType.xs13m, color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (effortLabel.isNotEmpty()) {
-                        Spacer(Modifier.width(4.dp))
-                        Text(effortLabel, style = DshType.xs13m, color = c.labelCaption, maxLines = 1)
+                if (!expanded) {
+                    // At rest the model control converges to a single icon; the long model/effort
+                    // label appears only once the user is preparing input.
+                    Box(Modifier.size(32.dp).clip(CircleShape).background(c.hoverSolid)
+                        .border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, CircleShape)
+                        .pressable({ if (settled()) modelOpen = true }, CircleShape)
+                        .semantics { contentDescription = modelDesc }, contentAlignment = Alignment.Center) {
+                        DIcon(R.drawable.dsw_data_outline, size = 15.dp, tint = c.labelSecondary,
+                            contentDescription = null)
                     }
-                    Chevron(Modifier.padding(start = 2.dp), size = 12.dp)
+                } else {
+                    Row(Modifier.heightIn(min = 32.dp).widthIn(max = 200.dp).clip(CircleShape)
+                        .background(c.hoverSolid).border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, CircleShape)
+                        .pressable({ if (settled()) modelOpen = true }, CircleShape)
+                        .semantics(mergeDescendants = true) { contentDescription = modelDesc }.padding(start = 10.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(chipLabel.removePrefix("DeepSeek-"), Modifier.weight(1f, fill = false), style = DshType.xs13m, color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (effortLabel.isNotEmpty()) {
+                            Spacer(Modifier.width(4.dp))
+                            Text(effortLabel, style = DshType.xs13m, color = c.labelCaption, maxLines = 1)
+                        }
+                        Chevron(Modifier.padding(start = 2.dp), size = 12.dp)
+                    }
                 }
                 // N-9: cap the picker by the height this window actually has left (minus IME/navigation
                 // occlusion) instead of a fixed half-screen. The search bar stays fixed; only the list
@@ -616,6 +644,8 @@ fun Composer(
             }
             }
             if (voice != null) io.github.jackwener.dsh.feature.voice.MicButton(voice)
+            // The O usage ring sits immediately left of Send, never left of the model chip.
+            if (showChips && remoteLabel == null && contextTokens > 0) ContextRing(contextTokens, model.contextWindow, model.contextSource, compact = compactRing)
             SendButton(running, state.isEmpty && !canSendEmpty, {
                 if (state.pending > 0) android.widget.Toast.makeText(context, R.string.attachments_loading, android.widget.Toast.LENGTH_SHORT).show()
                 else onSend()

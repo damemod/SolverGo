@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import io.github.jackwener.dsh.core.designsystem.dshBackground
 import io.github.jackwener.dsh.core.designsystem.EmptyNote
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -118,7 +119,7 @@ fun AutomationScreen(onBack: () -> Unit, onNew: (String) -> Unit, onOpenRule: (L
     val shown = rules.filter { r ->
         when (filter) { RuleFilter.All -> true; RuleFilter.On -> r.entity.enabled; RuleFilter.Off -> !r.entity.enabled }
     }.filter { r -> query.isBlank() || (r.spec?.name ?: "").contains(query, true) || (r.spec?.let { describeTrigger(it.trigger, zh) } ?: "").contains(query, true) }
-    Column(Modifier.fillMaxSize().background(c.bgBase).statusBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding().imePadding()) {
         DTopBar(stringResource(R.string.automation), onBack) {
             DButton(stringResource(R.string.new_), { onNew(context.getString(R.string.new_rule_prefill)) }, size = BtnSize.Sm, icon = R.drawable.dsw_plus_outline, modifier = Modifier.padding(end = 8.dp))
         }
@@ -179,7 +180,7 @@ fun RuleDetailScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit, vm: Au
     val runs by vm.runs.collectAsStateWithLifecycle(emptyList())
     var deleting by remember { mutableStateOf(false) }
     val r = row
-    Column(Modifier.fillMaxSize().background(c.bgBase).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding()) {
         DTopBar(r?.spec?.name ?: stringResource(R.string.automation), onBack) { r?.let { DSwitch(it.entity.enabled, { on -> vm.toggle(it.entity.id, on) }) }; Spacer(Modifier.width(8.dp)) }
         if (r == null) return@Column
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding()) {

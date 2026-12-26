@@ -2,6 +2,7 @@ package io.github.jackwener.dsh.core.designsystem
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,6 +68,72 @@ class ThemePacksTest {
         // Accent glyphs pick dark ink on a light accent and light ink on a dark accent.
         assertEquals(Color(0xFF14171C), ThemePacks.onAccent(Color(0xFFB7C8FE)))
         assertEquals(Color.White, ThemePacks.onAccent(Color(0xFF3F6FE0)))
+    }
+
+    @Test fun `custom pack overrides rail and interface colors in both modes`() {
+        val spec = CustomThemePack(
+            "custom-1", "Rail", 0x3F6FE0,
+            railLine = 0xAABBCC, railDot = 0x112233, surface = 0xF5F5F5,
+            text = 0x333333, bubble = 0xE8E8E8, border = 0xCCCCCC,
+            success = 0x22AA55, warn = 0xFFAA00, error = 0xDD3333,
+        )
+        val pack = ThemePacks.custom(spec)
+        assertEquals(Color(0xFFAABBCC), pack.light.railLine)
+        assertEquals(Color(0xFFAABBCC), pack.dark.railLine)
+        assertEquals(Color(0xFF112233), pack.light.railDot)
+        assertEquals(Color(0xFF112233), pack.dark.railDot)
+        assertEquals(Color(0xFFF5F5F5), pack.light.bgBase)
+        assertEquals(Color(0xFFE8E8E8), pack.dark.bubble)
+        assertEquals(Color(0xFF22AA55), pack.light.success)
+        assertEquals(Color(0xFFFFAA00), pack.dark.warn)
+        assertEquals(Color(0xFFDD3333), pack.light.error)
+        assertTrue(contrast(pack.light.labelPrimary, pack.light.bgBase) >= 4.5f)
+    }
+
+    @Test fun `optional colors are sanitized and old three-field packs still decode`() {
+        val clean = ThemePacks.sanitizeCustom(listOf(
+            CustomThemePack("custom-1", "X", 0x1FFFFFF, railLine = 0x1AABBCC, railDot = 0x1ABCDEF),
+        ))
+        assertEquals(0xAABBCCL, clean[0].railLine)
+        assertEquals(0xABCDEFL, clean[0].railDot)
+        val old = Json { ignoreUnknownKeys = true }.decodeFromString(
+            kotlinx.serialization.builtins.ListSerializer(CustomThemePack.serializer()),
+            """[{"id":"custom-1","name":"Old","accent":4157408}]""",
+        )
+        assertEquals(1, old.size)
+        assertEquals(null, old[0].railLine)
+        assertEquals(0x3F6FE0L, old[0].accent)
+    }
+
+    @Test fun `background image name is sanitized and carried into the theme pack`() {
+        val clean = ThemePacks.sanitizeCustom(listOf(
+            CustomThemePack("custom-1", "BG", 0x3F6FE0, background = "custom-1-123.jpg", backgroundDim = 0.4f),
+            CustomThemePack("custom-2", "Bad", 0x3F6FE0, background = "../secret.jpg"),
+        ))
+        assertEquals("custom-1-123.jpg", clean[0].background)
+        assertEquals(null, clean[1].background)
+        val pack = ThemePacks.custom(clean[0])
+        assertEquals("custom-1-123.jpg", pack.background)
+        assertEquals(0.4f, pack.backgroundDim, 0.001f)
+    }
+
+    @Test fun `panel and input overrides apply and export import round-trips`() {
+        val spec = CustomThemePack(
+            "custom-1", "Full", 0x3F6FE0, surface = 0x101010, panel = 0x202020, input = 0x303030,
+            background = "custom-1-1.jpg", backgroundDim = 0.6f,
+        )
+        val pack = ThemePacks.custom(spec)
+        assertEquals(Color(0xFF101010), pack.dark.bgBase)
+        assertEquals(Color(0xFF202020), pack.dark.bgLayer2)
+        assertEquals(Color(0xFF202020), pack.dark.sidebar)
+        assertEquals(Color(0xFF303030), pack.dark.inputMajor)
+        val json = ThemePacks.exportJson(listOf(spec), mapOf("custom-1-1.jpg" to "QUJD"))
+        val parsed = ThemePacks.parseExport(json)!!
+        assertEquals(1, parsed.packs.size)
+        assertEquals("custom-1-1.jpg", parsed.packs[0].background)
+        assertEquals("QUJD", parsed.backgrounds["custom-1-1.jpg"])
+        assertEquals(null, ThemePacks.parseExport("not json"))
+        assertEquals(null, ThemePacks.parseExport("""{"version":9,"packs":[]}"""))
     }
 
     @Test fun `four curated palettes resolve in both modes with readable glow ink`() {

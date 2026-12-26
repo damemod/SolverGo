@@ -133,9 +133,25 @@ fun IconBtn(
     tint: Color = Dsh.colors.labelSecondary,
     enabled: Boolean = true,
     shape: Shape = Radius.sm,
+    /** Toolbar capsule: rounded surface with a hairline ring (README product image). */
+    capsule: Boolean = false,
 ) {
-    Box(modifier.size(size).alpha(if (enabled) 1f else 0.4f).pressable(onClick, shape, enabled), contentAlignment = Alignment.Center) {
-        DIcon(res, size = iconSize, tint = tint, contentDescription = contentDescription)
+    val c = Dsh.colors
+    if (capsule) {
+        // Keep the 40+ dp touch target but draw a compact capsule matching the composer surface:
+        // inputMajor fill + borderL2 ring reads as part of the page in both light and dark.
+        Box(modifier.size(size).alpha(if (enabled) 1f else 0.4f).pressable(onClick, CircleShape, enabled),
+            contentAlignment = Alignment.Center) {
+            Box(Modifier.size(size - 6.dp).clip(CircleShape).background(c.inputMajor)
+                .border(Hairline, c.borderL2, CircleShape), contentAlignment = Alignment.Center) {
+                DIcon(res, size = iconSize, tint = tint, contentDescription = contentDescription)
+            }
+        }
+    } else {
+        Box(modifier.size(size).alpha(if (enabled) 1f else 0.4f).pressable(onClick, shape, enabled),
+            contentAlignment = Alignment.Center) {
+            DIcon(res, size = iconSize, tint = tint, contentDescription = contentDescription)
+        }
     }
 }
 

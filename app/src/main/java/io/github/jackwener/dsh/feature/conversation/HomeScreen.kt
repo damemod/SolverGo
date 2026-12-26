@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import io.github.jackwener.dsh.core.designsystem.dshBackground
 import io.github.jackwener.dsh.core.designsystem.LocalReducedMotion
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableIntStateOf
@@ -109,7 +110,6 @@ fun HomeScreen(vm: HomeViewModel, onSettings: (String?) -> Unit, onAutomation: (
     ProgressiveDrawer(
         stop = drawerStop,
         onStopChange = { drawerStop = it },
-        showHandle = settings.turnRailStyle != io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Edge,
         drawerContent = { onClose ->
             SessionDrawer(
                 sessions, status, currentId,
@@ -181,11 +181,12 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     // accessibility services and UI automation read the card's buttons.
     val waitingOnUser = live.approval != null || live.question != null || live.permission != null || live.takeover != null
     CompositionLocalProvider(LocalReducedMotion provides (LocalReducedMotion.current || waitingOnUser)) {
-    Column(Modifier.fillMaxSize().background(c.bgBase).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding()) {
         if (auditOpen) AuditSheet(conv.audit, onDismiss = { auditOpen = false })
         if (grantsOpen) GrantsSheet(grants, onRevoke = vm::revokeGrant, onRevokeAll = vm::revokeAllGrants, onDismiss = { grantsOpen = false })
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconBtn(R.drawable.dsw_panel_left_outline, onMenu, size = 40.dp, iconSize = 18.dp, tint = c.labelPrimary, contentDescription = stringResource(R.string.open_sidebar))
+            IconBtn(R.drawable.dsw_panel_left_outline, onMenu, size = 40.dp, iconSize = 18.dp, tint = c.labelPrimary, capsule = true,
+                contentDescription = stringResource(R.string.open_sidebar))
             Text(if (empty) "" else live.title.ifBlank { conv.turns.firstOrNull()?.user?.text?.lineSequence()?.firstOrNull() ?: stringResource(R.string.new_session) },
                 Modifier.weight(1f).padding(horizontal = 4.dp), style = DshType.s14m, color = c.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Remote mode (#51): which computer this conversation runs on, and its link.
@@ -195,6 +196,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
             if (!empty) Box {
                 IconBtn(R.drawable.dsw_shield_outline,
                     { securityOpen = true }, size = 40.dp, iconSize = 18.dp,
+                    capsule = true,
                     tint = if (grants.isNotEmpty() || conv.audit.isNotEmpty()) c.business else c.labelSecondary,
                     contentDescription = stringResource(R.string.security_menu_title))
                 DMenu(securityOpen, { securityOpen = false }) {
@@ -212,11 +214,13 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                 val traj = view == SessionView.Trajectory
                 IconBtn(if (traj) R.drawable.dsw_flat_list_outline else R.drawable.dsw_inspect_outline,
                     { vm.view.value = if (traj) SessionView.Chat else SessionView.Trajectory }, size = 40.dp, iconSize = 18.dp,
+                    capsule = true,
                     tint = if (traj) c.labelPrimary else c.labelSecondary,
                     contentDescription = stringResource(if (traj) R.string.view_chat else R.string.view_trajectory))
             }
             // Nothing to leave on the empty home, so no 新会话 there.
-            if (!empty) IconBtn(R.drawable.dsw_new_chat_outline, { vm.newSession(null) }, size = 40.dp, iconSize = 18.dp, tint = c.labelPrimary, contentDescription = stringResource(R.string.new_session))
+            if (!empty) IconBtn(R.drawable.dsw_new_chat_outline, { vm.newSession(null) }, size = 40.dp, iconSize = 18.dp,
+                tint = c.labelPrimary, capsule = true, contentDescription = stringResource(R.string.new_session))
         }
         val agentDisplay by vm.agentDisplay.collectAsStateWithLifecycle()
         agentDisplay?.takeIf { live.running }?.let { AgentPreview(vm, it) }
@@ -290,6 +294,12 @@ private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Sett
                 }
             }
         }
+        // Quiet footer cue from the product image: slash commands + long-press floating ball.
+        Text(
+            stringResource(R.string.hero_footer_hint),
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 14.dp),
+            style = DshType.xxs12, color = c.labelTertiary, textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -302,7 +312,7 @@ private fun BottomDock(vm: HomeViewModel, composer: ComposerState, settings: Set
         val expanded = focused || !composer.isEmpty
         val metrics = remember(maxWidth) { io.github.jackwener.dsh.core.designsystem.ConversationMetrics.of(maxWidth) }
         val width by animateDpAsState(
-            metrics.composerWidth(maxWidth, expanded, restFraction = 0.90f),
+            metrics.composerWidth(maxWidth, expanded, restFraction = 0.92f),
             tween(220, easing = FastOutSlowInEasing), label = "composer-width",
         )
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {

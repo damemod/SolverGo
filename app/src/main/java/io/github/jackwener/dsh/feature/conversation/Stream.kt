@@ -46,9 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
@@ -161,7 +159,7 @@ fun ChatStream(
     autoFoldProcess: Boolean = true,
     /** Turn navigator style from Settings. */
     railStyle: io.github.jackwener.dsh.core.designsystem.TurnRailStyle =
-        io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Right,
+        io.github.jackwener.dsh.core.designsystem.TurnRailStyle.Edge,
 ) {
     val scope = rememberCoroutineScope()
     // Persist the follow decision across config changes / process restore (#76): returning to the
@@ -235,28 +233,14 @@ fun ChatStream(
     ) { androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
         val metrics = remember(maxWidth) { ConversationMetrics.of(maxWidth) }
         val c = Dsh.colors
-        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, listState)
-            .let { m -> if (compact || conv.turns.isEmpty()) m else m.drawBehind {
-                val x = metrics.gutter.toPx() + 5.dp.toPx()
-                drawLine(c.borderL1, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
-            } },
+        LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, listState),
             state = listState, contentPadding = PaddingValues(horizontal = metrics.gutter, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
             // Forking needs the conversation at rest (no turn running, no fork being made).
             val turnActions = actions?.takeIf { !live.running }
             items(conv.turns, key = { it.key }) { turn ->
                 val isLast = turn === conv.turns.last()
-                val c = Dsh.colors
-                // 淡导轨 1px + 分层消息节点：柔晕 · 细环 · 芯点，会话的纵向秩序感；紧凑面板不画以保留宽度。
-                Box(Modifier.fillMaxWidth().let { m ->
-                    if (compact) m else m.drawBehind {
-                        val x = 5.dp.toPx()
-                        val node = Offset(x, 18.dp.toPx())
-                        drawCircle(c.business.copy(alpha = 0.06f), 5.5.dp.toPx(), node)
-                        drawCircle(c.labelTertiary.copy(alpha = 0.42f), 2.6.dp.toPx(), node)
-                        drawCircle(c.labelSecondary.copy(alpha = 0.72f), 1.1.dp.toPx(), node)
-                    }.padding(start = 14.dp)
-                }) {
+                Box(Modifier.fillMaxWidth().padding(start = if (compact) 0.dp else 14.dp)) {
                     TurnView(turn, isLast, live, details, onInspect, onRetry, onOpenSettings, onContinue, compact,
                         actions?.let { a -> TurnActions(a, conv.turns, turn, enabled = turnActions != null) },
                         draftFlow, onContentGrowth, autoFoldProcess, metrics)
@@ -488,7 +472,8 @@ private fun UserMessage(u: UserMsg, compact: Boolean, actions: TurnActions?) {
                         if (u.files > 0) Tag(stringResource(R.string.files_n, u.files))
                     }
                 }
-                if (u.text.isNotBlank()) UserBubble(u.text, Modifier.widthIn(max = maxW), onLongPress = longPress)
+                if (u.text.isNotBlank()) UserBubble(u.text, Modifier.widthIn(max = maxW),
+                    stamp = if (compact) null else Fmt.stamp(context, u.time), onLongPress = longPress)
             }
             if (actions != null) DMenu(menu, { menu = false }) {
                 MenuItem(stringResource(R.string.msg_edit), { menu = false; actions.edit(u) }, R.drawable.dsw_edit_outline,
@@ -501,7 +486,6 @@ private fun UserMessage(u: UserMsg, compact: Boolean, actions: TurnActions?) {
                 MenuItem(stringResource(R.string.copy_message), { menu = false; copyText(context, u.text) }, R.drawable.dsw_copy_outline)
             }
         }
-        if (!compact) Text(Fmt.stamp(context, u.time), Modifier.padding(top = 4.dp), style = DshType.tiny10, color = c.labelTertiary)
     }
     }
 }
@@ -515,7 +499,7 @@ private fun Modifier.longPress(onLongPress: () -> Unit): Modifier =
  * keeps its shape. A long one (#76) is folded to [USER_FOLD_LINES] lines with 展开全部 / 收起.
  */
 @Composable
-private fun UserBubble(text: String, modifier: Modifier = Modifier, onLongPress: (() -> Unit)? = null) {
+private fun UserBubble(text: String, modifier: Modifier = Modifier, stamp: String? = null, onLongPress: (() -> Unit)? = null) {
     val c = Dsh.colors
     val density = LocalDensity.current
     val foldPx = with(density) { (DshType.body.lineHeight * USER_FOLD_LINES).roundToPx() + 12.dp.roundToPx() }
@@ -523,7 +507,7 @@ private fun UserBubble(text: String, modifier: Modifier = Modifier, onLongPress:
     var long by remember(text) { mutableStateOf(false) }
     val folded = long && !expanded
     // With a message menu the long press opens it (复制 is there); text selection is for bubbles without one.
-    Column(modifier.clip(Radius.xl).background(c.bubble).then(onLongPress?.let { Modifier.longPress(it) } ?: Modifier).padding(horizontal = 16.dp, vertical = 6.dp)) {
+    Column(modifier.clip(Radius.xl).background(c.bubble).then(onLongPress?.let { Modifier.longPress(it) } ?: Modifier).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Box(Modifier.clipToBounds()
             .drawWithContent {
                 drawContent()
@@ -541,6 +525,7 @@ private fun UserBubble(text: String, modifier: Modifier = Modifier, onLongPress:
         if (long) Text(stringResource(if (expanded) R.string.user_msg_collapse else R.string.user_msg_expand),
             Modifier.padding(top = 2.dp, bottom = 4.dp).clip(Radius.sm).pressable({ expanded = !expanded }, Radius.sm).padding(vertical = 2.dp),
             style = DshType.xs13m, color = c.labelSecondary)
+        if (stamp != null) Text(stamp, Modifier.align(Alignment.End), style = DshType.tiny10, color = c.labelTertiary)
     }
 }
 

@@ -44,6 +44,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import io.github.jackwener.dsh.MainActivity
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.data.SettingsRepository
+import io.github.jackwener.dsh.core.designsystem.dshBackground
 import io.github.jackwener.dsh.core.designsystem.DIcon
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshTheme
@@ -105,7 +106,7 @@ class QuickActivity : ComponentActivity() {
             val loaded by settingsRepo.settings.collectAsStateWithLifecycle(null)
             // Wait for the stored theme: no one-frame flash of the default theme.
             val settings = loaded ?: return@setContent
-            DshTheme(settings.theme, settings.themePack, settings.customThemePacks) {
+            DshTheme(settings.theme, settings.themePack, settings.customThemePacks, settings.fontScale) {
                 val c = Dsh.colors
                 val live by vm.live.collectAsStateWithLifecycle()
                 val conv by vm.conversation.collectAsStateWithLifecycle()
@@ -117,7 +118,7 @@ class QuickActivity : ComponentActivity() {
                     .statusBarsPadding(), contentAlignment = Alignment.BottomCenter) {
                     Column(
                         Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(8.dp)
-                            .elevated(Radius.panel, c.borderL2, 12.dp).clip(Radius.panel).background(c.bgBase)
+                            .elevated(Radius.panel, c.borderL2, 12.dp).clip(Radius.panel).dshBackground()
                             .clickable(remember { MutableInteractionSource() }, null) {}.padding(bottom = 8.dp),
                     ) {
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {

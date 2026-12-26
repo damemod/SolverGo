@@ -79,6 +79,9 @@ data class DshColors(
     val kindMessages: Color,
     /** Soft luminous accent for high-attention primary actions (consent send). Defaults to [info]. */
     val glow: Color = info,
+    /** Left-edge turn rail line and neutral light-dot colors (editable in custom theme packs). */
+    val railLine: Color = labelCaption,
+    val railDot: Color = labelSecondary,
 )
 
 val LightDsh = DshColors(
