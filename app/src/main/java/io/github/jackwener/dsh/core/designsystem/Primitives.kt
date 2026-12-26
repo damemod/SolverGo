@@ -224,13 +224,24 @@ fun DCheckbox(checked: Boolean, onChange: ((Boolean) -> Unit)?, modifier: Modifi
 
 enum class DotKind { Done, Warn, Error, Idle, Info }
 
-/** dsh StateDot: solid status dots plus the ongoing spinner. */
+/** dsh StateDot: status dots with distinct shapes so state is readable without colour (S-7). */
 @Composable
 fun StateDot(kind: DotKind, size: Dp = 6.dp) {
     val c = Dsh.colors
-    Box(Modifier.size(size).clip(CircleShape).background(when (kind) {
+    val color = when (kind) {
         DotKind.Done -> c.success; DotKind.Warn -> c.warn; DotKind.Error -> c.error; DotKind.Idle -> c.idle; DotKind.Info -> c.business
-    }))
+    }
+    val shape = when (kind) {
+        DotKind.Done, DotKind.Idle -> CircleShape
+        DotKind.Warn -> RoundedCornerShape(1.dp)
+        DotKind.Error -> RoundedCornerShape(2.dp)
+        DotKind.Info -> RoundedCornerShape(50)
+    }
+    val modifier = Modifier.size(size)
+        .then(if (kind == DotKind.Warn) Modifier.rotate(45f) else Modifier)
+        .clip(shape)
+        .then(if (kind == DotKind.Idle) Modifier.border(Hairline, color, shape) else Modifier.background(color))
+    Box(modifier)
 }
 
 /** Rotating arc, 1.5 s per turn (StateDot ongoing). */

@@ -61,6 +61,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
+/** One decoded agent-screen frame; [stamp] lets the UI skip recomposition when pixels did not change. */
+data class AgentFrame(val bitmap: ImageBitmap, val stamp: Int)
+
 /** Durable log projection key; live stream deltas attach in O(1) without re-projecting the log. */
 private data class LiveProjectionKey(val sessionId: String, val events: Int, val running: Boolean)
 
@@ -344,13 +347,20 @@ class HomeViewModel @Inject constructor(
     val agentDisplay: StateFlow<Int?> = combine(currentId, agentScreen.displays) { id, m -> m[id] }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /** The live agent display to show when our app is foreground: the current conversation first, else any. */
+    val visibleAgentDisplay: StateFlow<Pair<String, Int>?> = combine(currentId, agentScreen.displays) { id, m ->
+        m[id]?.let { id to it } ?: m.entries.firstOrNull()?.let { it.key to it.value }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     /** One preview frame of the agent screen, [maxWidth] px wide; null when there is none. */
-    suspend fun agentFrame(displayId: Int, maxWidth: Int): ImageBitmap? = agentScreen.frame(displayId, maxWidth)?.let { jpeg ->
+    suspend fun agentFrame(displayId: Int, maxWidth: Int): AgentFrame? = agentScreen.frame(displayId, maxWidth)?.let { jpeg ->
         withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.asImageBitmap() }
+            ?.let { AgentFrame(it, jpeg.contentHashCode()) }
     }
 
     /** 我来接管: the agent screen's app moves to the user's screen; the agent stops acting there until the user writes. */
-    fun takeOverAgentScreen(onDone: (Boolean) -> Unit) = viewModelScope.launch { onDone(agentScreen.handToUser(id, byUser = true) != null) }
+    fun takeOverAgentScreen(sessionId: String = id, onDone: (Boolean) -> Unit) =
+        viewModelScope.launch { onDone(agentScreen.handToUser(sessionId, byUser = true) != null) }
     /** Explicit close: release the conversation's background display and unmute its apps. */
     fun closeAgentScreen(onDone: () -> Unit = {}) = viewModelScope.launch { agentScreen.release(id); onDone() }
 

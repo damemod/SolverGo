@@ -167,6 +167,7 @@ errors; a JSON-RPC error means a bad request (missing parameter) or an engine bu
 | Method | Params → result |
 |---|---|
 | `android/ext/list` | `{}` → `ExtList` (first call loads dsh's plugin manager, ~0.1 s) |
+| `android/ext/inventory` | `{}` → dsh `pluginInventory/list` + commands/tools attribution (thin forwarder; no app-side filesystem fallback) |
 | `android/ext/resolve` | `{input}` → `{spec, kind, display, updatable, repo?, note?}` or `{error}` (network only for GitHub/zip URLs) |
 | `android/ext/inspect` | `{input}` → `{spec, kind, display, name, version, description, bundle, registry, compatible?, incompatible?, publisher?, maintainers?, license?, sizeBytes?, provenance?, downloads?, homepage?, repository?, overrides?, error?}` |
 | `android/ext/install` | `{input, requestId?, force?}` → `{result: ChangeView}`; `force` grants dsh's exact-version exemption after an `incompatible-version` refusal and retries |

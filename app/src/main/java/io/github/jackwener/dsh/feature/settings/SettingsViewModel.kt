@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.engine.EngineRuntimeEnv
+import io.github.jackwener.dsh.core.engine.RpcJson
 import io.github.jackwener.dsh.core.data.BusySend
 import io.github.jackwener.dsh.core.data.Effort
 import io.github.jackwener.dsh.core.data.SecretStore
@@ -39,6 +40,8 @@ import io.github.jackwener.dsh.core.provider.VerifyOutcome
 import io.github.jackwener.dsh.core.provider.API_CHAT
 import io.github.jackwener.dsh.core.provider.probeModel
 import io.github.jackwener.dsh.core.provider.verifyCandidates
+import io.github.jackwener.dsh.core.session.AuditEntry
+import io.github.jackwener.dsh.core.session.Projector
 import io.github.jackwener.dsh.core.platform.ShizukuShell
 import io.github.jackwener.dsh.service.FloatingBallService
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +85,13 @@ class SettingsViewModel @Inject constructor(
         emit(io.github.jackwener.dsh.core.session.CommandFrequency.summarizeEntities(sessionDao.toolCallEvents()))
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000),
         io.github.jackwener.dsh.core.session.FrequencySummary(0, 0, emptyList()))
+    /** S-3: recent audit events for the permission/capability matrix; no new query or table. */
+    val audit: StateFlow<List<AuditEntry>> = flow {
+        emit(sessionDao.recentAudit(200).mapNotNull { e ->
+            runCatching { Projector.auditEntry("a${e.seq}", e.time,
+                RpcJson.parseToJsonElement(e.json) as kotlinx.serialization.json.JsonObject, e.sessionId) }.getOrNull()
+        })
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val engineState: StateFlow<EngineState> = engine.state
     val doctor = MutableStateFlow<List<DoctorCheck>>(emptyList())
     val keyStatus = MutableStateFlow<String?>(null)
@@ -219,6 +229,7 @@ class SettingsViewModel @Inject constructor(
     fun setBall(on: Boolean) = viewModelScope.launch { repo.setFloatingBall(on); FloatingBallService.setEnabled(context, on) }
     fun setBallStatus(on: Boolean) = viewModelScope.launch { repo.setBallStatus(on) }
     fun setBallSize(v: io.github.jackwener.dsh.core.data.BallSize) = viewModelScope.launch { repo.setBallSize(v) }
+    fun setBallOpacity(v: io.github.jackwener.dsh.core.data.BallOpacity) = viewModelScope.launch { repo.setBallOpacity(v) }
     fun setLimits(daily: Long, session: Long) = viewModelScope.launch { repo.setLimits(daily, session) }
     fun setEngineNodeOptions(raw: String) = viewModelScope.launch { repo.setEngineNodeOptions(EngineRuntimeEnv.parseExtraNodeOptions(raw).joinToString(" ")) }
     /** The bundled engine's version (`engine-version.txt`, e.g. `0.2.1-rc.5-a3222e7ad23`), shown in 关于 (#79). */

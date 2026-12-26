@@ -300,12 +300,18 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   `never` (a call that needs approval is refused in the engine and the subagent reports it to its parent) and refuses
   its questions (js/test/sdk-requests.test.mjs).
 - Approval friction (plugin-guard, before anything reaches the app): read-only shell commands (`ls`, `cat`, `grep`,
-  `getprop`, `dumpsys`, `settings get`, `pm list`, … with no output redirect; hardline-parsed) run without asking in
+  `getprop`, safe `dumpsys` / `settings get` / `pm list`, … with no output redirect; hardline-parsed) run without asking in
   every mode. `write`/`edit` inside `HOME`/`TMPDIR` and `sensitive` device reads now go through `approval.request`
   so the app's permission preset, untrusted-turn state and one-shot `(sessionId, callId, argsDigest)` binding are
   decided at one place; the app auto-allows them under 询问/完全访问 without a card and refuses under 仅可查看.
   Short-circuiting `sensitive` in the engine previously caused every such read to fail `approval_mismatch` at
   dispatch because no binding was registered. `dangerous` tools always ask.
+- Hardline screen boundary: `dumpsys` of `window`/`activity`/`display`/`input`/`SurfaceFlinger`/`accessibility`/
+  `notification`/`account`/`media_projection`/`telephony`/`keyguard` and `settings list secure|global` or sensitive
+  keys are no longer read-only; piping `screencap`/`screenrecord`/`uiautomator`/`monkey`/`input <action>` into a
+  shell (`screen-shell`) and shells nested deeper than `MAX_DEPTH` (`nested-depth`) are blocked. Kotlin
+  `ShellHardline.kt` enforces the same rules on the app side. `android/ext/inventory` is a thin forwarder to
+  `pluginInventory/list` plus commands/tools attribution; there is no app-side filesystem fallback.
 - What reaches the app is answered by the conversation's mode (`SessionStore.approve`): `read-only` rejects,
   `danger-full-access` allows everything but `dangerous`, `workspace-write` shows a card (允许一次 / 本会话允许 / 拒绝).
   本会话允许 is app-side: later requests for that tool in the same root session are answered `allowed-once` without a

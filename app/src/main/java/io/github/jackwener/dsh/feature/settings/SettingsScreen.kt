@@ -60,6 +60,7 @@ import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.session.cacheHitRate
 import io.github.jackwener.dsh.core.data.BusySend
 import io.github.jackwener.dsh.core.data.BallSize
+import io.github.jackwener.dsh.core.data.BallOpacity
 import io.github.jackwener.dsh.core.data.Effort
 import io.github.jackwener.dsh.core.data.ThemeMode
 import io.github.jackwener.dsh.core.data.WorkDetails
@@ -208,6 +209,7 @@ fun ModeScreen(route: ModeRoute, onBack: () -> Unit, onReplace: (String) -> Unit
 @Composable
 private fun SettingsIndex(extUpdates: Int, onOpen: (SettingsSection) -> Unit) {
     val c = Dsh.colors
+    var query by remember { mutableStateOf("") }
     // Ordered by how often the entry is used; the groups keep the index scannable without one long card.
     val groups = listOf(
         R.string.settings_group_common to listOf(SettingsSection.General, SettingsSection.Model, SettingsSection.Agent, SettingsSection.Modes, SettingsSection.Memory),
@@ -215,7 +217,14 @@ private fun SettingsIndex(extUpdates: Int, onOpen: (SettingsSection) -> Unit) {
         R.string.settings_group_extensions to listOf(SettingsSection.Extensions, SettingsSection.Remote),
         R.string.settings_group_account to listOf(SettingsSection.Account, SettingsSection.Usage, SettingsSection.About),
     )
-    groups.forEach { (title, sections) ->
+    DInput(query, { query = it }, placeholder = stringResource(R.string.settings_search))
+    val context = LocalContext.current
+    val filtered = SettingsSearch.filterGroups(groups, labelOf = { context.getString(it.label) }, query = query)
+    if (filtered.isEmpty()) {
+        SettingsGroupTitle(stringResource(R.string.settings_search_empty))
+        return
+    }
+    filtered.forEach { (title, sections) ->
         SettingsGroupTitle(stringResource(title))
         SettingsCard {
             sections.forEachIndexed { i, s ->
@@ -318,6 +327,10 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
         if (s.floatingBall && canOverlay) SettingsRow(stringResource(R.string.ball_size_setting), stringResource(R.string.ball_size_setting_desc), stacked = true) {
             Segmented(listOf(stringResource(R.string.ball_size_small), stringResource(R.string.ball_size_medium), stringResource(R.string.ball_size_large)),
                 s.ballSize.ordinal, { vm.setBallSize(BallSize.entries[it]) })
+        }
+        if (s.floatingBall && canOverlay) SettingsRow(stringResource(R.string.ball_opacity_setting), stringResource(R.string.ball_opacity_setting_desc), stacked = true) {
+            Segmented(listOf(stringResource(R.string.ball_opacity_light), stringResource(R.string.ball_opacity_medium), stringResource(R.string.ball_opacity_solid)),
+                s.ballOpacity.ordinal, { vm.setBallOpacity(BallOpacity.entries[it]) })
         }
         SettingsRow(stringResource(R.string.auto_fold_process), stringResource(R.string.auto_fold_process_desc),
             onClick = { vm.setAutoFoldProcess(!s.autoFoldProcess) }) {
@@ -602,15 +615,42 @@ private fun PhoneSection(vm: SettingsViewModel, open: (Route) -> Unit) {
     }
 }
 
-/** 已授予权限的独立清单（只读状态 + 说明，不重复主页面的待办卡片）。 */
+/** S-3: one-screen capability matrix — granted permissions, what they read, last use, and one-tap tightening. */
 @Composable
 fun PermissionsScreen(grantedOnly: Boolean, onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val tick = resumeTick()
     val items = remember(tick) { PermissionCatalog.all.filter { it.available(context) && it.check(context) == grantedOnly } }
+    val audit by vm.audit.collectAsStateWithLifecycle()
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val now = System.currentTimeMillis()
+    var confirmTighten by remember { mutableStateOf(false) }
     SettingsPage(stringResource(if (grantedOnly) R.string.granted else R.string.go_grant), onBack) {
         Text(stringResource(R.string.set_phone_desc), Modifier.padding(start = 4.dp), style = DshType.xs13, color = Dsh.colors.labelTertiary)
-        SettingsCard { PermissionRows(items, tick) }
+        if (grantedOnly) {
+            SettingsCard {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tag(stringResource(PresetUi.label(s.defaultPreset)), Tone.Neutral)
+                    if (s.defaultPreset != PermissionPreset.Ask && s.defaultPreset != PermissionPreset.ReadOnly) {
+                        DButton(stringResource(R.string.perm_tighten), { confirmTighten = true },
+                            variant = BtnVariant.Outline, size = BtnSize.Sm)
+                    }
+                }
+            }
+        }
+        SettingsCard { PermissionRows(items, tick, audit = audit, now = now) }
+        if (confirmTighten) io.github.jackwener.dsh.core.designsystem.DDialog(
+            onDismiss = { confirmTighten = false },
+            title = stringResource(R.string.perm_tighten_title),
+            buttons = {
+                DButton(stringResource(R.string.cancel), { confirmTighten = false }, variant = BtnVariant.Outline)
+                DButton(stringResource(R.string.perm_tighten), {
+                    vm.setDefaultPreset(PermissionPreset.Ask)
+                    confirmTighten = false
+                })
+            },
+        ) { Text(stringResource(R.string.perm_tighten_body), style = DshType.s14, color = Dsh.colors.labelSecondary) }
     }
 }
 
@@ -621,7 +661,13 @@ fun StorageAccessScreen(onBack: () -> Unit) = SettingsPage(stringResource(R.stri
 
 /** Shared permission rows: runtime grant + "don't ask again" fallback to system settings. */
 @Composable
-private fun PermissionRows(items: List<PermissionItem>, tick: Int, onChanged: (() -> Unit)? = null) {
+private fun PermissionRows(
+    items: List<PermissionItem>,
+    tick: Int,
+    onChanged: (() -> Unit)? = null,
+    audit: List<io.github.jackwener.dsh.core.session.AuditEntry> = emptyList(),
+    now: Long = 0L,
+) {
     val c = Dsh.colors
     val context = LocalContext.current
     val zh = isZh()
@@ -640,7 +686,16 @@ private fun PermissionRows(items: List<PermissionItem>, tick: Int, onChanged: ((
     }
     items.forEachIndexed { i, p ->
         val granted = remember(tick) { p.check(context) }
-        SettingsRow(p.title(zh), p.why(zh), divider = i > 0,
+        val used = PermissionUsage.age(now, PermissionUsage.lastUsed(audit, p.id))
+        val usedText = when (used?.second) {
+            "now" -> stringResource(R.string.perm_used_now)
+            "min" -> stringResource(R.string.perm_used_min, used.first)
+            "hour" -> stringResource(R.string.perm_used_hour, used.first)
+            "day" -> stringResource(R.string.perm_used_day, used.first)
+            else -> null
+        }
+        val subtitle = listOfNotNull(p.why(zh), usedText?.let { stringResource(R.string.perm_used_suffix, it) }).joinToString(" · ")
+        SettingsRow(p.title(zh), subtitle, divider = i > 0,
             leading = { StateDot(if (granted) DotKind.Done else DotKind.Idle) },
             trailing = {
                 if (granted) Tag(stringResource(R.string.granted), Tone.Success)

@@ -128,6 +128,7 @@ class QuickActivity : ComponentActivity() {
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             // A continued conversation is one tap from a fresh one (not while it runs: #39).
                             if (!conv.isEmpty && !live.running) IconBtn(R.drawable.dsw_new_chat_outline, { vm.newSession() }, size = 40.dp, contentDescription = stringResource(R.string.new_session))
+                            if (live.running) IconBtn(R.drawable.dsw_stop_fill, { holdRunning() }, size = 40.dp, contentDescription = stringResource(R.string.ball_stop))
                             IconBtn(R.drawable.dsw_right_up_outline, { open(vm.id) }, size = 40.dp, contentDescription = stringResource(R.string.open_in_app))
                             IconBtn(R.drawable.dsw_close_outline, { finish() }, size = 40.dp, contentDescription = stringResource(R.string.close))
                         }
@@ -156,7 +157,7 @@ class QuickActivity : ComponentActivity() {
                                     "[The user summoned you while looking at ${ScreenContext.packageName}. Screen content:]\n${ScreenContext.text}\n" else ""
                                 useContext = false
                                 if (ctx.isBlank()) text else "$ctx\n$text"
-                            }, listenRequest = listenRequest)
+                            }, listenRequest = listenRequest, onFocusChange = { focused -> if (focused) holdRunning() })
                         }
                     }
                 }
@@ -171,6 +172,11 @@ class QuickActivity : ComponentActivity() {
         useContext = ScreenContext.text != null
         val reopened = if (!isShareOrTask(intent) && !intent.hasExtra(EXTRA_SESSION) && !vm.live.value.running && draftFor(vm.id).isEmpty) reopenRecent() else false
         handleIntent(intent, freshPanel = false, reopened = reopened || true)
+    }
+
+    /** Opening the panel to type stops and holds the active run (StopSummary stays in the turn). */
+    private fun holdRunning() {
+        if (store.status.value.values.any { it == RowStatus.Running }) lifecycleScope.launch { store.stop() }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

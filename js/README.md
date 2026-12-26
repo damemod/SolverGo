@@ -192,11 +192,13 @@ profile pnpm settings, overlay migration. Methods, files and error codes: `docs/
   recursive rm of `/`, `/sdcard`, `/storage…`, `/data…` and their contents; any rm under `/system`, `/vendor`, `/apex`,
   `/proc`, `/dev`, …; `find -delete` there; writes to block devices, `mkfs`, partition tools; reboot/shutdown/power
   intents; fork bombs; decoded payloads or `curl` piped into a shell; uninstalling system packages; `settings delete`;
-  wipe and factory reset. Enforced by a prepended `tools/pre-execute` listener plus a `ctx.tools.guard` backstop. The
+  wipe and factory reset; screen/UI/identity dumps piped into a shell (`screen-shell`), and shells nested deeper than
+  the inspectable limit (`nested-depth`, previously skipped). Enforced by a prepended `tools/pre-execute` listener plus a `ctx.tools.guard` backstop. The
   model gets `Error: HARDLINE_BLOCKED (rule: …): … Do not retry`. The parser is heuristic: commands assembled at runtime
   are not resolved.
 - **Approvals**: `askTools` (`bash`, `write`, `edit`) ask, except read-only shell commands (`ls`, `cat`, `grep`,
-  `getprop`, `dumpsys`, `settings get`, `pm list`, … without output redirects) and `write`/`edit` inside
+  `getprop`, safe `dumpsys` / `settings get`, `pm list`, … without output redirects; screen/UI/identity `dumpsys`
+  services and sensitive `settings` keys require approval) and `write`/`edit` inside
   `HOME`/`TMPDIR` unless the mode is read-only or unknown. A `sensitive` device tool runs without asking, except in read-only mode. The
   conversation's mode arrives via `android/session/permission` (patch 10 listener). Unattended (`auto_…`) sessions get a
   runtime note and automatic "nobody is available" answers to `user-question/ask`.

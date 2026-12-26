@@ -149,7 +149,8 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
 ## 入口
 
 都会打开 `QuickActivity`（singleInstance 的半屏面板，和主界面共用输入框和卡片）：
-- 悬浮球 `FloatingBallService`：可在设置中开启，贴边停靠，主界面在前台时隐藏；通过无障碍读取当前屏幕内容作为上下文，并遵循屏幕隐私策略（禁用包不采集，文本/OCR/截图按用户规则脱敏）。
+- 悬浮球 `FloatingBallService`：可在设置中开启，贴边停靠，主界面在前台时隐藏；通过无障碍读取当前屏幕内容作为上下文，并遵循屏幕隐私策略（禁用包不采集，文本/OCR/截图按用户规则脱敏）。后台屏存在时球旁显示 96×176dp 实时小画面（2fps、JPEG 指纹去重、点击直达面板；与球同受 `withoutOverlays` 截图隐藏）；运行态长按画环 1 秒停止并持有（`BallGesture` → `SessionStore.stop` / `StopSummary`），空闲态长按语音，甩动换边，闲时不透明度三档；点开 `QuickActivity` 输入即停止并持有当前任务。
+- 使用总览与审计：`feature/overview/` 复用 `Projection.auditEntry` 与 `SessionDao.recentAudit` 展示 14 日活跃、审批圆环、摩擦排行、规则状态与审计轨迹（点击直达会话）及今日收尾；`feature/automation/RuleEditorScreen` 对 `TriggerHub.validate` 提供人工编辑与预设模板，影子模式只记 `outcome="shadow"` 不执行；`feature/settings/PermissionsScreen` 显示权限能力矩阵与最近使用，一键收紧至「每次询问」；`feature/settings/MemoryScreen` 与 `core/data/MemoryStore` 用独立 DataStore 保存设备本地记忆，不迁 Room、不落明文凭据。
 - 系统助手：`DshVoiceInteractionService` 从 `AssistStructure` 取得当前屏幕内容（长按电源键或手势唤起）。DSH 没有语音识别，`DshRecognitionService` 只是为了能被选为助手。
 - 快捷设置磁贴 `QuickTileService`。
 - 分享：`SEND`/`SEND_MULTIPLE`，文字、图片和文件放进输入框，由用户确认后发送。

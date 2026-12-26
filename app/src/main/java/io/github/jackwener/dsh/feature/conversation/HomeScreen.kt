@@ -230,8 +230,8 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
             if (!empty) IconBtn(R.drawable.dsw_new_chat_outline, { vm.newSession(null) }, size = 40.dp, iconSize = 18.dp,
                 tint = c.labelPrimary, capsule = true, contentDescription = stringResource(R.string.new_session))
         }
-        val agentDisplay by vm.agentDisplay.collectAsStateWithLifecycle()
-        agentDisplay?.takeIf { live.running }?.let { AgentPreview(vm, it) }
+        val agentDisplay by vm.visibleAgentDisplay.collectAsStateWithLifecycle()
+        agentDisplay?.let { (sid, displayId) -> AgentPreview(vm, displayId, sid, sid == vm.id) }
         // Each conversation's list position and tail-following outlive 轨迹 and switching away (#76).
         val streams = rememberSaveableStateHolder()
         Box(Modifier.weight(1f).fillMaxWidth()) {
