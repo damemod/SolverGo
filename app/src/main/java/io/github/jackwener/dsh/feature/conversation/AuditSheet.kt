@@ -41,6 +41,7 @@ import io.github.jackwener.dsh.core.designsystem.SettingsCard
 import io.github.jackwener.dsh.core.designsystem.Tag
 import io.github.jackwener.dsh.core.designsystem.Tone
 import io.github.jackwener.dsh.core.session.ApprovalAudit
+import io.github.jackwener.dsh.core.session.ApprovalReconciler
 import io.github.jackwener.dsh.core.session.AuditEntry
 
 /**
@@ -78,6 +79,27 @@ fun AuditSheet(audit: List<AuditEntry>, onDismiss: () -> Unit) {
     DshSheet(onDismiss, title = stringResource(R.string.audit_sheet_title)) {
         var filter by remember { mutableStateOf(AuditFilter.All) }
         AuditFilterRow(filter) { filter = it }
+        val gaps = remember(audit) { ApprovalReconciler.reconcile(audit) }
+        if (audit.isNotEmpty()) {
+            if (gaps.isEmpty()) {
+                Text(stringResource(R.string.audit_reconcile_ok), style = DshType.xs13, color = c.labelTertiary)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.audit_reconcile_gaps, gaps.size),
+                        style = DshType.xs13, color = c.warn)
+                    gaps.take(5).forEach { gap ->
+                        Text(
+                            stringResource(R.string.audit_reconcile_gap, gapLabel(gap.kind), gap.tool),
+                            style = DshType.xs13, color = c.warn,
+                        )
+                    }
+                    if (gaps.size > 5) {
+                        Text(stringResource(R.string.audit_reconcile_more, gaps.size - 5),
+                            style = DshType.xs13, color = c.labelTertiary)
+                    }
+                }
+            }
+        }
         val shown = remember(audit, filter) { filterAudit(audit, filter) }
         val listState = rememberLazyListState()
         var priorSize by remember(filter) { mutableStateOf(shown.size) }
@@ -121,6 +143,18 @@ private fun scopeLabel(scope: String): String = when (scope) {
 }
 
 @Composable
+private fun gapLabel(kind: ApprovalReconciler.Kind): String = stringResource(when (kind) {
+    ApprovalReconciler.Kind.MISSING_APPROVAL -> R.string.audit_gap_missing_approval
+    ApprovalReconciler.Kind.APPROVED_NOT_EXECUTED -> R.string.audit_gap_approved_not_executed
+    ApprovalReconciler.Kind.EXECUTION_FAILED -> R.string.audit_gap_execution_failed
+    ApprovalReconciler.Kind.EXECUTED_AFTER_REJECT -> R.string.audit_gap_executed_after_reject
+    ApprovalReconciler.Kind.TOOL_MISMATCH -> R.string.audit_gap_tool_mismatch
+    ApprovalReconciler.Kind.DIGEST_MISMATCH -> R.string.audit_gap_digest_mismatch
+    ApprovalReconciler.Kind.DUPLICATE_DECISION -> R.string.audit_gap_duplicate_decisions
+    ApprovalReconciler.Kind.DUPLICATE_EXECUTION -> R.string.audit_gap_duplicate_executions
+})
+
+@Composable
 private fun execLabel(result: String): String = when (result) {
     ApprovalAudit.EXEC_OK -> stringResource(R.string.audit_exec_ok)
     ApprovalAudit.EXEC_ERROR -> stringResource(R.string.audit_exec_error)
@@ -134,6 +168,14 @@ private fun sourceLabel(source: String): String = when (source) {
     ApprovalAudit.SOURCE_RULE_AGENT -> stringResource(R.string.audit_source_rule_agent)
     ApprovalAudit.SOURCE_RULE_STEPS -> stringResource(R.string.audit_source_rule_steps)
     else -> source
+}
+
+@Composable
+private fun rejectReasonLabel(code: String): String = when (code) {
+    "not_needed" -> stringResource(R.string.reject_reason_not_needed)
+    "too_risky" -> stringResource(R.string.reject_reason_risky)
+    "wrong_arguments" -> stringResource(R.string.reject_reason_wrong)
+    else -> code
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -161,6 +203,7 @@ private fun AuditRow(entry: AuditEntry) {
                 entry.source?.let { Tag(sourceLabel(it)) }
                 entry.risk?.let { Tag(stringResource(R.string.audit_risk, it), tone = Tone.Warn) }
                 if (entry.outward == true) Tag(stringResource(R.string.audit_outward), tone = Tone.Warn)
+                entry.rejectReason?.let { Tag(stringResource(R.string.audit_reject_reason, rejectReasonLabel(it))) }
             }
             Text(Fmt.clock(entry.time), style = DshType.mono11, color = c.labelTertiary)
         }

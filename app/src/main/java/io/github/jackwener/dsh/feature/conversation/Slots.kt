@@ -46,6 +46,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
+import io.github.jackwener.dsh.core.designsystem.BtnSize
 import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.DCheckbox
 import io.github.jackwener.dsh.core.designsystem.DIcon
@@ -182,6 +183,7 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
     val c = Dsh.colors
     val context = LocalContext.current
     var answered by remember(a.requestKey) { mutableStateOf(false) }
+    var rejecting by remember(a.requestKey) { mutableStateOf(false) }
     ReenableAfter(answered) { answered = false }
     val info = ToolPresentation.info(a.toolName)
     // A3：审批卡是人类审批人的唯一依据。参数里的 U+202E 等双向覆盖符会把"收件人 / 路径 / URL"
@@ -220,6 +222,11 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
         if (a.unrestricted) notes += stringResource(R.string.approval_unrestricted_note)
         if (a.untrusted) notes += stringResource(R.string.approval_untrusted_note)
         if (a.risk == Risk.dangerous) notes += stringResource(R.string.approval_dangerous_note)
+        when (ApprovalExplanation.undoHint(a)) {
+            ApprovalExplanation.UndoHint.UNDOABLE -> notes += stringResource(R.string.approval_undoable_note)
+            ApprovalExplanation.UndoHint.IRREVERSIBLE -> notes += stringResource(R.string.approval_irreversible_note)
+            ApprovalExplanation.UndoHint.NONE -> Unit
+        }
         if (notes.isNotEmpty()) Column(Modifier.fillMaxWidth().clip(Radius.md).background(c.warnTertiary).padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             notes.forEach { note -> Text(note, style = DshType.xs13, color = c.warnLabel) }
@@ -253,17 +260,34 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
                 stringResource(R.string.grants_scope_any) else scope.resource
             Text(stringResource(R.string.approval_scope_note, label, a.scopeTtlMinutes), style = DshType.xs13, color = c.labelSecondary)
         }
+        a.hint?.let { Text(stringResource(R.string.approval_denial_hint, it), style = DshType.xs13, color = c.labelSecondary) }
+        if (a.crossAppRatified) Text(stringResource(R.string.approval_cross_app_hint), style = DshType.xs13, color = c.labelSecondary)
     }) {
         if (plan != null && plan.items.size >= 2 && checked.isNotEmpty()) {
             DButton(stringResource(R.string.plan_run_selected, checked.size),
                 { answered = true; onAnswer(ApprovalOutcome.SelectedPlan(checked)) },
                 variant = BtnVariant.Primary, enabled = !answered)
         }
-        DButton(stringResource(R.string.reject), { answered = true; onAnswer(ApprovalOutcome.Reject) }, variant = BtnVariant.Outline, enabled = !answered)
+        if (!rejecting) {
+            DButton(stringResource(R.string.reject), { rejecting = true }, variant = BtnVariant.Outline, enabled = !answered)
+        } else {
+            DButton(stringResource(R.string.reject_reason_not_needed),
+                { answered = true; onAnswer(ApprovalOutcome.RejectReason("not_needed")) }, variant = BtnVariant.Outline, size = BtnSize.Sm, enabled = !answered)
+            DButton(stringResource(R.string.reject_reason_risky),
+                { answered = true; onAnswer(ApprovalOutcome.RejectReason("too_risky")) }, variant = BtnVariant.Outline, size = BtnSize.Sm, enabled = !answered)
+            DButton(stringResource(R.string.reject_reason_wrong),
+                { answered = true; onAnswer(ApprovalOutcome.RejectReason("wrong_arguments")) }, variant = BtnVariant.Outline, size = BtnSize.Sm, enabled = !answered)
+            DButton(stringResource(R.string.reject), { answered = true; onAnswer(ApprovalOutcome.Reject) },
+                variant = BtnVariant.Outline, size = BtnSize.Sm, enabled = !answered)
+        }
         DButton(stringResource(R.string.allow_once), { answered = true; onAnswer(ApprovalOutcome.AllowOnce) },
             variant = if (a.canAlwaysAllow || (plan != null && plan.items.size >= 2)) BtnVariant.Outline else BtnVariant.Primary,
             enabled = !answered)
         if (a.canAlwaysAllow) DButton(stringResource(R.string.always_allow), { answered = true; onAnswer(ApprovalOutcome.AllowSession) }, enabled = !answered)
+        // Exact-call ratification (tool + both digests + foreground app) skips identical cards.
+        if (a.canRatify) DButton(stringResource(R.string.approval_ratify),
+            { answered = true; onAnswer(ApprovalOutcome.RatifyAndAllowOnce) },
+            variant = BtnVariant.Ghost, size = BtnSize.Sm, enabled = !answered)
     }
 }
 

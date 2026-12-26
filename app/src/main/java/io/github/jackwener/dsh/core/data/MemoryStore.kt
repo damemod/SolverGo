@@ -65,6 +65,16 @@ class MemoryStore @Inject constructor(@ApplicationContext private val context: C
         }
     }
 
+    /** Episodic rows replace the previous episode with the same key (latest outcome wins, no conflict). */
+    suspend fun rememberEpisode(entry: MemoryEntry) {
+        if (entry.kind != MemoryKind.Episode) return
+        context.memoryStore.edit { prefs ->
+            val current = runCatching { Json.decodeFromString(ListSerializer(MemoryEntry.serializer()), prefs[memoriesKey].orEmpty()) }.getOrDefault(emptyList())
+            val next = (current.filterNot { it.kind == MemoryKind.Episode && it.key == entry.key } + entry).take(MAX_MEMORIES)
+            prefs[memoriesKey] = Json.encodeToString(ListSerializer(MemoryEntry.serializer()), next)
+        }
+    }
+
     suspend fun forget(key: String, kind: MemoryKind) {
         context.memoryStore.edit { prefs ->
             val current = runCatching { Json.decodeFromString(ListSerializer(MemoryEntry.serializer()), prefs[memoriesKey].orEmpty()) }.getOrDefault(emptyList())

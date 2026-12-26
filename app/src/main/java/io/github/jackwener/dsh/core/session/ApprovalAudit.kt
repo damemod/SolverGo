@@ -23,6 +23,7 @@ import kotlinx.serialization.json.put
  *   - `unattended`   无人值守规则命中/未命中（不看 preset）
  *   - `preset`       由三档权限模式直接放行或拒绝
  *   - `session-grant` 命中本会话的"始终允许"
+ *   - `approved-call` 命中已批准固化的一次固定调用（工具 + 双摘要）
  *   - `card`         弹卡后由用户选择
  *
  * `result` 取值：`allowed-once` / `allow-session` / `rejected`。
@@ -50,6 +51,7 @@ object ApprovalAudit {
     const val SCOPE_UNATTENDED = "unattended"
     const val SCOPE_PRESET = "preset"
     const val SCOPE_SESSION_GRANT = "session-grant"
+    const val SCOPE_APPROVED_CALL = "approved-call"
     const val SCOPE_CARD = "card"
 
     /** 执行点记录（`stage = "execute"`）：没有审批层判定，只记工具是否真正做成。 */
@@ -108,6 +110,7 @@ object ApprovalAudit {
         unrestricted: Boolean? = null,
         fullCapability: Boolean? = null,
         contentSource: String? = null,
+        rejectReason: String? = null,
     ): JsonObject = buildJsonObject {
         put("tool", tool)
         put("scope", scope)
@@ -129,5 +132,6 @@ object ApprovalAudit {
         if (unrestricted != null) put("unrestricted", unrestricted)
         if (fullCapability != null) put("fullCapability", fullCapability)
         if (contentSource != null) put("contentSource", contentSource)
+        if (rejectReason != null) put("rejectReason", rejectReason)
     }
 }

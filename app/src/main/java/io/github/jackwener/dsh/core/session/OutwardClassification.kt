@@ -26,6 +26,9 @@ object OutwardClassification {
     )
     private val SEND_SCHEMES = listOf("mailto:", "sms:", "smsto:", "mms:", "tel:")
 
+    /** True when the tool is outward for every call (name alone proves egress). */
+    fun alwaysOutward(tool: String): Boolean = tool in ALWAYS_OUTWARD
+
     fun isOutward(tool: String, argsJson: String?): Boolean {
         if (tool in ALWAYS_OUTWARD) return true
         val obj = argsJson?.let { runCatching { RpcJson.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return false

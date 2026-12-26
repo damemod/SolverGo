@@ -52,8 +52,10 @@ class RuleEditorViewModel @Inject constructor(
     private val template: String? = saved.get<String>("template")
     private val _initial = MutableStateFlow<RuleSpec?>(if (id == null) template?.let { RulePresets.find(it) } else null)
     val initial: StateFlow<RuleSpec?> = _initial
+    private val existing = MutableStateFlow<List<Pair<Long, RuleSpec?>>>(emptyList())
 
     init {
+        viewModelScope.launch { existing.value = dao.all().map { it.id to hub.decode(it) } }
         if (id != null) viewModelScope.launch { _initial.value = dao.get(id)?.let { hub.decode(it) } }
     }
 
@@ -65,6 +67,10 @@ class RuleEditorViewModel @Inject constructor(
             spec = v.getOrNull(),
             missing = v.getOrNull()?.let { hub.missingPrerequisites(it) } ?: emptyList(),
             caveats = v.getOrNull()?.let { hub.caveats(it) } ?: emptyList(),
+            impact = v.getOrNull()?.let { hub.impact(it) } ?: io.github.jackwener.dsh.core.trigger.RuleImpact(emptyList()),
+            conflicts = v.getOrNull()?.let {
+                io.github.jackwener.dsh.core.trigger.ruleConflicts(it, existing.value, excludeId = id)
+            } ?: emptyList(),
         )
     }
 

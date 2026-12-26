@@ -32,3 +32,22 @@ object ApprovalPolicy {
         }
     }
 }
+
+/** Result of replaying recent preset-only audit metadata against a proposed preset; no tool runs. */
+data class PresetSimulation(val sampled: Int, val newlyAllowed: Int, val newlyBlocked: Int)
+
+/** Uses the same [ApprovalPolicy.presetAutoAllows] as live decisions; only metadata is read. */
+fun simulatePresetChange(entries: List<AuditEntry>, from: PermissionPreset, to: PermissionPreset): PresetSimulation {
+    var sampled = 0; var newlyAllowed = 0; var newlyBlocked = 0
+    entries.forEach { e ->
+        if (e.scope != ApprovalAudit.SCOPE_PRESET || e.stage == ApprovalAudit.STAGE_EXECUTE || e.tool.isBlank()) return@forEach
+        val risk = Risk.entries.firstOrNull { it.name == e.risk } ?: return@forEach
+        val outward = e.outward ?: return@forEach
+        sampled++
+        val old = ApprovalPolicy.presetAutoAllows(e.tool, from, risk, outward, false, false, false)
+        val new = ApprovalPolicy.presetAutoAllows(e.tool, to, risk, outward, false, false, false)
+        if (!old && new) newlyAllowed++
+        if (old && !new) newlyBlocked++
+    }
+    return PresetSimulation(sampled, newlyAllowed, newlyBlocked)
+}

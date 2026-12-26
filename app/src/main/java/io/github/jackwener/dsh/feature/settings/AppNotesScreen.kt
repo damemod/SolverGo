@@ -57,6 +57,7 @@ import io.github.jackwener.dsh.core.designsystem.SettingsRow
 import io.github.jackwener.dsh.core.designsystem.Tag
 import io.github.jackwener.dsh.core.designsystem.Tone
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOn
@@ -73,14 +74,18 @@ class AppNotesViewModel @Inject constructor(
 ) : ViewModel() {
     val reflect: StateFlow<Boolean> = repo.settings.map { it.reflectExperience }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
     fun setReflect(on: Boolean) { viewModelScope.launch { repo.setReflectExperience(on) } }
+    private val approvedCalls: StateFlow<List<io.github.jackwener.dsh.core.session.ApprovedCall>> =
+        repo.settings.map { it.approvedCalls }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    class AppGroup(val pkg: String, val label: String, val icon: ImageBitmap?, val notes: List<AppNotes.Note>)
+    class AppGroup(val pkg: String, val label: String, val icon: ImageBitmap?, val notes: List<AppNotes.Note>, val rules: Int = 0)
 
     private val icons = HashMap<String, ImageBitmap?>()
 
-    val apps: StateFlow<List<AppGroup>?> = notes.all.map { all ->
-        all.map { it.pkg }.distinct().map { pkg -> AppGroup(pkg, label(pkg), icon(pkg), notes.forPackages(listOf(pkg))) }
-            .sortedWith(compareByDescending<AppGroup> { it.notes.size }.thenBy { it.label.lowercase() })
+    val apps: StateFlow<List<AppGroup>?> = combine(notes.all, approvedCalls) { all, rules ->
+        val byPkg = rules.groupingBy { it.foreground.orEmpty() }.eachCount()
+        all.map { it.pkg }.distinct().map { pkg ->
+            AppGroup(pkg, label(pkg), icon(pkg), notes.forPackages(listOf(pkg)), byPkg[pkg] ?: 0)
+        }.sortedWith(compareByDescending<AppGroup> { it.notes.size }.thenBy { it.label.lowercase() })
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     fun isStale(n: AppNotes.Note) = notes.isStale(n)
@@ -136,7 +141,9 @@ fun AppNotesScreen(open: String?, onBack: () -> Unit, onOpen: (String) -> Unit =
                                 leading = { AppIcon(g.icon) },
                                 trailing = {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(stringResource(R.string.app_notes_count, g.notes.size), style = DshType.xs13, color = c.labelTertiary)
+                                        Text(stringResource(R.string.app_notes_count, g.notes.size) +
+                                            if (g.rules > 0) " · " + stringResource(R.string.app_notes_rules, g.rules) else "",
+                                            style = DshType.xs13, color = c.labelTertiary)
                                         DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary)
                                     }
                                 })

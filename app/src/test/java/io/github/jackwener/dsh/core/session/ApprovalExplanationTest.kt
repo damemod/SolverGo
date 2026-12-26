@@ -32,4 +32,11 @@ class ApprovalExplanationTest {
         assertEquals("text", ApprovalExplanation.privacyFlow("file_read", false))
         assertEquals("outward", ApprovalExplanation.privacyFlow("sms_send", true))
     }
+
+    @Test fun `undo hint labels undoable irreversible and neutral calls`() {
+        assertEquals(ApprovalExplanation.UndoHint.UNDOABLE, ApprovalExplanation.undoHint(pending().copy(toolName = "volume_set")))
+        assertEquals(ApprovalExplanation.UndoHint.NONE, ApprovalExplanation.undoHint(pending().copy(toolName = "file_read")))
+        assertEquals(ApprovalExplanation.UndoHint.IRREVERSIBLE, ApprovalExplanation.undoHint(pending(Risk.dangerous)))
+        assertEquals(ApprovalExplanation.UndoHint.IRREVERSIBLE, ApprovalExplanation.undoHint(pending().copy(toolName = "sms_send", outward = true)))
+    }
 }

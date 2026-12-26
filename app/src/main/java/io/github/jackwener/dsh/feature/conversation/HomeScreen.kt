@@ -169,6 +169,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     val lineage by vm.lineage.collectAsStateWithLifecycle()
     val jump by vm.jump.collectAsStateWithLifecycle()
     val grants by vm.grants.collectAsStateWithLifecycle()
+    val approvedCalls by vm.approvedCalls.collectAsStateWithLifecycle()
     var securityOpen by remember { mutableStateOf(false) }
     var auditOpen by remember { mutableStateOf(false) }
     var grantsOpen by remember { mutableStateOf(false) }
@@ -194,7 +195,9 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     CompositionLocalProvider(LocalReducedMotion provides (LocalReducedMotion.current || waitingOnUser)) {
     Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding()) {
         if (auditOpen) AuditSheet(conv.audit, onDismiss = { auditOpen = false })
-        if (grantsOpen) GrantsSheet(grants, onRevoke = vm::revokeGrant, onRevokeAll = vm::revokeAllGrants, onDismiss = { grantsOpen = false })
+        if (grantsOpen) GrantsSheet(grants, onRevoke = vm::revokeGrant, onRevokeAll = vm::revokeAllGrants, onDismiss = { grantsOpen = false },
+            approvedCalls = approvedCalls, onRevokeApproved = vm::revokeApprovedCall,
+            experienceEnabled = vm.settings.value.experienceEnabled, onExperienceEnabled = vm::setExperienceEnabled)
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(R.drawable.dsw_panel_left_outline, onMenu, size = 40.dp, iconSize = 18.dp, tint = c.labelPrimary, capsule = true,
                 contentDescription = stringResource(R.string.open_sidebar))

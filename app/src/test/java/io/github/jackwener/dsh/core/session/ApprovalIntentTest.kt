@@ -61,4 +61,16 @@ class ApprovalIntentTest {
         assertEquals("args-digest", binding.dispatchedArgsDigest)
         assertEquals(123L, binding.bindingTimestamp)
     }
+
+    @Test fun `notification preview stays one sanitized bounded line`() {
+        val sms = ApprovalIntent.project("sms_send", """{"to":"+8613800000000","body":"hello"}""")
+        assertEquals("sms_send · +8613800000000 · hello", ApprovalIntent.notificationPreview(sms, "sms_send"))
+        assertFalse(ApprovalIntent.notificationPreview(sms, "sms_send").contains('\n'))
+        val long = ApprovalIntent.project("file_write", """{"path":"/a","content":"${"x".repeat(300)}"}""")
+        val preview = ApprovalIntent.notificationPreview(long, "file_write", max = 40)
+        assertTrue(preview.length <= 40)
+        assertTrue(preview.endsWith("…"))
+        val unparsed = ApprovalIntent.project("x", "{broken")
+        assertEquals("x", ApprovalIntent.notificationPreview(unparsed, "x"))
+    }
 }

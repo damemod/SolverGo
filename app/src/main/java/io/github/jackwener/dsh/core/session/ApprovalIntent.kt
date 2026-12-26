@@ -47,6 +47,17 @@ object ApprovalIntent {
     }
 
     /**
+     * One-line preview for the private (lock-screen hides it) approval notification:
+     * the tool plus the same sanitized semantic fields the card shows, bounded so it never becomes
+     * a data dump. Falls back to the tool name when arguments have no semantic projection.
+     */
+    fun notificationPreview(data: Data, tool: String, max: Int = 120): String {
+        val detail = data.summary()?.takeIf { it.isNotBlank() }
+        val text = InvisibleText.strip(if (detail == null) tool else "$tool · $detail")
+        return if (text.length <= max) text else text.take(max - 1).trimEnd() + "…"
+    }
+
+    /**
      * Double binding: what the card displayed (semantic projection) and what the engine will execute
      * (the canonical args digest from `approval/request`). Recorded in the approval ledger and kept
      * with the one-shot binding, so a later audit can pair the two with the same callId.

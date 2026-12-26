@@ -196,6 +196,8 @@ interface SessionDao {
     suspend fun recentRunEnds(limit: Int): List<EventEntity>
     @Query("SELECT e.* FROM events e JOIN sessions s ON s.id = e.sessionId WHERE s.parentId IS NULL AND e.type = 'app/audit' ORDER BY e.time DESC LIMIT :limit")
     suspend fun recentAudit(limit: Int): List<EventEntity>
+    @Query("SELECT e.* FROM events e JOIN sessions s ON s.id = e.sessionId WHERE s.parentId IS NULL AND e.type = 'app/memory' ORDER BY e.time DESC LIMIT :limit")
+    suspend fun recentMemoryReceipts(limit: Int): List<EventEntity>
 }
 
 @Dao

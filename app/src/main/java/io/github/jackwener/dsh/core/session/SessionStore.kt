@@ -91,6 +91,10 @@ sealed interface ApprovalOutcome {
     data object AllowOnce : ApprovalOutcome
     data object AllowSession : ApprovalOutcome
     data object Reject : ApprovalOutcome
+    /** Rejection with a small canonical reason code kept only as local metadata. */
+    data class RejectReason(val code: String) : ApprovalOutcome
+    /** This exact call was ratified once, so future identical calls skip the card. */
+    data object RatifyAndAllowOnce : ApprovalOutcome
     /** F-19: user checked specific rows of a `file_move` plan; only those rows may execute. */
     data class SelectedPlan(val selected: Set<Int>) : ApprovalOutcome
 }
@@ -136,6 +140,20 @@ class SessionStore @Inject constructor(
     private fun clearDraft(sessionId: String) { draftOf(sessionId).value = null }
     private val loadLock = Mutex()
     private val approvals = ConcurrentHashMap<String, CompletableDeferred<ApprovalOutcome>>()
+    /** Ratification candidates for cards currently awaiting a decision, keyed by requestKey. */
+    private val ratifyCandidates = ConcurrentHashMap<String, ApprovedCall>()
+    /** Arrival-time context of a live card; a rejection suspends the rule in THAT foreground app. */
+    private data class RatifyPending(val ctx: ApprovalContext, val foreground: String?, val reason: String?)
+    private val ratifyPending = ConcurrentHashMap<String, RatifyPending>()
+    private fun clearRatify(key: String) {
+        ratifyCandidates.remove(key)
+        ratifyPending.remove(key)
+    }
+    /** User-ratified exact calls; exposed for the grants sheet (one-tap revoke). */
+    private val _approvedCalls = MutableStateFlow<List<ApprovedCall>>(emptyList())
+    val approvedCalls: StateFlow<List<ApprovedCall>> get() = _approvedCalls
+    /** Foreground app at decision time; binding exact calls to it prevents "same args, different app" jumps. */
+    private fun foregroundOf(): String? = io.github.jackwener.dsh.service.DshAccessibilityService.foregroundPackage.value?.takeIf { it.isNotBlank() }
     /** F-2 / G-1: allowed-once 并发消费状态机；判定与 deferred 兑现分离，见 [ApprovalUnitTable]。 */
     private val approvalUnits = ApprovalUnitTable()
     private val questions = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
@@ -236,6 +254,7 @@ class SessionStore @Inject constructor(
     }
 
     init {
+        scope.launch { settings.settings.collect { _approvedCalls.value = it.approvedCalls } }
         // SAF 根撤销（含过期/对账）时，同步撤销所有落在那棵根下的路径范围授权。
         safRootsStore.get().onRevoked(::onSafRootRevoked)
         // Rows still marked running belong to a previous app process (both processes died): the
@@ -360,6 +379,9 @@ class SessionStore @Inject constructor(
         if (sessionId.isEmpty()) return
         val owner = rootOf(sessionId)
         mutate(owner) { if (it.untrustedSinceUser) it else it.copy(untrustedSinceUser = true) }
+        // Pending merged cards were shown before untrusted content entered the turn; fail closed
+        // instead of letting an earlier decision broadcast into the new context.
+        approvalUnits.invalidate(owner).forEach { (rk, ro) -> approvals[rk]?.complete(ro) }
     }
 
     // ---- sending ---------------------------------------------------------------------------------
@@ -652,12 +674,16 @@ class SessionStore @Inject constructor(
                 val chosen = MemoryLogic.selectForInjection(entries, text, now = now)
                 if (chosen.isEmpty()) ""
                 else {
+                    val snapshotText = MemoryLogic.snapshot(entries, text, now = now)
                     // One local audit record of exactly which memories entered the prompt prefix.
                     appendLocal(sessionId, "app/memory", buildJsonObject {
                         putJsonArray("keys") { chosen.forEach { add(it.key) } }
                         put("count", entries.size)
+                        put("injected", chosen.size)
+                        put("omitted", (entries.size - chosen.size).coerceAtLeast(0))
+                        put("tokens", MemoryLogic.estimateTokens(snapshotText))
                     })
-                    MemoryLogic.snapshot(entries, text, now = now)
+                    snapshotText
                 }
             } else ""
             val request = buildJsonObject {
@@ -915,7 +941,7 @@ class SessionStore @Inject constructor(
         // units so every pending member is rejected (fail-closed), not just the visible leader.
         own.forEach { s ->
             approvalUnits.invalidate(s.sessionId).forEach { (rk, ro) -> approvals[rk]?.complete(ro) }
-            s.approvals.forEach { approvals[it.requestKey]?.complete(ApprovalOutcome.Reject) }
+            s.approvals.forEach { clearRatify(it.requestKey); approvals[it.requestKey]?.complete(ApprovalOutcome.Reject) }
             s.questions.forEach { questions[it.requestKey]?.completeExceptionally(JsonRpcException(-32000, "cancelled")) }
             s.permissions.forEach { permissions[it.requestKey]?.complete(false) }
             s.takeovers.forEach { takeovers[it.requestKey]?.complete(TakeoverAnswer.Abort) }
@@ -1466,7 +1492,8 @@ class SessionStore @Inject constructor(
         // so write failures are logged and reported as false. Callers that persist an authorization
         // (AllowSession) use that result to keep the grant consistent with its ledger entry.
         suspend fun audit(scope: String, result: String, risk: Risk?, outward: Boolean?, preset: String,
-                          source: String = ApprovalAudit.SOURCE_ENGINE, ruleId: String? = null): Boolean = try {
+                          source: String = ApprovalAudit.SOURCE_ENGINE, ruleId: String? = null,
+                          rejectReason: String? = null): Boolean = try {
             appendLocal(sessionId, ApprovalAudit.TYPE, ApprovalAudit.record(
                 tool = tool,
                 scope = scope,
@@ -1486,6 +1513,7 @@ class SessionStore @Inject constructor(
                 unrestricted = ctx.unrestricted,
                 fullCapability = ctx.fullCapability,
                 contentSource = ctx.contentSource,
+                rejectReason = rejectReason,
             ), forcePersist = true)
         } catch (t: Throwable) {
             // A cancelled approval (engine exiting mid-write) must propagate cancellation, not be
@@ -1499,71 +1527,82 @@ class SessionStore @Inject constructor(
         suspend fun bindApproved() {
             val cid = callId ?: return
             val gen = engineOf(flowOf(sessionId).value.hostId).generation
-            bindings.expect(sessionId, cid, tool, p.s("argsDigest"), gen, System.currentTimeMillis(), ctx.consent)
+            bindings.expect(
+                sessionId, cid, tool, p.s("argsDigest"), gen, System.currentTimeMillis(),
+                ctx.consent, ctx.localArgsDigest,
+            )
         }
         if (ruleId != null) {
             // Unattended: never prompt; allow only what the rule's owner approved. Automation writes
             // mint new unattended authority, so even a whitelisted rule cannot grant them.
             val spec = rules.get(ruleId)?.let { RpcJson.decodeFromString(RuleSpec.serializer(), it.specJson) }
-            val allowed = !ApprovalPolicy.needsExplicitCard(tool) && spec != null && tool in spec.allowedTools
+            val allowed = spec != null && tool in spec.allowedTools &&
+                PermissionGate.unattendedAllows(tool, ctx.risk) && !ctx.onceOnly
             if (allowed) bindApproved()
             audit(ApprovalAudit.SCOPE_UNATTENDED, if (allowed) ApprovalAudit.RESULT_ALLOWED_ONCE else ApprovalAudit.RESULT_REJECTED, null, null, ruleId.toString(),
                 source = ApprovalAudit.SOURCE_RULE_AGENT, ruleId = ruleId.toString())
             return if (allowed) "allowed-once" else "rejected"
         }
         android.util.Log.i(TAG, "approval $tool (risk ${ctx.risk}, outward ${ctx.outward}, unrestricted ${ctx.unrestricted}) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
-        when (live.preset) {
-            PermissionPreset.ReadOnly -> {
-                // Read-only adb_op catalog entries are read-only capabilities: they are allowed
-                // exactly like any other read tool, without a card, and never change the device.
-                if (ApprovalPolicy.presetAutoAllows(tool, live.preset, ctx.risk, ctx.outward, ctx.presetOnce, ctx.unrestricted, ctx.unrestrictedOptIn)) {
-                    audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, live.preset.id)
-                    bindApproved()
-                    return "allowed-once"
+        val foreground = foregroundOf()
+        val currentSettings = settings.current()
+        val experienceOn = currentSettings.experienceEnabled
+        // One decision table owns the layer precedence (preset > session grant > ratified call > card).
+        // The side effects (audit, binding) stay here so every auto-allow leaves the same trace.
+        val gate = PermissionGate.decide(tool, PermissionGate.Query(
+            preset = live.preset,
+            risk = ctx.risk,
+            outward = ctx.outward,
+            presetOnce = ctx.presetOnce,
+            unrestricted = ctx.unrestricted,
+            unrestrictedOptIn = ctx.unrestrictedOptIn,
+            canDelegate = ctx.canDelegate,
+            sessionGranted = sessionGrants.allows(sessionId, ctx.scope) != null,
+            approvedCallMatched = experienceOn && ApprovedCalls.matches(
+                currentSettings.approvedCalls, ctx, foreground,
+                appVersion = io.github.jackwener.dsh.BuildConfig.VERSION_CODE,
+            ),
+        ))
+        when (gate) {
+            is PermissionGate.Decision.Allow -> {
+                val scope = when (gate.source) {
+                    PermissionGate.Source.PRESET -> ApprovalAudit.SCOPE_PRESET
+                    PermissionGate.Source.SESSION_GRANT -> ApprovalAudit.SCOPE_SESSION_GRANT
+                    PermissionGate.Source.APPROVED_CALL -> ApprovalAudit.SCOPE_APPROVED_CALL
                 }
+                audit(scope, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, live.preset.id)
+                bindApproved()
+                return "allowed-once"
+            }
+            PermissionGate.Decision.Reject -> {
                 audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_REJECTED, ctx.risk, ctx.outward, live.preset.id)
                 return "rejected"
             }
-            // P0′-SEC T0-3 + review: Full auto-allows only non-outward, non-dangerous tools;
-            // automation writes always require a separate card (ApprovalPolicy).
-            PermissionPreset.Full -> if (ApprovalPolicy.presetAutoAllows(tool, live.preset, ctx.risk, ctx.outward, ctx.presetOnce, ctx.unrestricted, ctx.unrestrictedOptIn)) {
-                audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, live.preset.id)
-                bindApproved()
-                return "allowed-once"
-            }
-            // P0′-SEC T0-3: Ask also confirms outward egress; only pure on-device reads auto-pass.
-            PermissionPreset.Ask -> if (ApprovalPolicy.presetAutoAllows(tool, live.preset, ctx.risk, ctx.outward, ctx.presetOnce, ctx.unrestricted, ctx.unrestrictedOptIn)) {
-                audit(ApprovalAudit.SCOPE_PRESET, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, live.preset.id)
-                bindApproved()
-                return "allowed-once"
-            }
-        }
-        // a grant covers one scope (tool + the resource its arguments name), never a whole tool.
-        // A different path / recipient / command asks again. Dangerous tools are never covered
-        // (two-stage delete relies on this); outward tools ARE — the user decides that by the grant.
-        // Automation writes are never covered by a session grant.
-        if (ctx.canDelegate && !ApprovalPolicy.needsExplicitCard(tool) && sessionGrants.allows(sessionId, ctx.scope) != null) {
-            audit(ApprovalAudit.SCOPE_SESSION_GRANT, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, live.preset.id)
-            bindApproved()
-            return "allowed-once"
+            PermissionGate.Decision.Card -> Unit
         }
         val key = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<ApprovalOutcome>()
         approvals[key] = deferred
+        if (experienceOn) ApprovedCalls.of(
+            ctx, foreground, appVersion = io.github.jackwener.dsh.BuildConfig.VERSION_CODE,
+        )?.let { ratifyCandidates[key] = it }
+        ratifyPending[key] = RatifyPending(ctx, foreground, p.s("reason"))
+        val denialHint = ExperiencePolicy.denialHint(memory.memoriesNow(), tool, foreground)
         // F-2 / G-1: merge only calls that are provably one user decision. approval/request carries no
         // batch id (params: sessionId/toolName/callId/reason), so scopeKey binds the tool and its exact
-        // arguments. Different arguments, dangerous tools, outward calls and missing args each keep
-        // their own card — merging by tool name alone would pass a second call the user never saw
-        // (fail-open). Each request still owns its deferred; the unit only carries the verdict.
+        // arguments AND the foreground app. Different arguments, a different foreground context,
+        // dangerous tools, outward calls and missing args each keep their own card — merging by tool
+        // name alone would pass a second call the user never saw (fail-open). Each request still
+        // owns its deferred; the unit only carries the verdict.
         val unitEligible = ctx.canDelegate && !ctx.outward
-        val scopeKey = if (unitEligible) "$tool\n$args" else key
+        val scopeKey = if (unitEligible) "$tool\n$args\n${foreground.orEmpty()}" else key
         val arrival = approvalUnits.arrive(sessionId, scopeKey, key, unitEligible)
 
         // Every member records its own decision in the ledger; the unit only decides where it came from.
         suspend fun settle(outcome: ApprovalOutcome): String {
             android.util.Log.i(TAG, "approval $tool answered $outcome; preset now ${flowOf(sessionId).value.preset.id}")
             return when (outcome) {
-                ApprovalOutcome.AllowOnce -> {
+                ApprovalOutcome.AllowOnce, ApprovalOutcome.RatifyAndAllowOnce -> {
                     audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, flowOf(sessionId).value.preset.id)
                     bindApproved()
                     "allowed-once"
@@ -1591,6 +1630,11 @@ class SessionStore @Inject constructor(
                 }
                 ApprovalOutcome.Reject -> {
                     audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_REJECTED, ctx.risk, ctx.outward, flowOf(sessionId).value.preset.id)
+                    "rejected"
+                }
+                is ApprovalOutcome.RejectReason -> {
+                    audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_REJECTED, ctx.risk, ctx.outward,
+                        flowOf(sessionId).value.preset.id, rejectReason = outcome.code.take(32))
                     "rejected"
                 }
                 is ApprovalOutcome.SelectedPlan -> {
@@ -1654,10 +1698,15 @@ class SessionStore @Inject constructor(
                     val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, ctx.risk, canAlways, shownScope,
                         untrusted = ctx.untrusted, outward = ctx.outward, unrestricted = ctx.unrestricted,
                         intent = ctx.intent, preflightVerifiable = descriptor?.preflightVerifiable ?: false,
-                        finalitySink = ctx.finalitySink, ruleId = ruleId?.toString()), key, approvals, deferred) {
+                        finalitySink = ctx.finalitySink, ruleId = ruleId?.toString(),
+                        canRatify = ratifyCandidates.containsKey(key),
+                        crossAppRatified = ApprovedCalls.crossApp(settings.current().approvedCalls, ctx, foreground),
+                        hint = denialHint,
+                    ), key, approvals, deferred) {
                         if (!AppVisibility.isForeground) announceWaiting(
                             sessionId, context.getString(R.string.notif_approval_title),
-                            context.getString(R.string.notif_approval_text, tool), requestKey = quickAnswer)
+                            context.getString(R.string.notif_approval_text,
+                                ApprovalIntent.notificationPreview(ctx.intent, tool)), requestKey = quickAnswer)
                     }
                     // Publish the single decision to every follower; each completes its own deferred.
                     approvalUnits.decide(key, outcome).forEach { (fk, fo) -> approvals[fk]?.complete(fo) }
@@ -1666,6 +1715,7 @@ class SessionStore @Inject constructor(
                     // Leader gone before deciding (cancel / engine loss): reject every follower, no hang.
                     approvalUnits.depart(key).forEach { (rk, ro) -> approvals[rk]?.complete(ro) }
                     approvals.remove(key)
+                    clearRatify(key)
                 }
             }
             is ApprovalUnitTable.Arrival.Follower -> {
@@ -1675,6 +1725,7 @@ class SessionStore @Inject constructor(
                 } finally {
                     approvalUnits.depart(key)
                     approvals.remove(key)
+                    clearRatify(key)
                 }
             }
             is ApprovalUnitTable.Arrival.Decided -> {
@@ -1682,6 +1733,7 @@ class SessionStore @Inject constructor(
                 deferred.complete(arrival.outcome)
                 approvalUnits.depart(key)
                 approvals.remove(key)
+                clearRatify(key)
                 return settle(arrival.outcome)
             }
         }
@@ -1738,7 +1790,43 @@ class SessionStore @Inject constructor(
         return null
     }
 
-    fun answerApproval(requestKey: String, outcome: ApprovalOutcome) { approvals[requestKey]?.complete(outcome) }
+    fun answerApproval(requestKey: String, outcome: ApprovalOutcome) {
+        val candidate = ratifyCandidates.remove(requestKey)
+        val pending = ratifyPending.remove(requestKey)
+        if (outcome == ApprovalOutcome.Reject || outcome is ApprovalOutcome.RejectReason) {
+            scope.launch {
+                runCatching {
+                    if (pending != null) {
+                        val now = System.currentTimeMillis()
+                        settings.setApprovedCalls(
+                            ApprovedCalls.recordDeny(settings.current().approvedCalls, pending.ctx, pending.foreground, now))
+                        MemoryLogic.denialEpisode(pending.ctx.tool, pending.foreground, pending.reason, now)
+                            ?.let { memory.rememberEpisode(it) }
+                    }
+                }
+            }
+        }
+        if (outcome == ApprovalOutcome.RatifyAndAllowOnce) {
+            if (candidate == null) {
+                approvals[requestKey]?.complete(ApprovalOutcome.Reject)
+                return
+            }
+            scope.launch {
+                runCatching {
+                    if (settings.current().experienceEnabled)
+                        settings.setApprovedCalls(ApprovedCalls.recordAllow(settings.current().approvedCalls, candidate, System.currentTimeMillis()))
+                }
+                approvals[requestKey]?.complete(ApprovalOutcome.AllowOnce)
+            }
+        } else {
+            approvals[requestKey]?.complete(outcome)
+        }
+    }
+
+    /** Revoke one ratified call; the next identical call asks again. */
+    fun revokeApprovedCall(call: ApprovedCall) = scope.launch {
+        settings.setApprovedCalls(settings.current().approvedCalls.filterNot { it == call })
+    }
 
     /**
      * execution-point check of the approval binding for a device-tool call. Returns an error
@@ -1746,9 +1834,14 @@ class SessionStore @Inject constructor(
      * engine run that has since ended); null means allowed — either the binding matched (consumed)
      * or there is none (a direct rule step, which has no approval chain: 未覆盖，照常放行).
      */
-    fun verifyApproval(sessionId: String, callId: String, tool: String, digest: String?, requireBinding: Boolean): String? {
+    fun verifyApproval(
+        sessionId: String, callId: String, tool: String, digest: String?, requireBinding: Boolean,
+        localDigest: String? = null,
+    ): String? {
         val gen = engineOf(states[sessionId]?.value?.hostId).generation
-        return bindings.verify(sessionId, callId, tool, digest, gen, System.currentTimeMillis(), requireBinding)
+        return bindings.verify(
+            sessionId, callId, tool, digest, gen, System.currentTimeMillis(), requireBinding, localDigest,
+        )
     }
 
     private suspend fun ask(p: JsonObject): JsonElement {

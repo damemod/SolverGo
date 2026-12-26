@@ -33,6 +33,8 @@ data class ApprovalContext(
     val contentSource: String,
 ) {
     val unrestrictedOptIn: Boolean get() = unrestricted && fullCapability
+    /** App-computed digest of [args]; computed once per snapshot, independent of the engine-reported `argsDigest`. */
+    val localArgsDigest: String? = ArgsDigest.of(args)
 
     companion object {
         /**

@@ -29,6 +29,7 @@ import io.github.jackwener.dsh.core.model.RuleSpec
 import io.github.jackwener.dsh.core.model.Trigger
 import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.session.SessionStore
+import io.github.jackwener.dsh.core.session.PermissionGate
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.app.NotificationManagerCompat
@@ -77,7 +78,17 @@ class TriggerHub @Inject constructor(
     fun decode(e: RuleEntity): RuleSpec? = runCatching { RpcJson.decodeFromString(RuleSpec.serializer(), e.specJson) }.getOrNull()
 
     /** Validates and normalizes a spec (throws [RuleSpecException] with model-readable problems). */
-    fun validate(spec: RuleSpec): RuleSpec = validateRule(spec, capabilities.allTools.keys)
+    fun validate(spec: RuleSpec): RuleSpec {
+        val all = capabilities.allTools
+        val blocked = PermissionGate.blockedUnattendedTools(all.keys) { all[it]?.descriptor?.risk }
+        return validateRule(spec, all.keys, blockedTools = blocked)
+    }
+
+    /** Static impact lines for the editor's preview; reuses runtime descriptors and gate predicates. */
+    fun impact(spec: RuleSpec): RuleImpact {
+        val all = capabilities.allTools
+        return analyzeRuleImpact(spec, all.mapValues { it.value.descriptor })
+    }
 
     suspend fun create(spec: RuleSpec): Long {
         val normalized = validate(spec)
@@ -136,8 +147,15 @@ class TriggerHub @Inject constructor(
     /** Re-registers OS hooks for all enabled rules. Call at boot and after any change. Never throws. */
     suspend fun sync() = syncLock.withLock {
         val all = runCatching { rules.all() }.getOrElse { Log.e(TAG, "cannot read rules", it); return@withLock }
-        cache = all.filter { it.enabled }.mapNotNull { e -> decode(e)?.let { e to it } }
         all.forEach { e -> runCatching { cancelAlarm(e.id) } }
+        if (settings.current().automationPaused) {
+            cache = emptyList()
+            runCatching { syncGeofences(all.map { it.id }, emptyList()) }
+                .onFailure { Log.w(TAG, "geofence sync failed", it) }
+            runCatching { RuleMonitorService.setRunning(context, false) }
+            return@withLock
+        }
+        cache = all.filter { it.enabled }.mapNotNull { e -> decode(e)?.let { e to it } }
         cache.forEach { (e, s) ->
             val t = s.trigger
             if (t is Trigger.Time) runCatching { scheduleAlarm(e, t) }.onFailure { Log.w(TAG, "rule ${e.id}: cannot schedule", it) }
@@ -155,6 +173,8 @@ class TriggerHub @Inject constructor(
      * nor blocks other rules. The returned job completes once dispatch is done (not the runs).
      */
     fun onEvent(event: DeviceEvent): Job = scope.launch {
+        // Global kill switch: stop automation before loading or firing any rule.
+        if (settings.current().automationPaused) return@launch
         if (cache.isEmpty()) cache = rules.all().filter { it.enabled }.mapNotNull { e -> decode(e)?.let { e to it } }
         if (event is DeviceEvent.Time) rules.get(event.ruleId)?.let { e ->
             (decode(e)?.trigger as? Trigger.Time)?.let { t ->
@@ -234,12 +254,15 @@ class TriggerHub @Inject constructor(
 
     private suspend fun run(e: RuleEntity, s: RuleSpec, events: List<DeviceEvent>) {
         val now = System.currentTimeMillis()
+        if (settings.current().automationPaused) return
         if (s.dailyLimit > 0 && rules.runsSince(e.id, now - 86_400_000L) >= s.dailyLimit) return
         rules.get(e.id)?.let { rules.upsert(it.copy(lastFiredAt = now)) }
-        if (settings.current().shadowMode) {
-            rules.insertRun(RuleRunEntity(ruleId = e.id, firedAt = now, sessionId = null, outcome = "shadow"))
+        val shadow = settings.current().shadowMode
+        if (shadow || s.observe) {
+            rules.insertRun(RuleRunEntity(ruleId = e.id, firedAt = now, sessionId = null, outcome = if (shadow) "shadow" else "observe"))
             Notifications.post(context, Notifications.CHANNEL_TASKS, e.id.toInt() + 1000,
-                context.getString(R.string.notif_rule_ran, s.name), context.getString(R.string.rule_shadow_note), null)
+                context.getString(R.string.notif_rule_ran, s.name),
+                context.getString(if (shadow) R.string.rule_shadow_note else R.string.rule_observe_note), null)
             return
         }
         val sessionId = "$AUTO_SESSION_PREFIX${e.id}_${UUID.randomUUID()}"

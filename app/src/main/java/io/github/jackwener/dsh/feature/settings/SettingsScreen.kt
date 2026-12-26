@@ -58,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.jackwener.dsh.BuildConfig
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.session.cacheHitRate
+import io.github.jackwener.dsh.core.session.simulatePresetChange
 import io.github.jackwener.dsh.core.data.BusySend
 import io.github.jackwener.dsh.core.data.BallSize
 import io.github.jackwener.dsh.core.data.BallOpacity
@@ -286,12 +287,14 @@ private fun StorageAccessCard() {
 @Composable
 private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Unit) {
     val s by vm.settings.collectAsStateWithLifecycle()
+    val audit by vm.audit.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val tick = resumeTick()
     val canOverlay = remember(tick) { Settings.canDrawOverlays(context) }
     val isAssistant = remember(tick) { vm.isDefaultAssistant() }
     // The floating ball needs "display over other apps" first; it is only switched on once granted.
     var wantBall by rememberSaveable { mutableStateOf(false) }
+    var pendingPreset by remember { mutableStateOf<PermissionPreset?>(null) }
     LaunchedEffect(canOverlay) { if (wantBall && canOverlay) { wantBall = false; vm.setBall(true) } }
     val openOverlay = {
         wantBall = true
@@ -301,7 +304,22 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
     }
     SettingsCard {
         SettingsRow(stringResource(R.string.set_permission), stringResource(R.string.set_permission_desc), divider = false, stacked = true) {
-            Segmented(PermissionPreset.entries.map { stringResource(PresetUi.label(it)) }, s.defaultPreset.ordinal, { vm.setDefaultPreset(PermissionPreset.entries[it]) })
+            Segmented(PermissionPreset.entries.map { stringResource(PresetUi.label(it)) }, s.defaultPreset.ordinal,
+                { pendingPreset = PermissionPreset.entries[it] })
+            val p = pendingPreset
+            if (p != null && p != s.defaultPreset) {
+                val sim = remember(audit, p, s.defaultPreset) { simulatePresetChange(audit, s.defaultPreset, p) }
+                io.github.jackwener.dsh.core.designsystem.DDialog(
+                    { pendingPreset = null }, stringResource(R.string.set_preset_preview_title),
+                    buttons = {
+                        DButton(stringResource(R.string.cancel), { pendingPreset = null }, variant = BtnVariant.Outline)
+                        DButton(stringResource(R.string.apply), { vm.setDefaultPreset(p); pendingPreset = null })
+                    },
+                ) {
+                    Text(stringResource(R.string.set_preset_preview_body, sim.sampled,
+                        stringResource(PresetUi.label(p)), sim.newlyAllowed, sim.newlyBlocked), style = DshType.xs13, color = Dsh.colors.labelSecondary)
+                }
+            }
         }
         SettingsRow(stringResource(R.string.set_appearance), stacked = true) {
             Segmented(listOf(stringResource(R.string.theme_light), stringResource(R.string.theme_dark), stringResource(R.string.theme_system)),

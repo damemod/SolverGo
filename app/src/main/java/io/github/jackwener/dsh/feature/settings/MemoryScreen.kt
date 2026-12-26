@@ -28,7 +28,10 @@ import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.data.MemoryEntry
 import io.github.jackwener.dsh.core.data.MemoryKind
 import io.github.jackwener.dsh.core.data.MemoryLogic
+import io.github.jackwener.dsh.core.data.MemoryReceipt
+import io.github.jackwener.dsh.core.data.MemoryReceipts
 import io.github.jackwener.dsh.core.data.MemoryStore
+import io.github.jackwener.dsh.core.data.SessionDao
 import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.designsystem.BtnSize
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
@@ -47,6 +50,7 @@ import io.github.jackwener.dsh.core.designsystem.DSwitch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -57,6 +61,7 @@ import javax.inject.Inject
 class MemoryViewModel @Inject constructor(
     private val store: MemoryStore,
     private val repo: SettingsRepository,
+    private val dao: SessionDao,
 ) : ViewModel() {
     val enabled: StateFlow<Boolean> = repo.settings.map { it.memoryEnabled }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
@@ -64,6 +69,10 @@ class MemoryViewModel @Inject constructor(
         .flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val macros = store.macros
         .flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** Recent memory-injection receipts; parsed from existing local events, no new table. */
+    val receipts: StateFlow<List<MemoryReceipt>> = flow {
+        emit(runCatching { dao.recentMemoryReceipts(10).mapNotNull(MemoryReceipts::parse) }.getOrDefault(emptyList()))
+    }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun setEnabled(on: Boolean) { viewModelScope.launch { repo.setMemoryEnabled(on) } }
 
@@ -101,6 +110,7 @@ fun MemorySection(vm: MemoryViewModel = hiltViewModel()) {
     val enabled by vm.enabled.collectAsStateWithLifecycle()
     val memories by vm.memories.collectAsStateWithLifecycle()
     val macros by vm.macros.collectAsStateWithLifecycle()
+    val receipts by vm.receipts.collectAsStateWithLifecycle()
     var key by remember { mutableStateOf("") }
     var value by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf(MemoryKind.Preference) }
@@ -130,6 +140,22 @@ fun MemorySection(vm: MemoryViewModel = hiltViewModel()) {
             SettingsCard(Modifier.padding(bottom = 12.dp)) {
                 SettingsRow(stringResource(R.string.memory_enabled), stringResource(R.string.memory_enabled_desc),
                     divider = false, trailing = { DSwitch(enabled, vm::setEnabled) })
+            }
+        }
+        if (receipts.isNotEmpty()) run {
+            Text(stringResource(R.string.memory_receipts_title), Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp),
+                style = DshType.s14m, color = c.labelSecondary)
+            receipts.forEach { r ->
+                SettingsCard(Modifier.padding(bottom = 8.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.memory_receipt_line, Fmt.relative(context, r.time),
+                            r.injected, r.omitted, r.tokens), style = DshType.xs13, color = c.labelSecondary)
+                        if (r.keys.isNotEmpty()) Text(stringResource(R.string.memory_receipt_keys, r.keys.joinToString(", ")),
+                            style = DshType.xxs12, color = c.labelTertiary)
+                        Text(stringResource(R.string.memory_receipt_session, r.sessionId.takeLast(6)),
+                            style = DshType.xxs12, color = c.labelTertiary)
+                    }
+                }
             }
         }
         run {

@@ -35,6 +35,7 @@ import io.github.jackwener.dsh.core.designsystem.Tag
 import io.github.jackwener.dsh.core.designsystem.Tone
 import io.github.jackwener.dsh.core.session.ScopeGrants
 import io.github.jackwener.dsh.core.session.ScopeKey
+import io.github.jackwener.dsh.core.session.ApprovedCall
 
 /**
  * the conversation's active scope grants (授权列表) with live revoke.
@@ -43,15 +44,47 @@ import io.github.jackwener.dsh.core.session.ScopeKey
  * call, and when it expires. Revoking here is immediate — the next matching call shows a card.
  */
 @Composable
-fun GrantsSheet(grants: List<ScopeGrants.Grant>, onRevoke: (ScopeKey) -> Unit, onRevokeAll: () -> Unit, onDismiss: () -> Unit) {
+fun GrantsSheet(grants: List<ScopeGrants.Grant>, onRevoke: (ScopeKey) -> Unit, onRevokeAll: () -> Unit, onDismiss: () -> Unit,
+                approvedCalls: List<ApprovedCall> = emptyList(), onRevokeApproved: (ApprovedCall) -> Unit = {},
+                experienceEnabled: Boolean = true, onExperienceEnabled: (Boolean) -> Unit = {}) {
+    val c = Dsh.colors
     DshSheet(onDismiss, title = stringResource(R.string.grants_sheet_title), trailing = {
         if (grants.isNotEmpty()) DButton(stringResource(R.string.grants_revoke_all), onRevokeAll,
             variant = BtnVariant.Ghost, size = BtnSize.Sm)
     }) {
-        if (grants.isEmpty()) {
+        if (grants.isEmpty() && approvedCalls.isEmpty() && !experienceEnabled) {
             Text(stringResource(R.string.grants_empty), style = DshType.xs13, color = io.github.jackwener.dsh.core.designsystem.Dsh.colors.labelTertiary)
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    SettingsCard {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.grants_experience_toggle), style = DshType.s14m, color = c.labelPrimary)
+                                Text(stringResource(R.string.grants_experience_desc), style = DshType.xxs12, color = c.labelTertiary)
+                            }
+                            io.github.jackwener.dsh.core.designsystem.DSwitch(experienceEnabled, onExperienceEnabled)
+                        }
+                    }
+                }
+                if (approvedCalls.isNotEmpty()) {
+                    item {
+                        Text(stringResource(R.string.grants_approved_calls), style = DshType.xs13m, color = c.labelSecondary)
+                    }
+                    items(approvedCalls, key = { it.tool + "\u0000" + it.argsDigest + "\u0000" + it.intentDigest }) { call ->
+                        SettingsCard {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Tag(call.tool, mono = true)
+                                Text(stringResource(R.string.grants_approved_call_note), Modifier.weight(1f),
+                                    style = DshType.xs13, color = c.labelTertiary)
+                                DButton(stringResource(R.string.grants_revoke), { onRevokeApproved(call) },
+                                    variant = BtnVariant.Outline, size = BtnSize.Sm)
+                            }
+                        }
+                    }
+                }
                 items(grants, key = { it.scope.tool + "\u0000" + it.scope.resource }) { g -> GrantRow(g, onRevoke) }
             }
         }

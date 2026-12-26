@@ -17,6 +17,8 @@ data class RuleSpec(
     val cooldownSeconds: Int = DEFAULT_COOLDOWN_SECONDS,
     /** Most runs in any 24 hours; 0 = unlimited. */
     val dailyLimit: Int = DEFAULT_DAILY_LIMIT,
+    /** Per-rule observe mode: evaluate and record matches but execute no action. */
+    val observe: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_COOLDOWN_SECONDS = 60

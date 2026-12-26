@@ -143,6 +143,8 @@ data class Settings(
     val memoryEnabled: Boolean = true,
     /** Automation shadow mode: rules fire and are recorded, but no tools or agent turns run. */
     val shadowMode: Boolean = false,
+    /** Master pause for every automation rule; manual conversations and approvals stay available. */
+    val automationPaused: Boolean = false,
     /** Third-party OpenAI-compatible providers (keys live in SecretStore, never here). */
     val providers: List<ProviderConfig> = emptyList(),
     /** Third-party 推理强度 per route + model ([ReasoningLevels.key] → level id); absent = the model's default. */
@@ -187,6 +189,10 @@ data class Settings(
     val pluginBackgroundSeen: Boolean = false,
     /** The user chose 跳过/稍后再选 on the first-run credential page: go straight to home from then on. Does not fake a credential. */
     val onboardingSkipped: Boolean = false,
+    /** User-ratified exact calls (tool + digests, no raw arguments) allowed without a card. */
+    val approvedCalls: List<io.github.jackwener.dsh.core.session.ApprovedCall> = emptyList(),
+    /** Real-time user authority: one tap suspends all experience-based auto-allow without deleting history. */
+    val experienceEnabled: Boolean = true,
 ) {
     /** Built-in then user modes, in display order. */
     val allModes: List<SessionMode> get() = SessionModes.all(modes)
@@ -224,6 +230,7 @@ private val modeList = ListSerializer(SessionMode.serializer())
 private val mcpList = ListSerializer(McpServer.serializer())
 private val choiceMap = MapSerializer(String.serializer(), String.serializer())
 private val patternMap = MapSerializer(String.serializer(), ListSerializer(String.serializer()))
+private val approvedCallList = ListSerializer(io.github.jackwener.dsh.core.session.ApprovedCall.serializer())
 private val catalogMap = MapSerializer(String.serializer(), ModelReasoning.serializer())
 private val priceMap = MapSerializer(String.serializer(), ModelPrice.serializer())
 private val customPackList = ListSerializer(CustomThemePack.serializer())
@@ -275,6 +282,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val reflect = booleanPreferencesKey("reflect_experience")
         val memoryEnabled = booleanPreferencesKey("memory_enabled")
         val shadowMode = booleanPreferencesKey("shadow_mode")
+        val automationPaused = booleanPreferencesKey("automation_paused")
         val voiceOnAssist = booleanPreferencesKey("voice_on_assist")
         val pluginRegistry = stringPreferencesKey("plugin_registry_mode")
         val pluginRegistryCustom = stringPreferencesKey("plugin_registry_custom")
@@ -292,6 +300,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val engineCompatAutoAt = longPreferencesKey("engine_jitless_auto_at")
         val pluginBackgroundSeen = booleanPreferencesKey("plugin_background_seen")
         val onboardingSkipped = booleanPreferencesKey("onboarding_skipped")
+        val approvedCalls = stringPreferencesKey("approved_calls_json")
+        val experienceEnabled = booleanPreferencesKey("experience_enabled")
         val reasoningChoices = stringPreferencesKey("reasoning_choices_json")
         val reasoningCatalog = stringPreferencesKey("reasoning_catalog_json")
         val engineCatalog = stringPreferencesKey("engine_catalog_json")
@@ -367,6 +377,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         controlMode = io.github.jackwener.dsh.core.platform.ControlMode.of(this[K.controlMode]),
         reflectExperience = this[K.reflect] ?: true,
         shadowMode = this[K.shadowMode] ?: false,
+        automationPaused = this[K.automationPaused] ?: false,
         memoryEnabled = this[K.memoryEnabled] ?: true,
         voiceOnAssist = this[K.voiceOnAssist] ?: true,
         pluginRegistry = RegistryMode.of(this[K.pluginRegistry]),
@@ -384,6 +395,10 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         engineCompatAutoAt = this[K.engineCompatAutoAt] ?: 0,
         pluginBackgroundSeen = this[K.pluginBackgroundSeen] ?: false,
         onboardingSkipped = this[K.onboardingSkipped] ?: false,
+        approvedCalls = this[K.approvedCalls]?.let {
+            runCatching { json.decodeFromString(approvedCallList, it) }.getOrNull()
+        }?.take(io.github.jackwener.dsh.core.session.ApprovedCalls.MAX) ?: emptyList(),
+        experienceEnabled = this[K.experienceEnabled] != false,
     )
 
     /** [provider] "" = DeepSeek. */
@@ -489,6 +504,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setControlMode(mode: io.github.jackwener.dsh.core.platform.ControlMode) = context.store.edit { it[K.controlMode] = mode.id }
     suspend fun setReflectExperience(on: Boolean) = context.store.edit { it[K.reflect] = on }
     suspend fun setShadowMode(on: Boolean) = context.store.edit { it[K.shadowMode] = on }
+    suspend fun setAutomationPaused(on: Boolean) = context.store.edit { it[K.automationPaused] = on }
     suspend fun setMemoryEnabled(on: Boolean) = context.store.edit { it[K.memoryEnabled] = on }
     suspend fun setVoiceOnAssist(on: Boolean) = context.store.edit { it[K.voiceOnAssist] = on }
     suspend fun setAutoUpdateCheck(on: Boolean) = context.store.edit { it[K.autoUpdateCheck] = on }
@@ -509,6 +525,12 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setPluginBackgroundSeen() = context.store.edit { it[K.pluginBackgroundSeen] = true }
     /** 跳过首启引导: persist so later launches go straight to home. Does not create a credential. */
     suspend fun setOnboardingSkipped(on: Boolean) = context.store.edit { it[K.onboardingSkipped] = on }
+    suspend fun setApprovedCalls(calls: List<io.github.jackwener.dsh.core.session.ApprovedCall>) =
+        context.store.edit { it[K.approvedCalls] = json.encodeToString(approvedCallList, calls) }
+
+    suspend fun setExperienceEnabled(enabled: Boolean) {
+        context.store.edit { it[K.experienceEnabled] = enabled }
+    }
 
     // ── 扩展 ──
     suspend fun setPluginRegistry(mode: RegistryMode, custom: String) = context.store.edit {

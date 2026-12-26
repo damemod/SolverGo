@@ -38,6 +38,12 @@ data class PendingApproval(
     val finalitySink: Boolean = false,
     /** Automation rule that triggered this run, when any. */
     val ruleId: String? = null,
+    /** This exact call may be ratified once to skip future identical cards. */
+    val canRatify: Boolean = false,
+    /** True when the same call was ratified in another app; this app still requires its own decision. */
+    val crossAppRatified: Boolean = false,
+    /** Prior denial reason from memory, displayed as context for the live decision. */
+    val hint: String? = null,
 )
 
 data class PendingQuestion(

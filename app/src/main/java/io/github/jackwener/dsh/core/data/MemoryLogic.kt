@@ -69,6 +69,9 @@ data class TaskMacro(
     /** Procedural memory keeps both success and failure evidence, not only successful paths. */
     val successCount: Int = 0,
     val failureCount: Int = 0,
+    /** Ordered flow skeleton (tool/step names, no raw arguments) distilled from turns. */
+    val flow: List<String> = emptyList(),
+    val sourceTurn: Int? = null,
 ) {
     /** Required `{{slot}}` placeholders in the template, in order of appearance. */
     val requiredSlots: List<String> get() = SLOT.findAll(promptTemplate).map { it.groupValues[1] }.toList().distinct()
@@ -93,6 +96,9 @@ object MemoryLogic {
     const val MAX_ENTRIES = 100
     /** Auto mode: when the whole active store fits the budget, inject all of it (no silent drops). */
     const val AUTO_FULL_LIMIT = 8
+
+    /** Coarse token estimate for the receipt; the snapshot is display text, not billing data. */
+    fun estimateTokens(text: String): Int = (text.length + 3) / 4
 
     /** Dictionary-free CJK bigram + Latin/path tokenizer (Lucene CJKBigramFilter semantics). */
     internal fun tokenize(text: String): Set<String> {
@@ -217,6 +223,26 @@ object MemoryLogic {
     }
 
     /**
+     * A user rejection kept as an advisory hint: key `deny:<tool>:<foreground>`, outcome `denied`.
+     * The engine/model-supplied [reason] is deliberately never stored: it is untrusted text and
+     * would otherwise be injected into a later session's prompt as a memory entry. Only the
+     * controlled tool/foreground facts are persisted.
+     */
+    fun denialEpisode(tool: String, foreground: String?, reason: String?, now: Long): MemoryEntry? {
+        val place = foreground?.takeIf { it.isNotBlank() }?.let { " in $it" }.orEmpty()
+        val clean = sanitize("The user rejected $tool$place before; ask again with the current context.") ?: return null
+        val cleanKey = sanitize("deny:$tool:${foreground.orEmpty()}") ?: return null
+        return MemoryEntry(
+            key = cleanKey,
+            value = clean,
+            kind = MemoryKind.Episode,
+            updatedAt = now,
+            source = "confirmed",
+            outcome = "denied",
+        )
+    }
+
+    /**
      * Multi-signal deterministic recall: exact key, token overlap, path entity, hits, time intent
      * and ACT-R-style age decay (half-life ~30 days when [now] is supplied). Expired memories
      * (`validUntil`) are hidden; pinned entries lead.
@@ -271,8 +297,9 @@ object MemoryLogic {
         }.joinToString("\n")
     }
 
-    /** F-04: draft a macro from a prompt by turning concrete paths / URLs into named slots. */
-    fun draftMacro(title: String, prompt: String, now: Long = 0L): TaskMacro? {
+    /** Draft a skill from a prompt by turning concrete paths / URLs into named slots; optional flow skeleton carries no raw arguments. */
+    fun draftMacro(title: String, prompt: String, now: Long = 0L, flow: List<String> = emptyList(),
+                   sourceTurn: Int? = null): TaskMacro? {
         val found = linkedMapOf<String, String>()
         val counters = mutableMapOf<String, Int>()
         fun replace(pattern: Regex, prefix: String, text: String): String =
@@ -293,6 +320,8 @@ object MemoryLogic {
             slots = found.values.toList(),
             source = "derived",
             updatedAt = now,
+            flow = flow.mapNotNull { sanitize(it) }.take(12),
+            sourceTurn = sourceTurn,
         )
     }
 }

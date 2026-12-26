@@ -77,6 +77,7 @@ import io.github.jackwener.dsh.core.model.RuleAction
 import io.github.jackwener.dsh.core.model.RuleSpec
 import io.github.jackwener.dsh.core.model.Trigger
 import io.github.jackwener.dsh.core.trigger.TriggerHub
+import io.github.jackwener.dsh.core.trigger.RuleImpact
 import io.github.jackwener.dsh.core.trigger.RuleSpecException
 import io.github.jackwener.dsh.feature.settings.isZh
 import kotlinx.coroutines.flow.Flow
@@ -100,6 +101,11 @@ class AutomationViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val shadowMode = settings.settings.map { it.shadowMode }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
     fun setShadowMode(on: Boolean) = viewModelScope.launch { settings.setShadowMode(on) }
+    val automationPaused = settings.settings.map { it.automationPaused }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    fun setAutomationPaused(on: Boolean) = viewModelScope.launch {
+        settings.setAutomationPaused(on)
+        hub.sync()
+    }
     private val ruleId: Long? = saved.get<String>("id")?.toLongOrNull()
     val rule = (ruleId?.let { id -> dao.observeOne(id).map { e -> e?.let { RuleRow(it, hub.decode(it)) } } } ?: emptyFlow())
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -119,6 +125,7 @@ class AutomationViewModel @Inject constructor(
             spec = validated,
             missing = validated?.let { hub.missingPrerequisites(it) } ?: emptyList(),
             caveats = validated?.let { hub.caveats(it) } ?: emptyList(),
+            impact = validated?.let { hub.impact(it) } ?: RuleImpact(emptyList()),
         )
     }
 }
@@ -128,6 +135,8 @@ data class RulePreview(
     val spec: RuleSpec?,
     val missing: List<String>,
     val caveats: List<String>,
+    val impact: RuleImpact = RuleImpact(emptyList()),
+    val conflicts: List<io.github.jackwener.dsh.core.trigger.RuleConflict> = emptyList(),
 )
 
 private enum class RuleFilter { All, On, Off }
@@ -166,6 +175,10 @@ fun AutomationScreen(
                 FilterPill(stringResource(R.string.filter_off), filter == RuleFilter.Off) { filter = RuleFilter.Off }
             }
             val shadow by vm.shadowMode.collectAsStateWithLifecycle()
+            val paused by vm.automationPaused.collectAsStateWithLifecycle()
+            SettingsRow(stringResource(R.string.rule_pause_all), stringResource(R.string.rule_pause_all_desc),
+                divider = false, onClick = { vm.setAutomationPaused(!paused) },
+                trailing = { DSwitch(paused, { vm.setAutomationPaused(it) }) })
             SettingsRow(stringResource(R.string.rule_shadow_mode), stringResource(R.string.rule_shadow_desc),
                 divider = false, onClick = { vm.setShadowMode(!shadow) },
                 trailing = { DSwitch(shadow, { vm.setShadowMode(it) }) })

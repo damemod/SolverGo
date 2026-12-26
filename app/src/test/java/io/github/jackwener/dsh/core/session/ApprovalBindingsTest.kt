@@ -48,4 +48,18 @@ class ApprovalBindingsTest {
         assertTrue("binding must still be one-shot", bindings.verify("s", "c", "sms_send", "digest-1", 1, now, requireBinding = true) != null)
         assertTrue(consent.displayedIntentDigest == intent.digest() && consent.dispatchedArgsDigest == "digest-1")
     }
+
+    @Test fun `local argument digest mismatch is refused`() {
+        bindings.expect("s", "c", "file_write", "abc", 1, now, localDigest = "local-a")
+        assertTrue("changed local arguments must be refused",
+            bindings.verify("s", "c", "file_write", "abc", 1, now, requireBinding = true, localDigest = "local-b") != null)
+        bindings.expect("s", "c2", "file_write", "abc", 1, now, localDigest = "local-a")
+        assertNull(bindings.verify("s", "c2", "file_write", "abc", 1, now, requireBinding = true, localDigest = "local-a"))
+    }
+
+    @Test fun `binding without a local digest is refused for a write`() {
+        bindings.expect("s", "c", "file_write", "abc", 1, now)
+        assertTrue("legacy binding without local digest must not satisfy a write",
+            bindings.verify("s", "c", "file_write", "abc", 1, now, requireBinding = true, localDigest = "local-a") != null)
+    }
 }

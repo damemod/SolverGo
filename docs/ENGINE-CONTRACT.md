@@ -291,8 +291,8 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   `agent/assistant-stream`; `frame` is `start` / `chunk` / `end` with 40 ms coalescing (about 25 fps) of consecutive text/reasoning deltas):
   the App keeps it in an isolated `SessionStore.liveDraft(sessionId)` StateFlow only, never writes it to Room or `SessionLive`, and clears it on the durable
   `assistant/message` / `assistant/attempt` or turn-end. plugin-guard adds `argsDigest` (canonical-JSON SHA-256 of the call's arguments) and `arguments` (the exact call-argument JSON, patch 35), so the card can project the same semantics even before a `tool/call` event is logged; patch 29
-  forwards it; the app binds `(sessionId, callId) → (tool, digest, engine generation)` on every allowed decision and
-  `capability/invoke` must carry the same digest or it is refused with `approval_mismatch`. A non-read bridge call
+  forwards it; the app binds `(sessionId, callId) → (tool, digest, engine generation, app-side local digest)` on every allowed decision and
+  `capability/invoke` must carry the same digest and matching app-side local digest or it is refused with `approval_mismatch`. A non-read bridge call
   with no binding or empty digest is refused (zero trust); read-only device tools and direct rule steps (no
   approval chain) carry no binding and pass. `argsDigest` is also recorded in the local `app/audit` ledger
   (metadata only, never argument text). Both requests come from a conversation's root Agent only: dsh pins a
@@ -312,10 +312,16 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   shell (`screen-shell`) and shells nested deeper than `MAX_DEPTH` (`nested-depth`) are blocked. Kotlin
   `ShellHardline.kt` enforces the same rules on the app side. `android/ext/inventory` is a thin forwarder to
   `pluginInventory/list` plus commands/tools attribution; there is no app-side filesystem fallback.
-- What reaches the app is answered by the conversation's mode (`SessionStore.approve`): `read-only` rejects,
-  `danger-full-access` allows everything but `dangerous`, `workspace-write` shows a card (允许一次 / 本会话允许 / 拒绝).
-  本会话允许 is app-side: later requests for that tool in the same root session are answered `allowed-once` without a
-  card. `dangerous` tools always show a card.
+- What reaches the app is answered by `SessionStore.approve` through `PermissionGate`/`ApprovalPolicy`: `read-only` only
+  auto-allows non-outward on-device reads and rejects the rest; `workspace-write` auto-allows non-outward `read`/`sensitive`
+  and shows a card for writes, `dangerous` and outward calls; `danger-full-access` auto-allows non-outward, non-`dangerous`
+  calls unless they are per-call-once or automation-authority writes; outward, `dangerous`, `rule_create`/`rule_update`/`rule_delete`
+  and per-call-once capabilities always need a card. 本会话允许 is app-side, non-outward and never covers automation writes:
+  later requests for the same scope key in the same root session are answered `allowed-once` without a card. A user-ratified
+  exact call (experience, default on, bound to tool + engine digest + displayed-intent digest + app-side local digest + foreground
+  package + version + 30-day TTL) may skip the card only in non-`read-only` presets; a rejection suspends that exact rule and
+  records a memory hint (reject reasons are canonical metadata only). Every allowed decision binds the engine digest and
+  app-side local digest; a mismatch is refused as `approval_mismatch`.
 - Unattended (`auto_…`) sessions: the model gets a runtime-context note (nobody is watching, only the rule's tools run,
   unlock-waiting tools listed from metadata, finish with a notification-sized result); `user-question/ask` is never sent
   for them — plugin-guard answers "nobody is available" itself. No engine-side auto-allow of writes there.

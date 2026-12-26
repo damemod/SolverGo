@@ -30,6 +30,8 @@ import io.github.jackwener.dsh.core.model.ruleIdOfSession
 import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.session.SessionStore
 import io.github.jackwener.dsh.core.session.ApprovalEligibility
+import io.github.jackwener.dsh.core.session.ArgsDigest
+import io.github.jackwener.dsh.core.session.PermissionGate
 import io.github.jackwener.dsh.service.DshAccessibilityService
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
@@ -324,11 +326,18 @@ class CapabilityHub @Inject constructor(
         // Backstop for session modes (plugin-mode already hides these tools from the conversation).
         if (group != null && !sessions.get().modeAllowsGroup(sessionId, group)) return DispatchOutcome(ToolResult.error("not_authorized",
             "The '${tool.descriptor.group}' tools are not available in this conversation's mode; nothing was done. Tell the user it needs a conversation in another mode."))
+        val effectiveRisk = ApprovalEligibility.effectiveRisk(name, args.toString(), tool.descriptor.risk)
         val ruleId = ruleIdOfSession(sessionId)
         if (ruleId != null) {
             val spec = rules.get(ruleId)?.let { e -> runCatching { RpcJson.decodeFromString(RuleSpec.serializer(), e.specJson) }.getOrNull() }
             if (spec == null || name !in spec.allowedTools) return DispatchOutcome(ToolResult.error("not_authorized",
                 "tool_not_authorized: '$name' is not in this automation's approved tool list."))
+            // Final unattended safety check: a rule may never run dangerous tools or automation
+            // authority writes even if an older stored spec still lists them.
+            if (!PermissionGate.unattendedAllows(name, effectiveRisk) ||
+                ApprovalEligibility.requiresOnce(name, args.toString())
+            ) return DispatchOutcome(ToolResult.error(
+                "not_authorized", "tool_not_authorized: '$name' needs explicit user confirmation and cannot run unattended."))
         }
         val adbScreen = name == "adb_op" && CommandCatalog.screenOp(args)
         // Screen privacy is a bridge-wide gate: no tool may read or operate a blocked package,
@@ -359,7 +368,8 @@ class CapabilityHub @Inject constructor(
             // Zero trust at the last executable boundary: a non-read bridge call without an approval
             // binding is refused; read-only tools and rule steps legitimately have no binding.
             val requireBinding = tool.descriptor.risk != Risk.read
-            sessions.get().verifyApproval(sessionId, callId, name, digest, requireBinding)?.let { reason ->
+            val localDigest = ArgsDigest.of(args)
+            sessions.get().verifyApproval(sessionId, callId, name, digest, requireBinding, localDigest)?.let { reason ->
                 return DispatchOutcome(ToolResult.error("approval_mismatch", reason))
             }
         }
@@ -377,7 +387,6 @@ class CapabilityHub @Inject constructor(
         // A screen call without an agent screen to act on works on the user's own screen (AgentScreen.target).
         val mainScreen = (name.startsWith("screen_") || adbScreen) &&
             (adbScreen || args.str("screen") == "main" || agentScreen.current(sessionId) == null)
-        val effectiveRisk = ApprovalEligibility.effectiveRisk(name, args.toString(), tool.descriptor.risk)
         _live.update { it + (liveKey to LiveCall(sessionId, name, mainScreen, acts = effectiveRisk != Risk.read)) }
         val raw = try {
             withTimeoutOrNull(budgetMs) { run(tool, name, args, call) }?.also { experience.observe(sessionId, name, args, it) }

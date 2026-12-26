@@ -9,6 +9,27 @@ import io.github.jackwener.dsh.core.capability.ToolSources
  */
 object ApprovalExplanation {
     data class Reason(val key: String, val arg: String? = null)
+    enum class UndoHint { UNDOABLE, IRREVERSIBLE, NONE }
+
+    /** Tools whose result is a Change card backed by UndoLedger (SystemTools.change/toggled). */
+    private val UNDOABLE_TOOLS = setOf(
+        "sound_mode", "volume_set", "dnd_set", "brightness_set", "flashlight",
+        "wifi_toggle", "bluetooth_toggle", "mobile_data_toggle", "setting_put",
+    )
+    private val IRREVERSIBLE_TOOLS = setOf(
+        "file_delete_confirm", "archive_extract", "sms_send", "notification_reply",
+        "share_to_app", "app_send_intent", "clipboard_set",
+    )
+
+    /**
+     * Label only. This never changes a gate; it tells the approver whether the result card
+     * offers Undo, or that the action cannot be put back.
+     */
+    fun undoHint(a: PendingApproval): UndoHint = when {
+        a.toolName in UNDOABLE_TOOLS -> UndoHint.UNDOABLE
+        a.outward || a.risk == Risk.dangerous || a.toolName in IRREVERSIBLE_TOOLS -> UndoHint.IRREVERSIBLE
+        else -> UndoHint.NONE
+    }
 
     /** Data-flow note for the approval card: where the content comes from and what is retained. */
     fun privacyFlow(tool: String, outward: Boolean): String = when {

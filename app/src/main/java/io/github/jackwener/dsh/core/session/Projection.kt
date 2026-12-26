@@ -419,6 +419,9 @@ data class AuditEntry(
     val source: String? = null,
     val ruleId: String? = null,
     val sessionId: String = "",
+    val rejectReason: String? = null,
+    /** Approval/execution pairing digest (metadata only, never arguments). */
+    val argsDigest: String? = null,
 )
 
 object Projector {
@@ -437,6 +440,8 @@ object Projector {
         callId = d.s("callId"),
         source = d.s("source"),
         ruleId = d.s("ruleId"),
+        rejectReason = d.s("rejectReason"),
+        argsDigest = d.s("argsDigest"),
     )
 
     private class TurnB(val key: String, var number: Int?, var start: Long) {

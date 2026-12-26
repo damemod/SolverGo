@@ -5,6 +5,8 @@ import io.github.jackwener.dsh.core.model.RuleAction
 import io.github.jackwener.dsh.core.model.RuleSpec
 import io.github.jackwener.dsh.core.model.Step
 import io.github.jackwener.dsh.core.model.Trigger
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -72,5 +74,66 @@ class RuleValidationTest {
         // As a tool an agent action may use, it is fine (the engine checks each command).
         val agent = validateRule(RuleSpec("y", Trigger.Time(at = "07:00"), emptyList(), RuleAction.Agent("check battery"), listOf("adb_shell")), withAdb)
         assertEquals(listOf("adb_shell"), agent.allowedTools)
+    }
+
+    @Test fun blockedUnattendedToolsAreRejectedEvenInWhitelist() {
+        try {
+            validateRule(
+                RuleSpec("danger", Trigger.Time(at = "07:00"), emptyList(), RuleAction.Agent("x"), listOf("setting_put")),
+                tools, blockedTools = setOf("setting_put"),
+            )
+            fail("accepted a blocked unattended tool")
+        } catch (e: RuleSpecException) {
+            assertTrue(e.problems.toString(), e.problems.any { "setting_put cannot run unattended" in it })
+        }
+        try {
+            validateRule(
+                RuleSpec("mint", Trigger.Time(at = "07:00"), emptyList(), steps("sound_mode")),
+                tools, blockedTools = setOf("sound_mode"),
+            )
+            fail("accepted a blocked direct step")
+        } catch (e: RuleSpecException) {
+            assertTrue(e.problems.toString(), e.problems.any { "sound_mode cannot run unattended" in it })
+        }
+    }
+
+    @Test fun `invalid direct step shapes are rejected before save`() {
+        val withTools = tools + setOf("file_move", "adb_op", "file_delete_confirm")
+        fun fails(step: Step, needle: String) {
+            try {
+                validateRule(RuleSpec("s", Trigger.Time(at = "07:00"), emptyList(), RuleAction.Steps(listOf(step))), withTools)
+                fail("accepted $step")
+            } catch (e: RuleSpecException) {
+                assertTrue(e.problems.toString(), e.problems.any { needle in it })
+            }
+        }
+        fails(Step("file_move", buildJsonObject { }), "items")
+        fails(Step("adb_op", buildJsonObject { put("op", "NOT_AN_OP") }), "valid \"op\"")
+        fails(Step("file_delete_confirm", buildJsonObject { put("token", "t") }), "fresh token")
+        // Valid shapes pass.
+        validateRule(RuleSpec("ok", Trigger.Time(at = "07:00"), emptyList(), RuleAction.Steps(listOf(
+            Step("file_move", buildJsonObject {
+                put("items", kotlinx.serialization.json.buildJsonArray {
+                    add(buildJsonObject { put("from", "/a"); put("to", "/b") })
+                })
+            }),
+            Step("adb_op", buildJsonObject { put("op", "UI_DUMP") }),
+        ))), withTools)
+    }
+
+    @Test fun `overlapping triggers produce non-blocking conflict warnings`() {
+        val spec = RuleSpec("mine", Trigger.Time(at = "7:30", days = listOf(1, 2)), action = RuleAction.Agent("x"))
+        val saved = listOf(
+            1L to RuleSpec("morning", Trigger.Time(at = "07:30", days = listOf(2, 3)), action = RuleAction.Agent("y")),
+            2L to RuleSpec("weekend", Trigger.Time(at = "07:30", days = listOf(6, 7)), action = RuleAction.Agent("z")),
+            3L to RuleSpec("screen", Trigger.Screen("on"), action = RuleAction.Agent("w")),
+        )
+        val conflicts = ruleConflicts(spec, saved)
+        assertEquals(listOf(1L), conflicts.map { it.ruleId })
+        assertEquals("morning", conflicts.single().name)
+        assertTrue(ruleConflicts(spec, saved, excludeId = 1L).isEmpty())
+        // Empty days means every day and overlaps any time rule at the same minute.
+        val everyDay = RuleSpec("daily", Trigger.Time(at = "07:30"), action = RuleAction.Agent("d"))
+        assertEquals(listOf(1L, 2L), ruleConflicts(everyDay, saved).map { it.ruleId })
     }
 }

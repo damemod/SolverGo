@@ -26,6 +26,7 @@ import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.DDialog
 import io.github.jackwener.dsh.core.designsystem.DInput
+import io.github.jackwener.dsh.core.designsystem.DSwitch
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.FilterPill
@@ -117,6 +118,12 @@ fun RuleSpecForm(
     }
 
     RuleLimits(spec, onChange)
+    SettingsGroupTitle(stringResource(R.string.rule_observe_title))
+    SettingsCard {
+        SettingsRow(stringResource(R.string.rule_observe_title), stringResource(R.string.rule_observe_desc),
+            divider = false, onClick = { onChange(spec.copy(observe = !spec.observe)) },
+            trailing = { DSwitch(spec.observe, { onChange(spec.copy(observe = it)) }) })
+    }
 
     if (check.problems.isNotEmpty()) {
         SettingsGroupTitle(stringResource(R.string.rule_needs_fix))
@@ -147,10 +154,31 @@ fun RuleSpecForm(
                         is RuleAction.Steps -> a.steps.joinToString(" → ") { "${it.tool} ${it.args}" }
                     }, style = DshType.xs13, color = c.labelSecondary)
                     Text(stringResource(R.string.rule_allowed_tools) + ": " + s.allowedTools.joinToString(", "), style = DshType.xxs12, color = c.labelTertiary)
+                    val impactful = check.impact.tools.filter { it.risk != io.github.jackwener.dsh.core.model.Risk.read || it.outward || it.alwaysAsks }
+                    if (impactful.isNotEmpty()) {
+                        Text(stringResource(R.string.rule_impact_title), style = DshType.xs13m, color = c.warnLabel)
+                        impactful.forEach { t ->
+                            val flags = buildList {
+                                when (t.risk) {
+                                    io.github.jackwener.dsh.core.model.Risk.dangerous -> add(ctx.getString(R.string.risk_dangerous))
+                                    io.github.jackwener.dsh.core.model.Risk.sensitive -> add(ctx.getString(R.string.risk_sensitive))
+                                    io.github.jackwener.dsh.core.model.Risk.write -> add(ctx.getString(R.string.rule_impact_write))
+                                    else -> Unit
+                                }
+                                if (t.outward) add(ctx.getString(R.string.rule_impact_external))
+                                if (t.alwaysAsks) add(ctx.getString(R.string.rule_impact_always_asks))
+                            }
+                            val scope = t.scopes.takeIf { it.isNotEmpty() }?.joinToString(", ")?.let { " ($it)" }.orEmpty()
+                            Text("• ${t.name}$scope: ${flags.joinToString(" · ")}", style = DshType.xxs12, color = c.warnLabel)
+                        }
+                    }
                 }
                 check.problems.forEach { Text("• $it", style = DshType.xs13, color = c.error) }
                 check.missing.forEach { Text("• ${ctx.getString(R.string.rule_missing_prereq, it)}", style = DshType.xs13, color = c.warnLabel) }
                 check.caveats.forEach { Text("• $it", style = DshType.xs13, color = c.warnLabel) }
+                check.conflicts.forEach {
+                    Text("• ${ctx.getString(R.string.rule_conflict_warning, it.name)}", style = DshType.xs13, color = c.warnLabel)
+                }
             }
         }
     }
