@@ -50,7 +50,6 @@ import io.github.jackwener.dsh.core.session.Turn
 import io.github.jackwener.dsh.core.session.TurnStatus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.ceil
 
 /** Pure position math for the turn scrubber (unit-tested without Compose). */
 internal object TurnScrubberMath {
@@ -195,16 +194,13 @@ fun TurnScrubber(
                 val cx = size.width / 2f
                 val top = insetPx
                 val bottom = top + innerPx
-                // README + on-device: one full-height hairline with at most 3 neutral lights.
-                // Status colours appear only while actively scrubbing/previewing, never at rest.
+                // One neutral light per turn: the rail stays a faithful turn map even in long
+                // conversations. Status colours appear only while actively scrubbing/previewing.
                 drawLine(c.railLine.copy(alpha = 0.26f), Offset(cx, top), Offset(cx, bottom),
                     0.8.dp.toPx(), cap = StrokeCap.Round)
-                if (turns.size >= 2) {
-                    val maxDots = (innerPx / (56.dp.toPx())).toInt().coerceIn(2, 3)
-                    val stride = ceil(turns.size.toDouble() / maxDots).toInt().coerceAtLeast(1)
-                    val indices = (0 until turns.size step stride).toSet()
+                if (turns.isNotEmpty()) {
                     val active = mode == RailMode.Preview || dragging >= 0f
-                    for (i in indices.sorted()) {
+                    for (i in turns.indices) {
                         val y = top + TurnScrubberMath.fractionOf(i, turns.size) * innerPx
                         val node = Offset(cx, y)
                         val status = turns[i].status
@@ -216,14 +212,15 @@ fun TurnScrubber(
                             TurnStatus.Steered -> c.info
                             TurnStatus.Completed -> null
                         }
-                        drawCircle(c.business.copy(alpha = 0.06f), 5.5.dp.toPx(), node)
+                        val current = i == TurnScrubberMath.indexAt(shownFraction, turns.size)
+                        if (!active && current) drawCircle(c.business.copy(alpha = 0.06f), 5.5.dp.toPx(), node)
                         drawCircle(
-                            (statusColor ?: c.railDot).copy(alpha = 0.42f),
-                            2.6.dp.toPx(), node,
+                            (statusColor ?: c.railDot).copy(alpha = if (active) 0.42f else if (current) 0.72f else 0.28f),
+                            (if (active || current) 2.6f else 1.8f).dp.toPx(), node,
                         )
                         drawCircle(
-                            (statusColor ?: c.railDot).copy(alpha = 0.72f),
-                            1.1.dp.toPx(), node,
+                            (statusColor ?: c.railDot).copy(alpha = if (active) 0.72f else if (current) 0.9f else 0.42f),
+                            (if (active || current) 1.1f else 0.8f).dp.toPx(), node,
                         )
                     }
                 }
