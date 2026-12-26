@@ -70,6 +70,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.ByteArrayOutputStream
 
 /** Swatch seeds for a custom pack: calm, slightly muted hues that sit well with the Minimal neutrals. */
 private val ACCENT_SEEDS = listOf(0x3F6FE0L, 0x2F9E68L, 0x4B8FA8L, 0x9B6BD6L, 0xB56A1BL, 0xC26A4AL, 0xC94F7CL, 0x5B6470L)
@@ -148,17 +150,39 @@ private fun deleteThemeBackgroundsForPack(context: Context, packId: String) {
 }
 
 private const val MAX_IMPORTED_BG_BYTES = 4 * 1024 * 1024
+/** Leave room for the pack JSON around the base64 backdrops inside [ThemePacks.MAX_EXPORT_CHARS]. */
+private const val MAX_EXPORTED_BG_CHARS = ThemePacks.MAX_EXPORT_CHARS - 1_000_000
+
+private fun readBounded(input: InputStream, max: Int): ByteArray? {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(8 * 1024)
+    var total = 0
+    while (true) {
+        val n = input.read(buf)
+        if (n < 0) break
+        total += n
+        if (total > max) return null
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+}
 
 /** Reads each pack's backdrop image as base64 for the portable export document. */
 private fun collectBackgrounds(context: Context, packs: List<CustomThemePack>): Map<String, String> {
     val dir = File(context.filesDir, "theme_bg")
     val out = mutableMapOf<String, String>()
+    var used = 0
     for (p in packs) {
         val name = p.background ?: continue
         if (name in out) continue
         val file = File(dir, name)
         if (file.isFile && file.length() in 1..MAX_IMPORTED_BG_BYTES) {
-            runCatching { Base64.encodeToString(file.readBytes(), Base64.NO_WRAP) }.getOrNull()?.let { out[name] = it }
+            runCatching { Base64.encodeToString(file.readBytes(), Base64.NO_WRAP) }.getOrNull()?.let { b64 ->
+                if (used + b64.length <= MAX_EXPORTED_BG_CHARS) {
+                    out[name] = b64
+                    used += b64.length
+                }
+            }
         }
     }
     return out
@@ -227,6 +251,7 @@ private fun ThemePackDialog(vm: SettingsViewModel, selectedId: String, custom: L
     var backgroundBusy by remember { mutableStateOf(false) }
     var invalid by remember { mutableStateOf(false) }
     var exportPayload by remember { mutableStateOf<String?>(null) }
+    var exportBusy by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
     var importOpen by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf(false) }
@@ -278,11 +303,11 @@ private fun ThemePackDialog(vm: SettingsViewModel, selectedId: String, custom: L
                 val raw = withContext(Dispatchers.IO) {
                     runCatching {
                         context.contentResolver.openInputStream(uri)?.use { input ->
-                            input.readBytes()
+                            readBounded(input, ThemePacks.MAX_EXPORT_CHARS)
                         }
                     }.getOrNull()
                 }
-                if (raw == null || raw.size > ThemePacks.MAX_EXPORT_CHARS) importError = true
+                if (raw == null) importError = true
                 else { importText = raw.toString(Charsets.UTF_8); importError = false }
             }
         }
@@ -377,7 +402,7 @@ private fun ThemePackDialog(vm: SettingsViewModel, selectedId: String, custom: L
                                     IconBtn(R.drawable.dsw_trash_outline, {
                                         vm.setCustomThemePacks(custom.filterNot { it.id == spec.id })
                                         if (selectedId == spec.id) vm.setThemePack(ThemePacks.MINIMAL)
-                                        deleteThemeBackgroundsForPack(context, spec.id)
+                                        scope.launch { withContext(Dispatchers.IO) { deleteThemeBackgroundsForPack(context, spec.id) } }
                                     }, size = 36.dp, iconSize = 14.dp, contentDescription = stringResource(R.string.delete))
                                 }
                             },
@@ -394,8 +419,16 @@ private fun ThemePackDialog(vm: SettingsViewModel, selectedId: String, custom: L
                 PackChoiceRow(
                     name = stringResource(R.string.theme_pack_export), preview = null, selected = false,
                     onClick = {
-                        val payload = ThemePacks.exportJson(custom, collectBackgrounds(context, custom))
-                        exportPayload = payload
+                        if (!exportBusy) {
+                            exportBusy = true
+                            scope.launch {
+                                val payload = withContext(Dispatchers.IO) {
+                                    ThemePacks.exportJson(custom, collectBackgrounds(context, custom))
+                                }
+                                exportBusy = false
+                                exportPayload = payload
+                            }
+                        }
                     },
                     leading = { DIcon(R.drawable.dsw_share_outline, size = 16.dp, tint = c.labelSecondary) },
                 )

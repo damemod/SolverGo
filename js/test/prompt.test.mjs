@@ -25,6 +25,13 @@ test('effect phrases match what the screen tools return', () => {
   assert.ok(!text.includes('"No change"') && !text.includes('"Switched to'))
 })
 
+test('screen guidance covers the structure fallback and the self-panel race', () => {
+  const text = screenSection([screen, launch, guide, note])
+  for (const s of ['uiautomator', 'background screen\'s structure still needs accessibility', 'self_window', 'screen_changed', 'approval panel was shown', 'UI_DUMP', 'INPUT_TAP', 'structured shell work prefer adb_op'])
+    assert.ok(text.includes(s), s)
+  assert.ok(text.includes('Do not run uiautomator'))
+})
+
 test('app tools are only mentioned when the Apps group is enabled', () => {
   const text = screenSection([screen, alarm])
   assert.ok(text.includes('Operating apps on screen'))

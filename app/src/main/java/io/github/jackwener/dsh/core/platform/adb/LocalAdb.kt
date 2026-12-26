@@ -2,6 +2,8 @@ package io.github.jackwener.dsh.core.platform.adb
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.ssl.SSLSockets
 import android.os.Build
 import android.provider.Settings
@@ -27,6 +29,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -292,6 +295,37 @@ class LocalAdb @Inject constructor(@ApplicationContext private val context: Cont
      */
     suspend fun execArgv(argv: List<String>, timeoutMs: Long): ShellResult =
         exec(io.github.jackwener.dsh.core.capability.CommandCatalog.quoteArgv(argv), timeoutMs)
+
+    /**
+     * Main-display screenshot through the paired ADB channel (binary-safe `screencap -p`), scaled
+     * and JPEG-encoded like the Shizuku user-service path. Null when the channel is not ready.
+     */
+    suspend fun captureMain(maxWidth: Int): ByteArray? {
+        if (!ensureConnected(false)) return null
+        inFlight.incrementAndGet()
+        lastExecAt = android.os.SystemClock.elapsedRealtime()
+        idleJob.getAndSet(null)?.cancel()
+        try {
+            val c = conn ?: return null
+            val r = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                c.execBytes("screencap -p", 12_000, 16 * 1024 * 1024)
+            }
+            if (r.code != 0 || r.data.isEmpty()) return null
+            val bmp = BitmapFactory.decodeByteArray(r.data, 0, r.data.size) ?: return null
+            val scaled = if (maxWidth in 1 until bmp.width)
+                Bitmap.createScaledBitmap(bmp, maxWidth, bmp.height * maxWidth / bmp.width, true) else bmp
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+            if (scaled !== bmp) scaled.recycle()
+            bmp.recycle()
+            return out.toByteArray()
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            return null
+        } finally {
+            if (inFlight.decrementAndGet() == 0) touch()
+        }
+    }
 
     /** Runs [command] as the shell user; throws [IOException] when the channel is not usable. */
     suspend fun exec(command: String, timeoutMs: Long): ShellResult {

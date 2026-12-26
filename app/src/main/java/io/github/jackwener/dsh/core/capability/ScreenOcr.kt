@@ -9,6 +9,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -25,18 +26,49 @@ data class OcrLine(val text: String, val x: Int, val y: Int, val box: Rect? = nu
 class ScreenOcr @Inject constructor() {
     private val recognizer by lazy { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
 
-    /** Lines top to bottom, then left to right. [bitmap] is in screen pixels. */
-    suspend fun read(bitmap: Bitmap): List<OcrLine> {
+    private data class Cached(val key: Long, val lines: List<OcrLine>)
+    @Volatile private var cache: Cached? = null
+
+    /**
+     * Lines top to bottom, then left to right. [bitmap] is in screen pixels.
+     *
+     * Recognition is the slow last-resort path (custom-drawn screens only). Identical frames reuse
+     * the previous result — repeated reads after a no-op action no longer pay the full ML Kit pass
+     * again — and a recognition that hangs is bounded by [timeoutMs] so a read cannot stall for
+     * minutes.
+     */
+    suspend fun read(bitmap: Bitmap, timeoutMs: Long = DEFAULT_TIMEOUT_MS): List<OcrLine> {
+        val key = frameKey(bitmap)
+        cache?.takeIf { it.key == key }?.let { return it.lines }
         val image = InputImage.fromBitmap(bitmap, 0)
-        val result = suspendCancellableCoroutine { cont ->
-            recognizer.process(image)
-                .addOnSuccessListener { if (cont.isActive) cont.resume(it) }
-                .addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
+        val result = withTimeout(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                recognizer.process(image)
+                    .addOnSuccessListener { if (cont.isActive) cont.resume(it) }
+                    .addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
+            }
         }
-        return result.textBlocks.flatMap { it.lines }.mapNotNull { l ->
+        val lines = result.textBlocks.flatMap { it.lines }.mapNotNull { l ->
             val box = l.boundingBox ?: return@mapNotNull null
             l.text.trim().takeIf { it.isNotEmpty() }?.let { OcrLine(it, box.centerX(), box.centerY(), Rect(box)) }
         }.sortedWith(compareBy({ it.y / ROW_PX }, { it.x }))
+        cache = Cached(key, lines)
+        return lines
+    }
+
+    /** A cheap content key: size plus a 16×16 sample grid, so a changed screen always misses the cache. */
+    private fun frameKey(bitmap: Bitmap): Long {
+        var h = 1125899906842597L
+        h = 31 * h + bitmap.width
+        h = 31 * h + bitmap.height
+        for (gy in 0 until 16) {
+            val y = (bitmap.height - 1) * gy / 15
+            for (gx in 0 until 16) {
+                val x = (bitmap.width - 1) * gx / 15
+                h = 31 * h + bitmap.getPixel(x, y)
+            }
+        }
+        return h
     }
 
     /**
@@ -63,6 +95,8 @@ class ScreenOcr @Inject constructor() {
     companion object {
         /** Lines whose centres are this close vertically count as one row when sorting. */
         private const val ROW_PX = 24
+        /** Bounded recognition pass; a stuck ML Kit call degrades to an honest failure. */
+        const val DEFAULT_TIMEOUT_MS = 20_000L
 
         /** Fewer readable elements than this: the tree is not enough, recognize the screenshot too. */
         const val SPARSE = 4

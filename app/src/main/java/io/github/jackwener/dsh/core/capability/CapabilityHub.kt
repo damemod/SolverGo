@@ -203,7 +203,11 @@ class CapabilityHub @Inject constructor(
         if (allTools[name] == null) return ToolResult.error("invalid_args", "unknown tool $name")
         val outcome = dispatch(params, viaEngine)
         val raw = outcome.result
-        val untrusted = ToolSources.carriesUntrusted(name, raw)
+        val callArgs = (params["args"] as? JsonObject) ?: JsonObject(emptyMap())
+        val adbScreen = name == "adb_op" && CommandCatalog.screenOp(callArgs)
+        // Structured screen ops carry the same untrusted marking as screen_*: their UI text (and
+        // screenshots) come from an external app even though adb_op itself is a local tool.
+        val untrusted = ToolSources.carriesUntrusted(name, raw) || (adbScreen && raw.ok)
         val st = settings.current()
         val rawText = raw.content.filterIsInstance<Content.Text>().joinToString("\n") { it.text }
         val hasImages = raw.content.any { it is Content.Image }
@@ -241,16 +245,17 @@ class CapabilityHub @Inject constructor(
     /**
      * Q-27② handled quarantine. The Q-LLM is a zero-tool field extractor whose output must pass
      * schema validation; the raw text is stored behind a session-scoped handle. On any Q-LLM
-     * failure (429, timeout, invalid schema) the raw text is returned with `quarantine_degraded`
-     * instead of failing the read — the boundary is the untrusted envelope + capability gates,
-     * never the extractor's availability. Identical content reuses the cached structured record.
+     * failure (429, timeout, invalid schema) the result degrades to a handle-only envelope with
+     * `quarantine_degraded`, not the raw text: the read still works via read_untrusted, but a
+     * Q-LLM outage cannot auto-expand unfiltered content. Identical content reuses the cached
+     * structured record.
      */
     private suspend fun quarantine(name: String, raw: ToolResult, st: io.github.jackwener.dsh.core.data.Settings, sessionId: String): ToolResult {
         val text = raw.content.filterIsInstance<Content.Text>().joinToString("\n") { it.text }
         val payload = text.take(QUARANTINE_MAX_CHARS)
         val handle = rawStore.put(sessionId, text)
         val degraded = { reason: String ->
-            ToolResult(raw.ok, listOf(Content.Text(UntrustedRawStore.degraded(name, text, reason))),
+            ToolResult(raw.ok, listOf(Content.Text(UntrustedRawStore.degraded(name, handle, text.length, reason))),
                 raw.errorCode, raw.errorMessage, raw.outcome, raw.screen, raw.card)
         }
         rawStore.cached(name, payload)?.let { cached ->
@@ -325,14 +330,15 @@ class CapabilityHub @Inject constructor(
             if (spec == null || name !in spec.allowedTools) return DispatchOutcome(ToolResult.error("not_authorized",
                 "tool_not_authorized: '$name' is not in this automation's approved tool list."))
         }
+        val adbScreen = name == "adb_op" && CommandCatalog.screenOp(args)
         // Screen privacy is a bridge-wide gate: no tool may read or operate a blocked package,
         // whether it names one in its arguments (adb_op/app_*) or acts on the current screen.
         val privacy = settings.current()
         if (privacy.screenBlocked.isNotEmpty()) {
-            val foreground = if (name.startsWith("screen_")) {
+            val foreground = if (name.startsWith("screen_") || adbScreen) {
                 // The screen call may target the conversation's agent display, not the user's main
                 // screen: resolve the package of the display the call actually acts on.
-                val displayId = if (args.str("screen") == "main") Display.DEFAULT_DISPLAY
+                val displayId = if (adbScreen || args.str("screen") == "main") Display.DEFAULT_DISPLAY
                     else agentScreen.current(sessionId) ?: Display.DEFAULT_DISPLAY
                 val a11y = DshAccessibilityService.instance
                 runCatching { a11y?.snapshot(displayId)?.packageName }.getOrNull()
@@ -369,7 +375,8 @@ class CapabilityHub @Inject constructor(
         val call = CallContext(sessionId, callId, unattended, SystemClock.elapsedRealtime() + budgetMs, viaEngine)
         val liveKey = liveSeq.incrementAndGet()
         // A screen call without an agent screen to act on works on the user's own screen (AgentScreen.target).
-        val mainScreen = name.startsWith("screen_") && (args.str("screen") == "main" || agentScreen.current(sessionId) == null)
+        val mainScreen = (name.startsWith("screen_") || adbScreen) &&
+            (adbScreen || args.str("screen") == "main" || agentScreen.current(sessionId) == null)
         val effectiveRisk = ApprovalEligibility.effectiveRisk(name, args.toString(), tool.descriptor.risk)
         _live.update { it + (liveKey to LiveCall(sessionId, name, mainScreen, acts = effectiveRisk != Risk.read)) }
         val raw = try {

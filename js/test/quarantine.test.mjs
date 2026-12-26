@@ -32,12 +32,16 @@ test('parseSummary validates the extraction schema and preserves verbatim fields
     '[structured]\nsource: mail\n- New messages, no actions.\n[/structured]')
   assert.equal(parseSummary('Here is the JSON: {"fields":{"subject":"Only a neutral summary."}}'),
     '[structured]\nsubject: Only a neutral summary.\n[/structured]')
-  // Non-schema answers (prose, legacy summary, empty or nested objects) fail validation -> degrade.
+  // Non-schema answers (prose, legacy summary, empty objects) fail validation -> degrade;
+  // nested values are flattened deterministically instead of losing the whole extraction.
   assert.equal(parseSummary('New messages, no actions.'), undefined)
   assert.equal(parseSummary('{"summary":" A brief summary "}'), undefined)
   assert.equal(parseSummary('{"summary":""}'), undefined)
   assert.equal(parseSummary('[{"fields":{}}]'), undefined)
-  assert.equal(parseSummary('{"fields":{"a":{"nested":1}}}'), undefined)
+  assert.equal(parseSummary('{"fields":{"a":{"nested":1}}}'),
+    '[structured]\na.nested: 1\n[/structured]')
+  assert.equal(parseSummary('{"items":[{"title":"A","meta":{"duration":"03:21","views":[1,2]}}]}'),
+    '[structured]\n- title: A · meta.duration: 03:21 · meta.views[0]: 1 · meta.views[1]: 2\n[/structured]')
   assert.equal(parseSummary('{"fields":{},"items":[],"unparsed_text":""}'), undefined)
   assert.equal(parseSummary(''), undefined)
   assert.equal(parseSummary('x'.repeat(MAX_SUMMARY_CHARS + 1)), undefined)

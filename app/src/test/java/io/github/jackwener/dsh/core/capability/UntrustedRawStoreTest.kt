@@ -1,6 +1,7 @@
 package io.github.jackwener.dsh.core.capability
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,7 +22,8 @@ class UntrustedRawStoreTest {
         val env = UntrustedRawStore.envelope("screen_read", "[structured]\n...\n[/structured]", "r_abc", 42)
         assertTrue(env, env.contains("<untrusted source=") && env.contains("screen_read"))
         assertTrue(env, env.contains("[raw_ref id=") && env.contains("r_abc") && env.contains("chars=") && env.contains("42"))
-        val deg = UntrustedRawStore.degraded("screen_read", "raw body", "429")
-        assertTrue(deg.contains("quarantine_degraded=\"429\"") && deg.contains("raw body"))
+        val deg = UntrustedRawStore.degraded("web_fetch", "r_abc", 42, "429")
+        assertTrue(deg, deg.contains("quarantine_degraded=\"429\"") && deg.contains("[raw_ref id=\"r_abc\" chars=\"42\"/]"))
+        assertFalse("degraded envelope must not dump raw text", deg.contains("raw body"))
     }
 }

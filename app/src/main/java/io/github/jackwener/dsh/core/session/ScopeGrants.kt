@@ -78,7 +78,7 @@ data class ScopeKey(val tool: String, val resource: String = ANY) {
                 // read op must never authorize a different op or different arguments.
                 "adb_op" -> {
                     val rawOp = field(obj, "op")
-                    val argsObj = obj["args"] as? JsonObject
+                    val argsObj = io.github.jackwener.dsh.core.capability.CommandCatalog.callArgs(obj)
                     if (rawOp == null || argsObj == null) ANY
                     else {
                         val op = CommandCatalog.op(rawOp)?.name ?: rawOp

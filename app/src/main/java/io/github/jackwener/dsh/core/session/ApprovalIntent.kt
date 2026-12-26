@@ -88,7 +88,9 @@ object ApprovalIntent {
                 val rawOp = a.s("op")
                 val op = rawOp?.let { CommandCatalog.op(it) }
                 add(FieldKey.COMMAND, op?.name ?: rawOp)
-                val args = (a["args"] as? JsonObject).orEmpty()
+                // Accept the canonical nested shape and the flat fallback the executor tolerates,
+                // so the card never hides arguments that will actually run.
+                val args = CommandCatalog.callArgs(a) ?: JsonObject(emptyMap())
                 val used = mutableSetOf<String>()
                 fun arg(k: String): String? {
                     used += k
@@ -103,7 +105,7 @@ object ApprovalIntent {
                         add(FieldKey.KEY, listOfNotNull(arg("namespace"), arg("key")).joinToString(".").takeIf { it.isNotBlank() })
                         add(FieldKey.VALUE, arg("value"))
                     }
-                    CommandCatalog.Op.PM_LIST -> add(FieldKey.QUERY, arg("what"))
+                    CommandCatalog.Op.PM_LIST -> add(FieldKey.QUERY, listOfNotNull(arg("what"), arg("arg")).joinToString(" ").takeIf { it.isNotBlank() })
                     CommandCatalog.Op.PM_PATH, CommandCatalog.Op.PM_ENABLE, CommandCatalog.Op.PM_DISABLE,
                     CommandCatalog.Op.PM_CLEAR, CommandCatalog.Op.AM_START, CommandCatalog.Op.AM_FORCE_STOP,
                     CommandCatalog.Op.APP_OPS_GET -> add(FieldKey.PACKAGE, arg("package"))
@@ -115,6 +117,13 @@ object ApprovalIntent {
                         add(FieldKey.PACKAGE, arg("package")); add(FieldKey.VALUE, arg("mode"))
                     }
                     CommandCatalog.Op.LOGCAT_D -> add(FieldKey.QUERY, arg("filter"))
+                    CommandCatalog.Op.UI_DUMP -> add(FieldKey.ACTION, "UI_DUMP")
+                    CommandCatalog.Op.SCREENCAP -> add(FieldKey.ACTION, "SCREENCAP")
+                    CommandCatalog.Op.INPUT_TAP -> add(FieldKey.TARGET, listOfNotNull(arg("x"), arg("y")).joinToString(",").let { if (it.isBlank()) null else "($it)" })
+                    CommandCatalog.Op.INPUT_SWIPE -> add(FieldKey.TARGET,
+                        listOfNotNull(arg("x1"), arg("y1"), arg("x2"), arg("y2")).joinToString(",").let { if (it.isBlank()) null else "($it)" } + arg("duration")?.let { " · $it ms" }.orEmpty())
+                    CommandCatalog.Op.INPUT_TEXT -> add(FieldKey.TEXT, arg("text"))
+                    CommandCatalog.Op.INPUT_KEY -> add(FieldKey.KEY, arg("key"))
                     else -> Unit
                 }
                 val rest = args.entries.filter { it.key !in used }

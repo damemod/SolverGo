@@ -16,9 +16,38 @@ class CommandCatalogTest {
         assertEquals(listOf("settings", "put", "system", "wifi_on", "1"), argv)
     }
 
-    @Test fun `screen commands are not in the catalog`() {
-        assertThrows(InvalidArgsException::class.java) { CommandCatalog.build("INPUT_TAP", buildJsonObject { put("x", "1") }) }
-        assertThrows(InvalidArgsException::class.java) { CommandCatalog.build("SCREENCAP", buildJsonObject {}) }
+    @Test fun `structured screen ops build fixed argv and stay screen-scoped`() {
+        assertEquals(listOf("input", "tap", "120", "340"),
+            CommandCatalog.build("INPUT_TAP", buildJsonObject { put("x", "120"); put("y", "340") }))
+        assertEquals(listOf("input", "swipe", "1", "2", "3", "4"),
+            CommandCatalog.build("INPUT_SWIPE", buildJsonObject {
+                put("x1", "1"); put("y1", "2"); put("x2", "3"); put("y2", "4")
+            }))
+        assertEquals(listOf("input", "swipe", "1", "2", "3", "4", "700"),
+            CommandCatalog.build("INPUT_SWIPE", buildJsonObject {
+                put("x1", "1"); put("y1", "2"); put("x2", "3"); put("y2", "4"); put("duration", "700")
+            }))
+        assertEquals(listOf("input", "text", "a%sb"),
+            CommandCatalog.build("INPUT_TEXT", buildJsonObject { put("text", "a b") }))
+        assertEquals(listOf("input", "keyevent", "KEYCODE_BACK"),
+            CommandCatalog.build("INPUT_KEY", buildJsonObject { put("key", "KEYCODE_BACK") }))
+        assertEquals(listOf("screencap", "-p"), CommandCatalog.build("SCREENCAP", buildJsonObject {}))
+        assertTrue(CommandCatalog.Op.UI_DUMP.screen && CommandCatalog.Op.UI_DUMP.readOnly)
+        assertTrue(CommandCatalog.Op.SCREENCAP.screen && CommandCatalog.Op.SCREENCAP.readOnly)
+        assertTrue(CommandCatalog.Op.INPUT_TAP.screen && CommandCatalog.Op.INPUT_TAP.once)
+        assertTrue(CommandCatalog.Op.INPUT_SWIPE.once)
+        assertThrows(InvalidArgsException::class.java) {
+            CommandCatalog.build("INPUT_TAP", buildJsonObject { put("x", "1"); put("y", "-2") })
+        }
+        assertThrows(InvalidArgsException::class.java) {
+            CommandCatalog.build("INPUT_KEY", buildJsonObject { put("key", "KEYCODE_BACK;rm -rf /") })
+        }
+        assertThrows(InvalidArgsException::class.java) {
+            CommandCatalog.build("INPUT_TAP", buildJsonObject { put("x", "1"); put("y", "2"); put("display", "8") })
+        }
+        assertEquals(listOf("getprop"), CommandCatalog.build("GETPROP", buildJsonObject {}))
+        assertEquals(listOf("pm", "list", "packages", "-3"),
+            CommandCatalog.build("PM_LIST", buildJsonObject { put("what", "packages"); put("arg", "-3") }))
     }
 
     @Test fun `shell metacharacters and whitespace are rejected`() {
@@ -93,5 +122,28 @@ class CommandCatalogTest {
         assertThrows(InvalidArgsException::class.java) {
             CommandCatalog.build("PM_GRANT", buildJsonObject { put("package", "com.example.app"); put("permission", "bad permission") })
         }
+    }
+
+    @Test fun `adb_op accepts nested canonical args and a flat fallback`() {
+        val nested = kotlinx.serialization.json.JsonObject(mapOf(
+            "op" to kotlinx.serialization.json.JsonPrimitive("GETPROP"),
+            "args" to buildJsonObject { put("name", "ro.build.version.release") },
+        ))
+        assertEquals("ro.build.version.release", CommandCatalog.callArgs(nested)?.get("name")?.let { (it as kotlinx.serialization.json.JsonPrimitive).content })
+        assertTrue(CommandCatalog.isNestedArgs(nested))
+
+        val flat = kotlinx.serialization.json.JsonObject(mapOf(
+            "op" to kotlinx.serialization.json.JsonPrimitive("GETPROP"),
+            "name" to kotlinx.serialization.json.JsonPrimitive("ro.build.version.release"),
+        ))
+        assertEquals("ro.build.version.release", CommandCatalog.callArgs(flat)?.get("name")?.let { (it as kotlinx.serialization.json.JsonPrimitive).content })
+        assertTrue(!CommandCatalog.isNestedArgs(flat))
+
+        val both = kotlinx.serialization.json.JsonObject(mapOf(
+            "op" to kotlinx.serialization.json.JsonPrimitive("GETPROP"),
+            "args" to buildJsonObject { put("name", "a") },
+            "name" to kotlinx.serialization.json.JsonPrimitive("b"),
+        ))
+        assertEquals(null, CommandCatalog.callArgs(both))
     }
 }

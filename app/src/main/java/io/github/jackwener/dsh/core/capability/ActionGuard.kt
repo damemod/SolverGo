@@ -130,25 +130,34 @@ class ActionGuard @Inject constructor() {
 
     private fun guard(sessionId: String) = guards.getOrPut(root(sessionId)) { LoopGuard() }
 
-    fun guarded(tool: Tool) = tool.group == ToolGroup.Screen || tool.group == ToolGroup.Apps
+    fun guarded(tool: Tool, args: JsonObject? = null) =
+        tool.group == ToolGroup.Screen || tool.group == ToolGroup.Apps ||
+            (tool.name == "adb_op" && args != null && CommandCatalog.screenOp(args))
+
+    /** Screen reads repeat by nature: only the unchanged-re-read signal guards them. */
+    private fun readCall(tool: Tool, args: JsonObject?): Boolean =
+        tool.name in READS ||
+            (tool.name == "adb_op" && args != null && CommandCatalog.screenOp(args) &&
+                CommandCatalog.op((args["op"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "")?.readOnly == true)
 
     /**
      * A refusal when the session was stopped, or this call is the 12th identical action. After a stop
      * the model may still look at the screen (unless re-reading was the loop) and hand the step to the user.
      */
     fun before(sessionId: String, tool: Tool, args: JsonObject): ToolResult? {
-        if (!guarded(tool)) return null
+        if (!guarded(tool, args)) return null
         val g = guard(sessionId)
-        if (tool.name == HAND_TO_USER || tool.name in READS && g.stopped != LoopGuard.Signal.Reread) return null
+        if (tool.name == HAND_TO_USER || readCall(tool, args) && g.stopped != LoopGuard.Signal.Reread) return null
         val signal = g.check(signature(tool, args, g.screen)) ?: return null
         return ToolResult.error("loop_guard", LoopGuard.message(signal, signal.stopAt, stop = true))
     }
 
     /** Records the call and returns [result] with a reminder appended when a threshold was reached. */
     fun after(sessionId: String, tool: Tool, args: JsonObject, result: ToolResult): ToolResult {
-        if (!guarded(tool) || result.errorCode == "loop_guard") return result
+        if (!guarded(tool, args) || result.errorCode == "loop_guard") return result
         val g = guard(sessionId)
-        val signature = signature(tool, args, g.screen)
+        // Reads are recorded with a null signature so the unchanged-reread ladder still works.
+        val signature = if (readCall(tool, args)) null else signature(tool, args, g.screen)
         result.screen?.let { g.screen = it }
         val (signal, count) = g.record(signature, result.ok, result.outcome) ?: return result
         return result.appendText(LoopGuard.message(signal, count, stop = signal.stopAt <= count))

@@ -32,7 +32,7 @@ object ApprovalEligibility {
         }
         val rawOp = (obj["op"] as? JsonPrimitive)?.contentOrNull ?: return true
         val op = CommandCatalog.op(rawOp) ?: return true
-        return op.highImpact
+        return op.highImpact || op.once
     }
 
     /**
@@ -77,6 +77,16 @@ object ApprovalEligibility {
         if (!finalitySink || unrestricted) return false
         if (isUnverifiable(preflightVerifiable, risk)) return false
         if (argsJson.isNullOrBlank()) return false
+        // A structured adb_op is only delegable when the exact (op, args) pair is valid in the
+        // canonical nested shape: a flat call has no approval-unit scope, and an invalid call must
+        // never buy an "always allow" grant before failing at execution.
+        if (tool == "adb_op") {
+            val obj = runCatching { RpcJson.parseToJsonElement(argsJson) as? JsonObject }.getOrNull() ?: return false
+            if (!CommandCatalog.isNestedArgs(obj)) return false
+            val rawOp = (obj["op"] as? JsonPrimitive)?.contentOrNull ?: return false
+            val params = CommandCatalog.callArgs(obj) ?: return false
+            if (runCatching { CommandCatalog.build(rawOp, params) }.isFailure) return false
+        }
         return !requiresOnce(tool, argsJson)
     }
 

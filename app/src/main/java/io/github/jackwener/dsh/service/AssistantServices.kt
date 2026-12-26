@@ -11,6 +11,8 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
+import android.text.InputType
+import android.view.View
 import io.github.jackwener.dsh.feature.quick.QuickActivity
 import io.github.jackwener.dsh.feature.quick.ScreenContext
 import io.github.jackwener.dsh.feature.voice.CloudSpeech
@@ -37,6 +39,11 @@ class DshVoiceSession(context: Context) : VoiceInteractionSession(context) {
 
     private fun flatten(s: AssistStructure): String = buildString {
         fun walk(n: AssistStructure.ViewNode, depth: Int) {
+            if (n.isAssistBlocked || n.visibility != View.VISIBLE) return
+            if (password(n)) {
+                append("  ".repeat(minOf(depth, 10))).append("<password field>\n")
+                return
+            }
             val t = n.text?.toString()?.trim()
             val d = n.contentDescription?.toString()?.trim()
             if (!t.isNullOrEmpty() || !d.isNullOrEmpty()) append("  ".repeat(minOf(depth, 10))).append(t ?: d).append('\n')
@@ -44,6 +51,14 @@ class DshVoiceSession(context: Context) : VoiceInteractionSession(context) {
         }
         for (i in 0 until s.windowNodeCount) walk(s.getWindowNodeAt(i).rootViewNode, 0)
     }.take(8000)
+
+    /** ViewNode has no isPassword flag; infer the hidden password variations from its input type. */
+    private fun password(n: AssistStructure.ViewNode): Boolean {
+        val variation = n.inputType and InputType.TYPE_MASK_VARIATION
+        return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+    }
 
 }
 

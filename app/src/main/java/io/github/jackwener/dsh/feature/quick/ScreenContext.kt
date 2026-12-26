@@ -18,6 +18,22 @@ object ScreenContext {
 
     fun fromAssist(text: String?, packageName: String?) { this.text = text; this.packageName = packageName }
 
+    /**
+     * The default-assistant path receives an AssistStructure from the system. Apply the same
+     * per-app block list and regex redaction as the accessibility capture before the text can enter
+     * a conversation; DSH's own screens are never used as context.
+     */
+    fun applyPrivacy(blocked: Set<String>, patterns: List<String>, patternsByApp: Map<String, List<String>>) {
+        val pkg = packageName
+        if (pkg == null || pkg.startsWith("io.github.jackwener.dsh") || ScreenPrivacy.isBlocked(pkg, blocked)) {
+            text = null
+            packageName = null
+            return
+        }
+        val effective = ScreenPrivacy.effectivePatterns(patterns, patternsByApp, pkg)
+        text = ScreenPrivacy.redact(text, ScreenPrivacy.compile(effective))
+    }
+
     /** Floating ball / tile path: read via accessibility, before our panel covers the screen. */
     fun captureFromAccessibility(blocked: Set<String> = emptySet(), patterns: List<String> = emptyList(),
                                  patternsByApp: Map<String, List<String>> = emptyMap()) {

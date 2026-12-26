@@ -152,7 +152,7 @@ async function toDshContent(ctx, exec, content) {
       if (!IMAGE_TYPES.has(mediaType)) {
         out.push({ type: 'text', text: `[image omitted: unsupported type ${mediaType || 'unknown'}]` })
       } else if (!imageCapable) {
-        out.push({ type: 'text', text: `[${mediaType} image (${bytes.length} bytes) omitted: the current model does not accept image input; use a text-returning tool such as the screen element tree instead]` })
+        out.push({ type: 'text', text: `[${mediaType} image (${bytes.length} bytes) omitted: the current model does not accept image input; call screen_read for the screen element tree instead — it works without a vision model]` })
       } else if (attachments === undefined) {
         out.push({ type: 'text', text: '[image omitted: no attachment store is mounted]' })
       } else {

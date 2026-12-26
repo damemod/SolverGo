@@ -17,7 +17,7 @@ object QuarantinePolicy {
         OFF("off"),
         /** Free-form external documents only (web pages, opened files). */
         LENIENT("lenient"),
-        /** Free-form documents plus the highest-exposure app content (SMS, screen reads). */
+        /** Free-form documents plus the highest-exposure free-form app content (SMS). Screen trees stay deterministic. */
         STANDARD("standard"),
         /** Every non-deterministic untrusted result (adds notifications, contacts, calendar, clipboard). */
         STRICT("strict");
@@ -31,6 +31,7 @@ object QuarantinePolicy {
     private val DETERMINISTIC = setOf(
         "file_list", "file_stat", "app_list", "app_info", "app_guide", "app_note",
         "location_get", "device_status", "setting_get", "adb_op", "read_untrusted",
+        "screen_read", "screen_capture",
         "screen_tap", "screen_swipe", "screen_scroll", "screen_type", "screen_key",
         "screen_back", "screen_home", "screen_wait", "screen_set_wheel", "screen_long_press",
         "modlens_read_image",
@@ -47,9 +48,9 @@ object QuarantinePolicy {
         return when (mode) {
             Mode.OFF -> false
             Mode.LENIENT -> tool in FREE_PROSE || tool.startsWith("browser_")
-            Mode.STANDARD -> tool in FREE_PROSE || tool.startsWith("browser_") || tool == "sms_read" || tool.startsWith("screen_")
+            Mode.STANDARD -> tool in FREE_PROSE || tool.startsWith("browser_") || tool == "sms_read"
             Mode.STRICT -> tool in FREE_PROSE || tool.startsWith("browser_") || tool == "sms_read" ||
-                tool.startsWith("screen_") || tool in setOf("notification_list", "contacts_search", "calendar_read", "call_log_read", "clipboard_get")
+                tool in setOf("notification_list", "contacts_search", "calendar_read", "call_log_read", "clipboard_get")
         }
     }
 }

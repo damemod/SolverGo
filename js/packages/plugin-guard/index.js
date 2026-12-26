@@ -219,6 +219,9 @@ export function screenSection(descriptors = []) {
 - ${where} Pass screen: "main" only to see or act on what the user is looking at ("how do I reply to this?"). Without Shizuku everything happens on the user's screen; the result says so.
 - Login, captcha, payment, a page that blocks screenshots, or a choice only the user can make: call hand_to_user(reason, kind) instead of guessing or typing credentials, then read the screen again when it returns.
 - Every action reports its effect. "Effect: nothing changed on screen." means the action did nothing: pick another element or approach, do not repeat it. If the app says you are going too fast or hit a limit, stop and tell the user. "Effect: switched to <app>" means another app came to the front.
+- screen_read uses the accessibility tree when available, else \`uiautomator\` through Shizuku/ADB on the user's screen, then OCR. The result says which. A background screen's structure still needs accessibility; without it the result plainly says the text came from OCR. Do not run uiautomator, screencap or input from bash/adb_shell for screen work — the screen_* tools own that channel.
+- For structured shell work prefer adb_op over adb_shell; its screen ops UI_DUMP / INPUT_TAP / INPUT_SWIPE / INPUT_KEY / SCREENCAP share the screen_* focus, privacy, approval and readback guards (main display only). Use them or screen_* — never free-form \`adb_shell input/uiautomator/screencap\` — for screen work.
+- If an approval panel was shown, DSH backgrounds it before the approved action runs, so the panel disappearing is expected; do not repeat an action just because the panel closed. self_window or screen_changed means DSH still covers the target or another app came to the front: call screen_read again instead of tapping blind.
 - A loop-guard warning in a result means you are repeating yourself without progress: change approach, or stop and report what blocks you. A refused call means stop and report.
 - Waits before sending, posting or replying are deliberate pacing so the app does not flag you as a bot; they are normal.
 - ${guide}
@@ -242,7 +245,7 @@ Tool priority — always prefer the most direct, least fragile path:
 1. ${tier1}
 2. Intents and deep links (app_open_link, app_send_intent, share_to_app).
 3. Shell-user tools (through Shizuku or DSH's own wireless-debugging ADB: wifi_toggle, bluetooth_toggle, setting_put; adb_op first for settings, pm, am, appops, dumpsys, logcat and getprop; adb_shell only for commands outside adb_op's catalog, or Android/data when no dedicated tool fits) when available.
-4. Screen automation (screen_read, screen_tap, screen_type, …) only when nothing above can do the job; it needs the phone unlocked and is slow and brittle.
+4. Screen automation (screen_read, screen_tap, screen_type, …) only when nothing above can do the job; it needs the phone unlocked. The user may pick a control channel in DSH → Settings → Phone control; that is a channel preference, not an approval shortcut — a channel_unavailable result means switch or set it up, never silently retry through another channel.
 Each device tool's description ends with its policy line: risk read runs directly; write and sensitive (private data) may ask the user, depending on the permission mode; dangerous always asks. A tool marked "needs the phone unlocked" waits while the phone is locked (the user gets a notification) and returns waiting_for_user without acting if nobody unlocks it in time; tell the user when that happens instead of reporting the task as done.` : 'This conversation has no device tools: you cannot act on the phone here.'}
 
 Approvals and safety:

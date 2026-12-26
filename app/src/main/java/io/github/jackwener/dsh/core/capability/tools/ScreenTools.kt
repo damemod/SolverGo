@@ -8,7 +8,6 @@ import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SET
 import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
@@ -34,9 +33,11 @@ import io.github.jackwener.dsh.core.capability.OutwardAction
 import io.github.jackwener.dsh.core.capability.PermissionMissingException
 import io.github.jackwener.dsh.core.capability.SchemaBuilder
 import io.github.jackwener.dsh.core.capability.ScreenDiff
+import io.github.jackwener.dsh.core.capability.ScreenFocus
 import io.github.jackwener.dsh.core.capability.ScreenOcr
 import io.github.jackwener.dsh.core.capability.ScreenPrivacy
 import io.github.jackwener.dsh.core.capability.ScreenTarget
+import io.github.jackwener.dsh.core.capability.ScreenAccess
 import io.github.jackwener.dsh.core.capability.StableIds
 import io.github.jackwener.dsh.core.capability.TextInput
 import io.github.jackwener.dsh.core.capability.Tool
@@ -51,6 +52,7 @@ import io.github.jackwener.dsh.core.capability.str
 import io.github.jackwener.dsh.core.model.Risk
 import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.core.platform.DeviceShell
+import io.github.jackwener.dsh.core.platform.ControlMode
 import io.github.jackwener.dsh.core.platform.ShellResult
 import io.github.jackwener.dsh.core.session.SessionStore
 import io.github.jackwener.dsh.core.session.TakeoverAnswer
@@ -79,6 +81,7 @@ class ScreenTools @Inject constructor(
     private val sessions: dagger.Lazy<SessionStore>,
     private val agent: AgentScreen,
     private val ocr: ScreenOcr,
+    private val screenAccess: ScreenAccess,
     private val knowledge: AppKnowledge,
     private val guard: ActionGuard,
     private val settings: SettingsRepository,
@@ -95,14 +98,23 @@ class ScreenTools @Inject constructor(
     private val views = ConcurrentHashMap<String, View>()
     private fun view(call: CallContext, d: Int) = views.getOrPut("${call.sessionId.substringBefore('/')}|$d") { View() }
 
-    /** A live snapshot with stable ids assigned. */
-    private class Read(val snap: ScreenSnapshot, val frame: Frame)
+    /** The selected phone-control channel; a preference only, never an approval or privacy bypass. */
+    private fun controlMode(): ControlMode = screenAccess.mode()
+
+    /** A live snapshot with stable ids assigned; [via] says which structural backend produced it. */
+    private class Read(val snap: ScreenSnapshot, val frame: Frame, val via: String)
 
     private fun svc() = DshAccessibilityService.instance ?: throw PermissionMissingException("Accessibility service (DSH screen control)")
 
-    private fun read(call: CallContext, d: Int): Read {
-        val snap = svc().snapshot(d)
-        return Read(snap, view(call, d).ids.assign(snap.packageName, snap.elements))
+    /**
+     * Structural read, in order: the accessibility tree, then `uiautomator dump` through the shell
+     * user for the main display. `uiautomator` cannot see a background display, so for the agent
+     * screen it is never used — an old `--display` attempt silently read display 0 (DSH's own
+     * panel). Null when neither structure exists; callers fall back to OCR or say so honestly.
+     */
+    private suspend fun read(call: CallContext, d: Int, fresh: Boolean = false): Read? {
+        val s = screenAccess.structure(d, fresh).structure ?: return null
+        return Read(s.snap, view(call, d).ids.assign(s.snap.packageName, s.snap.elements), s.via)
     }
 
     private fun clickable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -121,8 +133,8 @@ class ScreenTools @Inject constructor(
 
     private fun where(t: ScreenTarget) = if (t.agent) "agent screen" else "user's screen"
 
-    private fun header(f: Frame, t: ScreenTarget, g: Int) = metrics(t.displayId).let {
-        "App: ${f.packageName} · read #$g · ${where(t)} ${it.widthPixels}x${it.heightPixels} px"
+    private fun header(f: Frame, t: ScreenTarget, g: Int, via: String? = null) = metrics(t.displayId).let {
+        "App: ${f.packageName} · read #$g · ${where(t)} ${it.widthPixels}x${it.heightPixels} px" + (via?.let { " · via $it" } ?: "")
     }
 
     private fun body(f: Frame, max: Int): String {
@@ -141,7 +153,7 @@ class ScreenTools @Inject constructor(
         val v = view(call, t.displayId)
         val g = ++v.reads
         if (r.frame.packageName != null || r.frame.elements.isNotEmpty()) v.shown = r.frame
-        return "${header(r.frame, t, g)}\n${body(r.frame, max)}" + ocrSection(t, r.frame, v, forceOcr) + visit(call, t, r.frame)
+        return "${header(r.frame, t, g, r.via)}\n${body(r.frame, max)}" + ocrSection(t, r.frame, v, forceOcr) + visit(call, t, r.frame)
     }
 
     /** Text recognition fallback (§3.3); also resets the `t` ids when not run. */
@@ -149,7 +161,7 @@ class ScreenTools @Inject constructor(
         if (!force && f.readableCount >= ScreenOcr.SPARSE) { v.ocr = emptyList(); return "" }
         val bmp = screenshot(t)
         if (bmp == null) { v.ocr = emptyList(); return if (force) "\n(text recognition unavailable: no screenshot of this screen)" else "" }
-        if (isBlank(bmp)) { v.ocr = emptyList(); return if (force) "\n(text recognition skipped: the page is protected)" else "" }
+        if (ScreenAccess.isBlank(bmp)) { v.ocr = emptyList(); return if (force) "\n(text recognition skipped: the page is protected)" else "" }
         val lines = runCatching { ocr.read(bmp) }.getOrElse { v.ocr = emptyList(); return "\n(text recognition failed: ${it.message})" }
         val st = settings.current()
         val safe = ScreenPrivacy.redactLines(lines, ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, f.packageName))
@@ -168,33 +180,28 @@ class ScreenTools @Inject constructor(
         return knowledge.firstVisitNotice(call.sessionId, pkg)?.let { "\n\n$it" } ?: ""
     }
 
-    private suspend fun screenshot(t: ScreenTarget): Bitmap? =
-        if (t.agent) agent.frame(t.displayId)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-        else deviceShell.captureMain(1080)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-            ?: DshAccessibilityService.instance?.let { capture(it, t.displayId).bitmap }
+    private suspend fun screenshot(t: ScreenTarget): Bitmap? = screenAccess.screenshot(t)
 
     /** No accessibility service: read the screen through a shell/agent-screen screenshot plus OCR. */
     private suspend fun ocrRead(call: CallContext, t: ScreenTarget): ToolResult {
         val bmp = screenshot(t) ?: return ToolResult.error("accessibility_required",
-            "No accessibility service and no screenshot channel (Shizuku or the agent screen) is available; enable accessibility or Shizuku/ADB.")
-        if (isBlank(bmp)) return protectedScreen(call, t, "screen_read")
+            "No structural read and no screenshot channel is available" +
+                (screenAccess.lastError?.let { " ($it)" } ?: "") +
+                "; enable the DSH accessibility service (needed for a background screen's structure) or Shizuku/ADB.")
+        if (ScreenAccess.isBlank(bmp)) return protectedScreen(call, t, "screen_read")
         val lines = runCatching { ocr.read(bmp) }.getOrNull() ?: return ToolResult.error("failed",
-            "Text recognition failed and no accessibility service is available.")
+            "Text recognition did not finish (bounded to ${ScreenOcr.DEFAULT_TIMEOUT_MS / 1000}s) and no structural read is available.")
         val st = settings.current()
+        val pkg = packageOf(t.displayId)
         val safe = ScreenPrivacy.redactLines(lines,
-            ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, packageOf(t.displayId)))
-        view(call, t.displayId).ocr = safe
+            ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, pkg))
+        val v = view(call, t.displayId)
+        if (pkg != null) v.lastPackage = pkg
+        v.ocr = safe
         val text = if (safe.isEmpty()) "(no text recognized; no accessibility service)"
             else "-- text recognized from the screenshot (tap with node \"t<n>\") --\n" + ScreenOcr.render(safe)
-        return ToolResult.text("(no accessibility service; OCR fallback)\n$text").withOutcome(ActionOutcome.ReadChanged, null)
-    }
-
-    /** Accessibility screenshot, retried once when the previous one was less than a second ago. */
-    private suspend fun capture(a11y: DshAccessibilityService, d: Int): DshAccessibilityService.Capture {
-        val shot = a11y.capture(d)
-        if (shot.bitmap != null || shot.errorCode != ERROR_INTERVAL_TOO_SHORT) return shot
-        delay(1_100)
-        return a11y.capture(d)
+        val why = screenAccess.lastError?.let { "\n(no structural read: $it)" } ?: ""
+        return ToolResult.text("(no accessibility service; OCR fallback)$why\n$text").withOutcome(ActionOutcome.ReadChanged, null)
     }
 
     /**
@@ -206,9 +213,39 @@ class ScreenTools @Inject constructor(
         settle()
         val spill = agent.pullBack(call.sessionId, watch)
         if (t.agent && agent.showsProtected(t.displayId)) return protectedScreen(call, t, "screen")
-        if (DshAccessibilityService.instance == null) return ToolResult.text(done)
-        val r = read(call, t.displayId)
         val v = view(call, t.displayId)
+        val r = read(call, t.displayId, fresh = true)
+        if (r == null) {
+            // The background screen cannot be structurally read without accessibility, and the shell
+            // uiautomator backend only sees the main display. Use its recognized text as the only
+            // available effect measure instead of claiming "effect unknown" without looking.
+            val bmp = screenshot(t)
+            val lines = bmp?.takeIf { !ScreenAccess.isBlank(it) }?.let { runCatching { ocr.read(it) }.getOrNull() }
+            if (lines != null) {
+                val st = settings.current()
+                val pkg = packageOf(t.displayId)
+                val safe = ScreenPrivacy.redactLines(lines,
+                    ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, pkg))
+                val beforeText = v.ocr.map { it.text }
+                val lastPkg = v.lastPackage
+                if (pkg != null) v.lastPackage = pkg
+                v.ocr = safe
+                val afterText = safe.map { it.text }
+                val noEffect = beforeText.isNotEmpty() && beforeText == afterText
+                val effects = buildList {
+                    if (noEffect) add("Effect: nothing changed on screen.")
+                    if (lastPkg != null && pkg != null && lastPkg != pkg)
+                        add("Effect: switched to ${agent.label(pkg)} ($pkg).")
+                    spill?.let(::add)
+                }
+                val screenText = if (safe.isEmpty()) "(no text recognized; no structural read)"
+                    else "-- text recognized from the screenshot (tap with node \"t<n>\") --\n" + ScreenOcr.render(safe)
+                return ToolResult.text((listOf(done) + effects + screenText).joinToString("\n"))
+                    .withOutcome(if (noEffect) ActionOutcome.NoEffect else if (beforeText.isEmpty()) null else ActionOutcome.Effective, null)
+            }
+            val why = screenAccess.lastError ?: "no accessibility service or shell structure read is available"
+            return ToolResult.text(done + "\nEffect: could not be read back ($why). Verify the screen before retrying.")
+        }
         // A custom-drawn screen has (almost) no tree: whether it changed is judged by its recognized text.
         val sparse = r.frame.readableCount < ScreenOcr.SPARSE
         val textBefore = v.ocr.map { it.text }
@@ -255,17 +292,6 @@ class ScreenTools @Inject constructor(
             else -> "error code $code"
         }
 
-        /**
-         * Before Android 14 a FLAG_SECURE window is captured as pure black. Dark UIs are near-black but not
-         * uniformly zero, so require every sample on a fine grid to be (almost) exactly black.
-         */
-        fun isBlank(bmp: Bitmap): Boolean {
-            for (y in 0 until 32) for (x in 0 until 32) {
-                val p = bmp.getPixel(x * (bmp.width - 1) / 31, y * (bmp.height - 1) / 31)
-                if ((p shr 16 and 0xff) + (p shr 8 and 0xff) + (p and 0xff) > 6) return false
-            }
-            return true
-        }
     }
 
     /** A protected (FLAG_SECURE) page cannot be seen, so it is not operated blind: it goes to the user. */
@@ -310,18 +336,36 @@ class ScreenTools @Inject constructor(
                 val back = agent.takeBack(sid)
                 val now = agent.target(sid, if (t.agent) null else "main")
                 settle()
-                val screen = DshAccessibilityService.instance?.let { "\nScreen now — ${full(call, now, read(call, now.displayId), 6000, forceOcr = false)}" } ?: ""
+                val screen = read(call, now.displayId, fresh = true)?.let {
+                    "\nScreen now — ${full(call, now, it, 6000, forceOcr = false)}"
+                } ?: ""
                 ToolResult.text("$why; the user handled it and tapped 处理好了." + (if (back) " The app is back on the agent screen." else "") +
                     " Continue from the screen below; do not ask them to repeat it.$screen")
             }
         }.withCard(card)
     }
 
-    private suspend fun shellKey(code: Int, d: Int): Boolean = deviceShell.available() && deviceShell.exec("input -d $d keyevent $code").code == 0
+    private suspend fun shellKey(code: Int, d: Int): Boolean =
+        controlMode().shellScreen && deviceShell.available() &&
+            deviceShell.execArgv(listOf("input", "-d", d.toString(), "keyevent", code.toString())).code == 0
+
+    /** One tap/long-press through the shell (Shizuku/ADB) when available, else the accessibility gesture. */
+    private suspend fun tapAt(x: Float, y: Float, long: Boolean, d: Int): Boolean {
+        val mode = controlMode()
+        if (mode.shellScreen && deviceShell.available()) {
+            val argv = if (long)
+                listOf("input", "-d", d.toString(), "swipe", x.toInt().toString(), y.toInt().toString(), x.toInt().toString(), y.toInt().toString(), "700")
+            else listOf("input", "-d", d.toString(), "tap", x.toInt().toString(), y.toInt().toString())
+            if (deviceShell.execArgv(argv).code == 0) return true
+        }
+        if (!mode.a11yScreen) return false
+        val a11y = DshAccessibilityService.instance
+        return a11y != null && a11y.tap(x, y, if (long) 700 else 60, d)
+    }
 
     /** D-2: runs a shell `input swipe` and maps its result; without accessibility there is no effect to diff. */
     private suspend fun shellSwipe(d: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long, kind: String, successText: String): ToolResult =
-        SwipeFallback.result(kind, successText, deviceShell.exec(SwipeFallback.command(d, x1, y1, x2, y2, durationMs)))
+        SwipeFallback.result(kind, successText, deviceShell.execArgv(SwipeFallback.argv(d, x1, y1, x2, y2, durationMs)))
 
     /** An element (or recognized text line) the model referred to by id or text. */
     private class Hit(val node: AccessibilityNodeInfo?, val x: Int, val y: Int, val label: String?, val note: String? = null)
@@ -355,7 +399,7 @@ class ScreenTools @Inject constructor(
 
     private fun hit(r: Read, i: Int, note: String?): Hit {
         val e = r.frame.elements[i]
-        return Hit(r.snap.nodes[i], e.x, e.y, e.label, note)
+        return Hit(r.snap.nodes.getOrNull(i), e.x, e.y, e.label, note)
     }
 
     /** The labelled element nearest to a coordinate tap (for pacing), within 80 px. */
@@ -392,9 +436,20 @@ class ScreenTools @Inject constructor(
             t.off?.let { return ToolResult.error("agent_display_off", it) }
             if (t.agent && risk != Risk.read && agent.userTookOver(call.sessionId)) return ToolResult.error("user_took_over",
                 "The user took the app over from the agent screen and is using it on their own screen. Do not operate it; wait for their message or ask them.")
+            // An explicitly selected channel never falls back to another channel: report it as
+            // unavailable (the user can switch or set it up); Auto keeps the priority chain.
+            screenAccess.channelError()?.let { return ToolResult.error("channel_unavailable", it) }
+            // The approval / quick panel is an Activity: if it is still in front, it owns the next tap.
+            // Get DSH out of the way before resolving the target app; the user's screen underneath is
+            // the only screen this call may read or act on.
+            if (t.displayId == Display.DEFAULT_DISPLAY) screenAccess.hideSelf()
             val privacy = settings.current()
-            val pkg = runCatching { DshAccessibilityService.instance?.snapshot(t.displayId)?.packageName }.getOrNull()
-                ?: runCatching { agent.tasks().firstOrNull { it.displayId == t.displayId }?.packageName }.getOrNull()
+            val pkg = foreground(t)
+            if (t.displayId == Display.DEFAULT_DISPLAY &&
+                ScreenFocus.check(pkg, null, context.packageName) == ScreenFocus.Verdict.SELF_WINDOW) {
+                return ToolResult.error("self_window",
+                    "DSH's own approval or quick panel is still in front of the target app, so nothing was read or tapped. Close it or wait a moment, then call screen_read again.")
+            }
             ScreenPrivacy.firstBlocked(args, pkg, privacy.screenBlocked)?.let { blocked ->
                 return ToolResult.error("screen_blocked",
                     "The user's screen privacy policy blocks reading or operating '$blocked'. Ask the user to handle this app themselves, or use another app.")
@@ -415,8 +470,9 @@ class ScreenTools @Inject constructor(
             }) {
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 if (t.agent && agent.showsProtected(t.displayId)) return protectedScreen(call, t, name)
-                if (DshAccessibilityService.instance == null) return ocrRead(call, t)
-                val r = read(call, t.displayId)
+                val r = read(call, t.displayId, fresh = true) ?: return ocrRead(call, t)
+                if (r.frame.packageName == context.packageName) return ToolResult.error("self_window",
+                    "DSH's own panel was still the foreground window, so the screen was not returned. Call screen_read again after it hides.")
                 val v = view(call, t.displayId)
                 val same = v.shown?.fingerprint == r.frame.fingerprint
                 val textBefore = v.ocr.map { it.text }
@@ -430,23 +486,15 @@ class ScreenTools @Inject constructor(
                 "The image is downscaled; the caption gives the factor to convert image pixels to the screen pixels that screen_tap/screen_swipe take.", {}) {
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 val d = t.displayId
-                val bmp = if (t.agent) {
-                    if (agent.showsProtected(d)) return protectedScreen(call, t, name)
-                    screenshot(t) ?: throw IllegalStateException("No frame from the agent screen yet; wait a moment and retry")
-                } else if (deviceShell.available() && deviceShell.captureMain(1080)?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() } != null) {
-                    val b = deviceShell.captureMain(1080)?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
-                        ?: throw IllegalStateException("Screenshot failed via Shizuku")
-                    val interactive = context.getSystemService(PowerManager::class.java).isInteractive
-                    if (Build.VERSION.SDK_INT < 34 && interactive && isBlank(b)) return protectedScreen(call, t, name)
-                    b
-                } else {
-                    val shot = capture(svc(), d)
-                    if (shot.errorCode == ERROR_SECURE_WINDOW) return protectedScreen(call, t, name)
-                    val b = shot.bitmap ?: throw IllegalStateException("Screenshot failed: ${screenshotError(shot.errorCode)}")
-                    val interactive = context.getSystemService(PowerManager::class.java).isInteractive
-                    if (Build.VERSION.SDK_INT < 34 && interactive && isBlank(b)) return protectedScreen(call, t, name)
-                    b
-                }
+                val mode = controlMode()
+                if (t.agent && agent.showsProtected(d)) return protectedScreen(call, t, name)
+                val captured = screenAccess.capture(t)
+                if (captured.errorCode == ERROR_SECURE_WINDOW) return protectedScreen(call, t, name)
+                val bmp = captured.bitmap ?: throw IllegalStateException(
+                    if (mode == ControlMode.Auto) "Screenshot failed: no screenshot channel worked. Enable accessibility or Shizuku/ADB."
+                    else "Screenshot failed on the selected ${mode.id} channel. Set it up or switch the control channel in Settings → Phone control.")
+                val interactive = context.getSystemService(PowerManager::class.java).isInteractive
+                if (Build.VERSION.SDK_INT < 34 && interactive && ScreenAccess.isBlank(bmp)) return protectedScreen(call, t, name)
                 val st = settings.current()
                 val privacyPatterns = ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, packageOf(d))
                 val safe = if (privacyPatterns.isEmpty()) bmp else ocr.redact(bmp, privacyPatterns)
@@ -472,10 +520,16 @@ class ScreenTools @Inject constructor(
                 val d = t.displayId
                 val long = args.str("kind") == "long"
                 val px = args.int("x"); val py = args.int("y")
-                // Without accessibility, coordinates and OCR text ids work through Shizuku/ADB alone.
-                if (DshAccessibilityService.instance == null) {
-                    if (px != null && py != null)
-                        return ToolResult.text(if (tapAt(px.toFloat(), py.toFloat(), long, d)) "Tapped at $px,$py (shell input; no accessibility service, so the effect is unknown)" else "Tap was cancelled")
+                val watch = if (t.agent) agent.watch(call.sessionId) else null
+                val r0 = read(call, d, fresh = true)
+                // No structural read (no accessibility and no shell uiautomator): coordinates and OCR
+                // text ids still work through Shizuku/ADB alone, and the screenshot readback measures
+                // the effect when one is available.
+                if (r0 == null) {
+                    if (px != null && py != null) {
+                        val done = if (tapAt(px.toFloat(), py.toFloat(), long, d)) "Tapped at $px,$py" else "Tap was cancelled"
+                        return after(call, t, null, done, watch)
+                    }
                     val node = args.str("node")
                     val text = args.str("text")
                     val line = when {
@@ -483,22 +537,48 @@ class ScreenTools @Inject constructor(
                         text != null -> view(call, d).ocr.firstOrNull { it.text.contains(text, ignoreCase = true) }
                         else -> null
                     }
-                    if (line != null)
-                        return ToolResult.text(if (tapAt(line.x.toFloat(), line.y.toFloat(), long, d))
-                            "Tapped at ${line.x},${line.y} (OCR target; shell input; no accessibility service, so the effect is unknown)" else "Tap was cancelled")
+                    if (line != null) {
+                        val done = if (tapAt(line.x.toFloat(), line.y.toFloat(), long, d)) "Tapped at ${line.x},${line.y} (OCR target)" else "Tap was cancelled"
+                        return after(call, t, null, done, watch)
+                    }
                     return ToolResult.error("accessibility_required",
-                        "No accessibility service; call screen_read first for OCR text ids, or pass x/y coordinates.")
+                        "No accessibility or shell structure read is available; call screen_read first for OCR text ids, or pass x/y coordinates.")
+                }
+                val v = view(call, d)
+                val expected = v.lastPackage
+                // The screen read the model chose the target from is the contract. If another app came
+                // to the front while the approval was pending, a tap would land on something the user
+                // and the model never selected: fail closed and make the model read again.
+                when (ScreenFocus.check(r0.frame.packageName, expected, context.packageName)) {
+                    ScreenFocus.Verdict.SELF_WINDOW -> return ToolResult.error("self_window",
+                        "The screen read is DSH's own panel, not the target app; nothing was tapped. Call screen_read again after the panel hides.")
+                    ScreenFocus.Verdict.CHANGED -> return ToolResult.error("screen_changed",
+                        "The screen changed since the last read: expected $expected, now ${r0.frame.packageName}. " +
+                            "Call screen_read and choose the target again; nothing was tapped.")
+                    ScreenFocus.Verdict.OK -> Unit
                 }
                 fun target(r: Read) = locate(call, d, args, r) ?: run {
                     val x = px ?: throw InvalidArgsException("Give node, text, or x/y")
                     val y = py ?: throw InvalidArgsException("missing y")
                     Hit(null, x, y, labelAt(r, x, y))
                 }
-                var r = read(call, d)
+                var r = r0
                 var hit = target(r)
                 // The wait can be long: find the target again on the screen as it is after it.
-                val paced = pace(call, r.frame.packageName, hit)?.also { r = read(call, d); hit = target(r) }
-                val watch = if (t.agent) agent.watch(call.sessionId) else null
+                val paced = pace(call, r.frame.packageName, hit)
+                if (paced != null) {
+                    val again = read(call, d, fresh = true)
+                        ?: return ToolResult.error("screen_unreadable", "The screen could not be read after waiting; nothing was tapped. Call screen_read and retry.")
+                    when (ScreenFocus.check(again.frame.packageName, expected, context.packageName)) {
+                        ScreenFocus.Verdict.SELF_WINDOW -> return ToolResult.error("self_window",
+                            "DSH's own panel came to the front while waiting; nothing was tapped. Call screen_read again.")
+                        ScreenFocus.Verdict.CHANGED -> return ToolResult.error("screen_changed",
+                            "The screen changed while waiting: expected $expected, now ${again.frame.packageName}. Call screen_read and choose the target again; nothing was tapped.")
+                        ScreenFocus.Verdict.OK -> Unit
+                    }
+                    r = again
+                    hit = target(r)
+                }
                 val c = hit.node?.takeIf { it.refresh() }?.let(::clickable)
                 var tapped = true
                 val done = if (c != null && !deviceShell.available() && c.performAction(if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK)) {
@@ -512,15 +592,6 @@ class ScreenTools @Inject constructor(
                 return after(call, t, r.frame, listOfNotNull(paced, hit.note, done).joinToString("\n"), watch)
             }
 
-            private suspend fun tapAt(x: Float, y: Float, long: Boolean, d: Int): Boolean {
-                if (deviceShell.available()) {
-                    val cmd = if (long) "input -d $d swipe ${x.toInt()} ${y.toInt()} ${x.toInt()} ${y.toInt()} 700"
-                        else "input -d $d tap ${x.toInt()} ${y.toInt()}"
-                    if (deviceShell.exec(cmd).code == 0) return true
-                }
-                val a11y = DshAccessibilityService.instance
-                return a11y != null && a11y.tap(x, y, if (long) 700 else 60, d)
-            }
         },
         object : ScreenTool("screen_type", Risk.write, true,
             "Type text into an editable field (element id, or the focused field). Replaces the field's content unless append=true. " +
@@ -532,18 +603,62 @@ class ScreenTools @Inject constructor(
             }) {
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 val d = t.displayId
-                if (DshAccessibilityService.instance == null) {
+                val mode = controlMode()
+                if (!mode.a11yScreen || (mode == ControlMode.Auto && DshAccessibilityService.instance == null)) {
                     val text = args.reqStr("text")
-                    if (!text.all { it.code in 0x20..0x7e })
-                        return ToolResult.error("accessibility_required", "Typing non-ASCII text without accessibility needs an input method; enable accessibility or use screen_tap + paste.")
+                    val ascii = text.all { it.code in 0x20..0x7e }
+                    if (!ascii && d != Display.DEFAULT_DISPLAY)
+                        return ToolResult.error("accessibility_required", "Typing non-ASCII text on the background screen needs accessibility; the input method only commits on the user's screen.")
                     if (!deviceShell.available())
                         return ToolResult.error("accessibility_required", "No accessibility service and no Shizuku/ADB shell to type.")
-                    val r = deviceShell.exec("input -d $d text " + "'" + text.replace(" ", "%s").replace("'", "'\\''") + "'")
-                    if (r.code != 0) return ToolResult.error("input_failed", "Shell input text failed: ${r.output.trim().take(200)}")
+                    val append = args.bool("append") == true
+                    val before = read(call, d, fresh = true)
+                    if (before != null) {
+                        // The shell structure identifies an editable field; tapping it makes the
+                        // shell `input text` land in that field. Replacing a field that already has
+                        // text needs select-all, which shell input cannot do reliably: say so
+                        // instead of silently appending.
+                        val hit = locate(call, d, args.only("node"), before)
+                        val idx = when {
+                            hit != null -> before.frame.elements.indexOfFirst { it.x == hit.x && it.y == hit.y }
+                            else -> before.frame.elements.indexOfFirst { it.editable && "focused" in it.flags }
+                        }
+                        val element = before.frame.elements.getOrNull(idx)
+                            ?: return ToolResult.error("no_focus", "No editable field was found in the shell UI hierarchy. Pass its id as node or tap the field first.")
+                        if (!element.editable)
+                            return ToolResult.error("invalid_args", "Element [${before.frame.ids[idx]}] is not an editable field.")
+                        if (!tapAt(element.x.toFloat(), element.y.toFloat(), false, d))
+                            return ToolResult.error("input_failed", "Could not tap the field to focus it; nothing was typed.")
+                        delay(350)
+                        val watch = if (t.agent) agent.watch(call.sessionId) else null
+                        // `input text` is ASCII only and cannot replace existing content; those cases go
+                        // through the DSH input method selected with the shell user (no accessibility).
+                        val typed = textInput.typeShell(text, append, d)
+                            ?: return ToolResult.error("input_failed",
+                                "Neither shell input nor the DSH input method accepted the text; enable accessibility or tap the field and retry.")
+                        val method = typed.method
+                        val submitted = if (args.bool("submit") == true) {
+                            shellKey(66, d)
+                            " and pressed Enter"
+                        } else ""
+                        return after(call, t, before.frame, "Entered text ($method, field ${before.frame.ids[idx]})$submitted", watch)
+                    }
+                    // No structural read: type into the already focused field. Replacing/Unicode goes
+                    // through the input method (main display only); plain appended ASCII can use input text.
+                    // On the background screen there is no accessibility tree in a shell-only mode,
+                    // so plain ASCII can still go to the focused field through `input -d`; replacing
+                    // existing text needs select-all and remains an accessibility action.
+                    val typed = textInput.typeShell(text, append, d)
+                        ?: return ToolResult.error("input_failed",
+                            "Neither shell input nor the DSH input method accepted the text; enable accessibility or tap the field and retry.")
+                    val replaceLost = !append && d != Display.DEFAULT_DISPLAY && ascii
                     if (args.bool("submit") == true) shellKey(66, d)
-                    return ToolResult.text("Entered text via shell input (no accessibility service; verify on screen).")
+                    val watch = if (t.agent) agent.watch(call.sessionId) else null
+                    val note = if (replaceLost) " — the field was not cleared (replacing needs accessibility)" else ""
+                    return after(call, t, null, "Entered text (${typed.method}$note; no structural read; verify on screen).", watch)
                 }
-                val r = read(call, d)
+                val r = read(call, d, fresh = true) ?: return ToolResult.error("screen_unreadable",
+                    "The screen could not be read; nothing was typed. Call screen_read and retry.")
                 val hit = locate(call, d, args.only("node"), r)
                 val text = args.reqStr("text")
                 val append = args.bool("append") == true
@@ -563,7 +678,9 @@ class ScreenTools @Inject constructor(
                         else "The field did not accept text by any method (set text, keyboard, Shizuku, paste). Tap the field and retry, or ask the user to type it.")
                 val watch = if (t.agent) agent.watch(call.sessionId) else null
                 // Read back the field that received the text (the focused one when no field was known beforehand).
-                val shown = out.fieldText ?: if (target == null) focusedInput(d, read(call, d))?.takeIf { it.isEditable && !it.isPassword }?.let { TextInput.shownText(it) } else null
+                val shown = out.fieldText ?: if (target == null) {
+                    read(call, d, fresh = true)?.let { rr -> focusedInput(d, rr) }?.takeIf { it.isEditable && !it.isPassword }?.let { TextInput.shownText(it) }
+                } else null
                 val expected = if (append) (before.orEmpty() + text) else text
                 val readBack = shown?.let { s ->
                     "; the field now shows: \"${s.take(300)}\"" + if (TextInput.differs(expected, s))
@@ -591,14 +708,16 @@ class ScreenTools @Inject constructor(
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 val d = t.displayId
                 if (t.agent && agent.showsProtected(d)) return protectedScreen(call, t, name)
+                if (!controlMode().a11yScreen || DshAccessibilityService.instance == null) return ToolResult.error("accessibility_required",
+                    "Setting a wheel picker needs the accessibility service (the shell structure has no picker scroll actions).")
                 val value = args.reqStr("value").trim().ifEmpty { throw InvalidArgsException("value is empty") }
-                val r = read(call, d)
+                val r = read(call, d, fresh = true) ?: return ToolResult.error("screen_unreadable", "The screen could not be read.")
                 val hit = locate(call, d, args.only("node"), r) ?: throw InvalidArgsException("Give node: the id of the wheel or of the value it shows (call screen_read first)")
                 val (x, y) = hit.node?.let { n -> Rect().also(n::getBoundsInScreen).let { it.centerX() to it.centerY() } } ?: (hit.x to hit.y)
                 val m = metrics(d)
                 val watch = if (t.agent) agent.watch(call.sessionId) else null
                 val setter = WheelSetter(svc(), d, m.heightPixels, m.density) {
-                    screenshot(t)?.takeUnless { isBlank(it) }?.let { b -> runCatching { ocr.read(b) }.getOrNull() }
+                    screenshot(t)?.takeUnless { ScreenAccess.isBlank(it) }?.let { b -> runCatching { ocr.read(b) }.getOrNull() }
                 }
                 return when (val out = setter.set(hit.node, x, y, value)) {
                     is WheelSetter.Done -> after(call, t, r.frame, listOfNotNull(hit.note,
@@ -618,12 +737,15 @@ class ScreenTools @Inject constructor(
                 val x1 = i("x1"); val y1 = i("y1"); val x2 = i("x2"); val y2 = i("y2")
                 val duration = (args.int("durationMs") ?: 300).toLong().coerceIn(50, 5000)
                 // Shizuku/ADB is the execution channel; accessibility is only an optional effect observer.
-                if (deviceShell.available()) {
-                    return shellSwipe(d, x1, y1, x2, y2, duration, "swipe",
-                        "Swiped (shell input${if (DshAccessibilityService.instance == null) "; no accessibility service, so the effect is unknown" else ""})")
+                if (controlMode().shellScreen && deviceShell.available()) {
+                    val before = read(call, d, fresh = true)
+                    val watch = if (t.agent) agent.watch(call.sessionId) else null
+                    val res = shellSwipe(d, x1, y1, x2, y2, duration, "swipe", "Swiped (shell input)")
+                    return if (before != null && res.ok) after(call, t, before.frame, "Swiped (shell input)", watch) else res
                 }
                 if (DshAccessibilityService.instance == null) return ToolResult.error("accessibility_required", "Swipe needs Shizuku/ADB or accessibility.")
-                val before = read(call, d).frame
+                val before = read(call, d, fresh = true)?.frame
+                    ?: return ToolResult.error("screen_unreadable", "The screen could not be read; nothing was swiped.")
                 svc().swipe(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), duration, d)
                 return after(call, t, before, "Swiped")
             }
@@ -638,13 +760,16 @@ class ScreenTools @Inject constructor(
                 val m = metrics(d)
                 // D-2: without an accessibility tree there is no node to scroll and no effect to diff —
                 // judge the scroll by screen coordinates through the shell alone.
-                if (deviceShell.available() && args.str("node") == null) {
+                if (controlMode().shellScreen && deviceShell.available() &&
+                    (args.str("node") == null || !controlMode().a11yScreen || DshAccessibilityService.instance == null)) {
                     val p = SwipeFallback.scrollPoints(dir, m.widthPixels, m.heightPixels)
-                    return shellSwipe(d, p[0], p[1], p[2], p[3], 350, "scroll",
-                        "Scrolled $dir (shell input${if (DshAccessibilityService.instance == null) "; no accessibility service, so the effect is unknown" else ""})")
+                    val before = read(call, d, fresh = true)
+                    val watch = if (t.agent) agent.watch(call.sessionId) else null
+                    val res = shellSwipe(d, p[0], p[1], p[2], p[3], 350, "scroll", "Scrolled $dir (shell input)")
+                    return if (before != null && res.ok) after(call, t, before.frame, "Scrolled $dir (shell input)", watch) else res
                 }
                 if (DshAccessibilityService.instance == null) return ToolResult.error("accessibility_required", "Scrolling an element needs accessibility or a shell coordinate scroll.")
-                val r = read(call, d)
+                val r = read(call, d, fresh = true) ?: return ToolResult.error("screen_unreadable", "The screen could not be read; nothing was scrolled.")
                 val n = locate(call, d, args.only("node"), r)?.node
                 if (n != null && n.isScrollable) {
                     n.performAction(if (dir == "down" || dir == "right") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
@@ -666,8 +791,8 @@ class ScreenTools @Inject constructor(
                 val d = t.displayId
                 // D-2 sibling: read() needs the accessibility tree. Without it, do not fail before
                 // the shell fallbacks below; the effect cannot be diffed, same as swipe/scroll.
-                val a11y = DshAccessibilityService.instance
-                val r = a11y?.let { read(call, d) }
+                val a11y = DshAccessibilityService.instance.takeIf { controlMode().a11yScreen }
+                val r = read(call, d, fresh = true)
                 val done: String = when (key) {
                     "enter", "search" -> pressEnter(key == "search", d, r) ?: return ToolResult.error("failed",
                         "Could not press $key: the focused field takes no editor action and shell access (Shizuku or ADB) is not available. Tap the on-screen search/send button instead (screen_read to find it).")
@@ -720,13 +845,38 @@ class ScreenTools @Inject constructor(
                 val gone = args.bool("gone") == true
                 val until = SystemClock.elapsedRealtime() + (args.int("timeoutMs") ?: 10_000).coerceIn(500, 30_000)
                 while (true) {
-                    val snap = svc().snapshot(t.displayId)
-                    val hasText = text == null || snap.elements.any { e -> (e.text ?: "").contains(text, true) || (e.desc ?: "").contains(text, true) }
-                    val ok = (pkg == null || snap.packageName == pkg) && (if (gone && text != null) !hasText else hasText)
+                    val r = read(call, t.displayId, fresh = true)
+                    val v = view(call, t.displayId)
+                    var pkgNow: String? = r?.frame?.packageName
+                    val hasText: Boolean
+                    if (r != null) {
+                        hasText = text == null || r.frame.elements.any { e -> (e.text ?: "").contains(text, true) || (e.desc ?: "").contains(text, true) }
+                    } else {
+                        // OCR is the only channel for this screen (typically the agent screen
+                        // without accessibility); a screenshot failure means the condition is
+                        // unobservable, not false.
+                        val bmp = screenshot(t)
+                        val lines = bmp?.takeIf { !ScreenAccess.isBlank(it) }?.let { runCatching { ocr.read(it) }.getOrNull() }
+                        val st = settings.current()
+                        val p = packageOf(t.displayId)
+                        if (p != null) pkgNow = p
+                        if (lines != null) {
+                            val safe = ScreenPrivacy.redactLines(lines,
+                                ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, p))
+                            v.ocr = safe
+                            hasText = text == null || safe.any { it.text.contains(text, true) }
+                        } else hasText = text == null
+                    }
+                    val ok = (pkg == null || pkgNow == pkg) && (if (gone && text != null) !hasText else hasText)
                     if (ok || SystemClock.elapsedRealtime() > until) {
-                        val r = Read(snap, view(call, t.displayId).ids.assign(snap.packageName, snap.elements))
-                        return ToolResult.text("${if (ok) "Condition met" else "Timed out waiting"} — ${full(call, t, r, 6000, forceOcr = false)}")
-                            .withOutcome(null, r.frame.fingerprint)
+                        if (r != null) {
+                            return ToolResult.text("${if (ok) "Condition met" else "Timed out waiting"} — ${full(call, t, r, 6000, forceOcr = false)}")
+                                .withOutcome(null, r.frame.fingerprint)
+                        }
+                        val ocrText = if (v.ocr.isEmpty()) "(no text recognized; no structural read)"
+                            else "-- text recognized from the screenshot --\n" + ScreenOcr.render(v.ocr)
+                        return ToolResult.text("${if (ok) "Condition met" else "Timed out waiting"} — no structural read available\n$ocrText")
+                            .withOutcome(null, null)
                     }
                     delay(500)
                 }
@@ -748,15 +898,21 @@ class ScreenTools @Inject constructor(
     private fun JsonObject.only(vararg keys: String) = JsonObject(filter { it.key in keys })
 
     /** Foreground package of [displayId] for per-app redaction rules; null when unknown. */
-    private suspend fun packageOf(displayId: Int): String? =
-        runCatching { DshAccessibilityService.instance?.snapshot(displayId)?.packageName }.getOrNull()
-            ?: runCatching { agent.tasks().firstOrNull { it.displayId == displayId }?.packageName }.getOrNull()
+    private suspend fun packageOf(displayId: Int): String? = screenAccess.foreground(displayId)
+
+    /**
+     * What currently has focus on [t]'s display. The accessibility window list is cheapest; the
+     * shell/task fallbacks cover a disabled accessibility service (main display via dumpsys, agent
+     * display via the shell service's task list).
+     */
+    private suspend fun foreground(t: ScreenTarget): String? = screenAccess.foreground(t.displayId)
 
     /** Enter/Search in the focused field: accessibility IME action, DSH keyboard, then Shizuku keyevent. Returns how, or null. */
     private suspend fun pressEnter(search: Boolean, d: Int, r: Read?): String? {
         if (shellKey(66, d)) return "Enter (shell)"
+        val a11y = DshAccessibilityService.instance.takeIf { controlMode().a11yScreen }
         if (d == Display.DEFAULT_DISPLAY) {
-            if (DshAccessibilityService.instance?.pressImeAction(search) == true) return if (search) "Search" else "Enter"
+            if (a11y?.pressImeAction(search) == true) return if (search) "Search" else "Enter"
         } else if (r != null && Build.VERSION.SDK_INT >= 30) {
             // The agent screen has its own focus: act on its focused field directly.
             val f = r.snap.nodes.firstOrNull { it.isEditable && it.isFocused }
@@ -771,8 +927,8 @@ internal object SwipeFallback {
     private val DIRECTIONS = setOf("down", "up", "left", "right")
     private const val OUTPUT_LIMIT = 400
 
-    fun command(displayId: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): String =
-        "input -d $displayId swipe $x1 $y1 $x2 $y2 $durationMs"
+    fun argv(displayId: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): List<String> =
+        listOf("input", "-d", displayId.toString(), "swipe", x1.toString(), y1.toString(), x2.toString(), y2.toString(), durationMs.toString())
 
     /** Rejects anything outside down/up/left/right instead of silently treating it as left. */
     fun validDirection(dir: String?): String =

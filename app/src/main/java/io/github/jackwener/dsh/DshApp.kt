@@ -5,6 +5,7 @@ import dagger.hilt.android.HiltAndroidApp
 import io.github.jackwener.dsh.core.capability.AgentScreen
 import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.platform.AppLanguage
+import io.github.jackwener.dsh.core.platform.DshUi
 import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.trigger.TriggerEvents
 import io.github.jackwener.dsh.core.trigger.TriggerHub
@@ -31,6 +32,7 @@ class DshApp : Application(), coil3.SingletonImageLoader.Factory {
         // Every process (the :engine one posts its notification too): the in-app language choice.
         AppLanguage.applyToProcess(this)
         if (!isMainProcess()) return
+        DshUi.install(this)
         Notifications.createChannels(this)
         importDebugKey()
         TriggerEvents.init(this)

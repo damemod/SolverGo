@@ -117,6 +117,8 @@ enum class SettingsSection(val label: Int, val icon: Int) {
     Remote(R.string.set_remote, R.drawable.dsw_workspace_tree_outline),
     Modes(R.string.set_modes, R.drawable.dsw_agent_preset_outline),
     Usage(R.string.set_usage, R.drawable.dsw_gauge_outline), Phone(R.string.set_phone, R.drawable.dsw_perm_workspace_write),
+    /** 手机操控: which channel drives the screen (Auto / Shizuku / ADB / Accessibility). */
+    Control(R.string.set_control, R.drawable.dsw_fullscreen_outline),
     Privacy(R.string.set_privacy, R.drawable.dsw_perm_auto_review),
     About(R.string.set_about, R.drawable.dsw_info_outline);
     companion object {
@@ -165,6 +167,7 @@ fun SettingsSectionScreen(section: SettingsSection, onBack: () -> Unit, open: (R
             SettingsSection.Remote -> RemoteSection(hiltViewModel()) { open(io.github.jackwener.dsh.nav.RemoteHostRoute(it)) }
             SettingsSection.Modes -> ModesSection(vm) { open(ModeRoute(it.takeUnless { id -> id == NEW_MODE })) }
             SettingsSection.Usage -> UsageSection(vm)
+            SettingsSection.Control -> ControlSection(vm)
             SettingsSection.Phone -> PhoneSection(vm)
             SettingsSection.Privacy -> PrivacySection(
                 onOpenApp = { open(io.github.jackwener.dsh.nav.AppPrivacyDetailRoute(it)) },
@@ -201,7 +204,7 @@ private fun SettingsIndex(extUpdates: Int, onOpen: (SettingsSection) -> Unit) {
     // Ordered by how often the entry is used; the groups keep the index scannable without one long card.
     val groups = listOf(
         R.string.settings_group_common to listOf(SettingsSection.General, SettingsSection.Model, SettingsSection.Agent, SettingsSection.Modes),
-        R.string.settings_group_device to listOf(SettingsSection.Phone, SettingsSection.Privacy),
+        R.string.settings_group_device to listOf(SettingsSection.Control, SettingsSection.Phone, SettingsSection.Privacy),
         R.string.settings_group_extensions to listOf(SettingsSection.Extensions, SettingsSection.Remote),
         R.string.settings_group_account to listOf(SettingsSection.Account, SettingsSection.Usage, SettingsSection.About),
     )
@@ -589,16 +592,112 @@ private fun PhoneSection(vm: SettingsViewModel) {
         SettingsRow(stringResource(R.string.keep_alive), keepAliveHint(kind, zh), divider = false, onClick = { KeepAliveLauncher.open(context, kind) },
             trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
     }
+}
+
+/**
+ * 手机操控: the channel preference and live status. It is a preference only — every channel still
+ * goes through the same approvals, privacy gate, focus check and untrusted marking; selecting an
+ * explicit channel never falls back to a different channel.
+ */
+@Composable
+private fun ControlSection(vm: SettingsViewModel) {
+    val c = Dsh.colors
+    val context = LocalContext.current
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val mode = s.controlMode
+    val (_, shizuku) = rememberShellState()
+    val adb = remember { localAdbOf(context) }
+    val adbState by adb.state.collectAsStateWithLifecycle()
+    val tick = resumeTick()
+    val a11yOn = remember(tick) { PermissionCatalog.byId("accessibility")?.check(context) == true }
+    Text(stringResource(R.string.control_desc), Modifier.padding(start = 4.dp, top = 12.dp, bottom = 8.dp), style = DshType.xs13, color = c.labelTertiary)
+    SettingsCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.control_mode), style = DshType.xs13m, color = c.labelTertiary)
+            Segmented(
+                io.github.jackwener.dsh.core.platform.ControlMode.entries.map { stringResource(controlLabel(it)) },
+                io.github.jackwener.dsh.core.platform.ControlMode.entries.indexOf(mode),
+                { vm.setControlMode(io.github.jackwener.dsh.core.platform.ControlMode.entries[it]) },
+            )
+            Text(stringResource(controlHint(mode)), style = DshType.xs13, color = c.labelSecondary)
+        }
+    }
+    SettingsGroupTitle(stringResource(R.string.control_current))
+    SettingsCard {
+        val shellLabel = when (mode) {
+            io.github.jackwener.dsh.core.platform.ControlMode.Shizuku -> "Shizuku"
+            io.github.jackwener.dsh.core.platform.ControlMode.Adb -> "ADB"
+            io.github.jackwener.dsh.core.platform.ControlMode.Accessibility -> stringResource(R.string.control_none)
+            io.github.jackwener.dsh.core.platform.ControlMode.Auto ->
+                if (shizuku.ready) "Shizuku" else if (adbState.ready) "ADB" else stringResource(R.string.control_not_ready)
+        }
+        val shellReady = when (mode) {
+            io.github.jackwener.dsh.core.platform.ControlMode.Shizuku -> shizuku.ready
+            io.github.jackwener.dsh.core.platform.ControlMode.Adb -> adbState.ready
+            io.github.jackwener.dsh.core.platform.ControlMode.Accessibility -> false
+            io.github.jackwener.dsh.core.platform.ControlMode.Auto -> shizuku.ready || adbState.ready
+        }
+        val shell = when {
+            mode == io.github.jackwener.dsh.core.platform.ControlMode.Accessibility -> shellLabel
+            mode == io.github.jackwener.dsh.core.platform.ControlMode.Auto && !shellReady -> stringResource(R.string.control_not_ready)
+            else -> "$shellLabel · ${stringResource(if (shellReady) R.string.control_ready else R.string.control_not_ready)}"
+        }
+        val structureReady = when (mode) {
+            io.github.jackwener.dsh.core.platform.ControlMode.Accessibility -> a11yOn
+            io.github.jackwener.dsh.core.platform.ControlMode.Shizuku,
+            io.github.jackwener.dsh.core.platform.ControlMode.Adb -> shellReady
+            io.github.jackwener.dsh.core.platform.ControlMode.Auto -> a11yOn || shellReady
+        }
+        SettingsRow(stringResource(R.string.control_channel_shell), shell,
+            divider = false, leading = { StateDot(if (shellReady) DotKind.Done else DotKind.Idle) })
+        SettingsRow(stringResource(R.string.control_channel_structure),
+            stringResource(when (mode) {
+                io.github.jackwener.dsh.core.platform.ControlMode.Accessibility -> R.string.control_structure_a11y
+                io.github.jackwener.dsh.core.platform.ControlMode.Shizuku,
+                io.github.jackwener.dsh.core.platform.ControlMode.Adb -> R.string.control_structure_shell
+                io.github.jackwener.dsh.core.platform.ControlMode.Auto -> R.string.control_structure_auto
+            }),
+            leading = { StateDot(if (structureReady) DotKind.Done else DotKind.Idle) })
+        SettingsRow(stringResource(R.string.control_channel_a11y),
+            stringResource(if (a11yOn) R.string.control_a11y_on else R.string.control_a11y_off),
+            leading = { StateDot(if (a11yOn) DotKind.Done else DotKind.Idle) },
+            trailing = {
+                if (!a11yOn) DButton(stringResource(R.string.control_a11y_open), {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }, variant = BtnVariant.Outline, size = BtnSize.Sm)
+            })
+        SettingsRow(stringResource(R.string.control_channel_background),
+            stringResource(when {
+                !mode.backgroundScreen -> R.string.control_background_needs_shizuku
+                !s.agentScreen -> R.string.control_background_off
+                else -> R.string.control_background_on
+            }),)
+    }
     SettingsGroupTitle(stringResource(R.string.shz_group))
     ShellAccessCard()
+    SettingsGroupTitle(stringResource(R.string.adb_card_title))
     LocalAdbCard(Modifier.padding(top = 8.dp))
-    val s by vm.settings.collectAsStateWithLifecycle()
-    SettingsCard(Modifier.padding(top = 8.dp)) {
+    SettingsGroupTitle(stringResource(R.string.control_background))
+    SettingsCard {
         val degraded = remember { vm.agentScreenDegraded }
         SettingsRow(stringResource(R.string.agent_screen_setting), stringResource(R.string.agent_screen_setting_desc) +
             (if (degraded) "\n" + stringResource(R.string.agent_screen_setting_desc_degraded) else ""), divider = false,
-            trailing = { DSwitch(s.agentScreen, vm::setAgentScreen) })
+            trailing = { DSwitch(s.agentScreen && mode.backgroundScreen, vm::setAgentScreen, enabled = mode.backgroundScreen) })
     }
+}
+
+private fun controlLabel(mode: io.github.jackwener.dsh.core.platform.ControlMode) = when (mode) {
+    io.github.jackwener.dsh.core.platform.ControlMode.Auto -> R.string.control_auto
+    io.github.jackwener.dsh.core.platform.ControlMode.Shizuku -> R.string.control_shizuku
+    io.github.jackwener.dsh.core.platform.ControlMode.Adb -> R.string.control_adb
+    io.github.jackwener.dsh.core.platform.ControlMode.Accessibility -> R.string.control_accessibility
+}
+
+private fun controlHint(mode: io.github.jackwener.dsh.core.platform.ControlMode) = when (mode) {
+    io.github.jackwener.dsh.core.platform.ControlMode.Auto -> R.string.control_auto_desc
+    io.github.jackwener.dsh.core.platform.ControlMode.Shizuku -> R.string.control_shizuku_desc
+    io.github.jackwener.dsh.core.platform.ControlMode.Adb -> R.string.control_adb_desc
+    io.github.jackwener.dsh.core.platform.ControlMode.Accessibility -> R.string.control_accessibility_desc
 }
 
 @Composable

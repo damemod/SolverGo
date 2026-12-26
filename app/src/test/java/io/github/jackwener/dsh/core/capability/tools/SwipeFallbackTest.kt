@@ -12,10 +12,10 @@ import org.junit.Test
 
 /** D-2: the shell fallback for swipe/scroll must match the accessibility geometry and cannot silently drift. */
 class SwipeFallbackTest {
-    @Test fun `input swipe command carries display and all coordinates`() {
+    @Test fun `input swipe argv carries display and all coordinates`() {
         assertEquals(
-            "input -d 3 swipe 10 20 30 40 500",
-            SwipeFallback.command(3, 10, 20, 30, 40, 500)
+            listOf("input", "-d", "3", "swipe", "10", "20", "30", "40", "500"),
+            SwipeFallback.argv(3, 10, 20, 30, 40, 500)
         )
     }
 

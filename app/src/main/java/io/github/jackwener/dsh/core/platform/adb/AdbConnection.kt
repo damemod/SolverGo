@@ -213,6 +213,73 @@ class AdbConnection private constructor(private var socket: Socket, private val 
         }
     }
 
+    /** Binary stdout for fixed commands such as `screencap -p`; stderr is kept separately (bounded). */
+    class ExecBytes(val code: Int, val data: ByteArray, val error: String)
+
+    /**
+     * Same shell/v2 stream as [exec] but stdout is kept as bytes (no UTF-8 decoding). Used only by
+     * fixed, app-selected commands (the screenshot); the caller still owns the command string.
+     */
+    fun execBytes(command: String, timeoutMs: Long, maxBytes: Int = 16 * 1024 * 1024): ExecBytes {
+        if (closed) throw AdbClosedException()
+        val v2 = SHELL_V2 in features
+        val local = nextId.getAndIncrement()
+        val queue = LinkedBlockingQueue<AdbMessage>()
+        streams[local] = queue
+        var remote = 0
+        var peerClosed = false
+        try {
+            if (closed) throw AdbClosedException()
+            send(AdbMessage(AdbMessage.OPEN, local, 0, ((if (v2) "shell,v2,raw:" else "shell:") + command + "\u0000").toByteArray()))
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+            fun next(): AdbMessage? {
+                val left = deadline - System.nanoTime()
+                if (left <= 0) return null
+                val m = queue.poll(left, TimeUnit.NANOSECONDS) ?: return null
+                if (m === LOST) throw IOException("adb connection lost")
+                return m
+            }
+            val out = java.io.ByteArrayOutputStream()
+            val err = java.io.ByteArrayOutputStream()
+            fun append(to: java.io.ByteArrayOutputStream, b: ByteArray, cap: Int) {
+                if (to.size() < cap) to.write(b, 0, minOf(b.size, cap - to.size()))
+            }
+            fun result(code: Int) = ExecBytes(code, out.toByteArray(), err.toString(Charsets.UTF_8.name()).take(2_000))
+            val first = next() ?: return result(TIMED_OUT)
+            if (first.command == AdbMessage.CLSE) {
+                peerClosed = true
+                throw IOException("adbd refused the shell service")
+            }
+            remote = first.arg0
+            if (v2) send(AdbMessage(AdbMessage.WRTE, local, remote, ShellPacket.encode(ShellPacket.CLOSE_STDIN, AdbMessage.EMPTY)))
+            val decoder = ShellPacket.Decoder()
+            var exit: Int? = null
+            while (true) {
+                val m = next() ?: return result(TIMED_OUT)
+                when (m.command) {
+                    AdbMessage.WRTE -> {
+                        send(AdbMessage(AdbMessage.OKAY, local, remote))
+                        if (!v2) append(out, m.data, maxBytes)
+                        else decoder.feed(m.data) { id, data ->
+                            when (id) {
+                                ShellPacket.STDOUT -> append(out, data, maxBytes)
+                                ShellPacket.STDERR -> append(err, data, 8_000)
+                                ShellPacket.EXIT -> exit = if (data.isNotEmpty()) data[0].toInt() and 0xff else 0
+                            }
+                        }
+                    }
+                    AdbMessage.CLSE -> {
+                        peerClosed = true
+                        return result(exit ?: if (v2) -1 else 0)
+                    }
+                }
+            }
+        } finally {
+            streams.remove(local)
+            if (remote != 0 && !peerClosed && !closed) runCatching { send(AdbMessage(AdbMessage.CLSE, local, remote)) }
+        }
+    }
+
     private fun shutdown(error: Throwable?) {
         val first = synchronized(this) { val was = closed; closed = true; !was }
         runCatching { socket.close() }

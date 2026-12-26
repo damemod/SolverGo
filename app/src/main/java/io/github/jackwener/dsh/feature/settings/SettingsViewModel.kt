@@ -208,6 +208,7 @@ class SettingsViewModel @Inject constructor(
     fun setTitleEffort(effort: String?) = viewModelScope.launch { repo.setTitleEffort(effort) }
     fun setEngineKeepAlive(on: Boolean) = viewModelScope.launch { engine.setKeepAlive(on) }
     fun setAgentScreen(on: Boolean) { viewModelScope.launch { repo.setAgentScreen(on) } }
+    fun setControlMode(mode: io.github.jackwener.dsh.core.platform.ControlMode) = viewModelScope.launch { repo.setControlMode(mode) }
     /** Only the degraded (untrusted) agent screen works on this phone (#60); the setting says what that means. */
     val agentScreenDegraded: Boolean get() = agentScreen.degradedReason != null
     fun restartEngine() = viewModelScope.launch { sessions.restartEngine() }

@@ -83,8 +83,17 @@ class UntrustedRawStore(
         fun envelope(tool: String, structured: String, handle: String, chars: Int): String =
             "<untrusted source=\"$tool\">\n$structured\n[raw_ref id=\"$handle\" chars=\"$chars\"/>\n</untrusted>"
 
-        /** Degraded envelope when Q-LLM failed: raw expanded, explicitly marked, still untrusted. */
-        fun degraded(tool: String, raw: String, reason: String): String =
-            "<untrusted source=\"$tool\" quarantine_degraded=\"$reason\">\n$raw\n</untrusted>"
+        /**
+         * Degraded envelope when Q-LLM failed: the raw text is NOT expanded into the privileged
+         * model's context. It stays behind the same session-scoped handle, so a read still works
+         * via read_untrusted but a safety-filter outage cannot auto-expand unfiltered content.
+         */
+        fun degraded(tool: String, handle: String, chars: Int, reason: String): String = buildString {
+            append("<untrusted source=\"").append(tool).append("\" quarantine_degraded=\"").append(reason).append("\">\n")
+            append("Q-LLM unavailable; the raw text was not expanded.\n")
+            if (handle.isNotEmpty()) append("[raw_ref id=\"").append(handle).append("\" chars=\"").append(chars).append("\"/]\n")
+            else append("(the raw text exceeded the handle limit and is unavailable)\n")
+            append("</untrusted>")
+        }
     }
 }

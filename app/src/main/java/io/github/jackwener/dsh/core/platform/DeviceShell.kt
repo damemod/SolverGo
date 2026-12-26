@@ -1,5 +1,6 @@
 package io.github.jackwener.dsh.core.platform
 
+import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.platform.adb.LocalAdb
 import io.github.jackwener.dsh.core.platform.adb.LocalAdbState
 import kotlinx.coroutines.flow.Flow
@@ -14,17 +15,30 @@ import javax.inject.Singleton
  * [ShizukuShell]. A phone with Shizuku behaves exactly as before.
  */
 @Singleton
-class DeviceShell @Inject constructor(val shizuku: ShizukuShell, val adb: LocalAdb) {
+class DeviceShell @Inject constructor(val shizuku: ShizukuShell, val adb: LocalAdb, private val settings: SettingsRepository) {
     val access: ShellAccess get() = shizuku.access
 
     /** Ready on either channel (no connection attempt; for waiting on the user). */
-    val readyFlow: Flow<Boolean> = combine(access.state, adb.state) { s, a -> s.ready || a.ready }
+    val readyFlow: Flow<Boolean> = combine(access.state, adb.state, settings.settings) { s, a, st ->
+        when (st.controlMode) {
+            ControlMode.Shizuku -> s.ready
+            ControlMode.Adb -> a.ready
+            ControlMode.Auto, ControlMode.Accessibility -> s.ready || a.ready
+        }
+    }
 
     /** The channel that can run a command now ("Shizuku" / "ADB"), connecting the ADB one on demand; null when neither can. */
-    suspend fun channel(): String? = when {
-        shizuku.available -> "Shizuku"
-        adb.ensureConnected() -> "ADB"
-        else -> null
+    suspend fun channel(): String? {
+        val mode = settings.current().controlMode
+        return when (mode) {
+            ControlMode.Shizuku -> if (shizuku.available) "Shizuku" else null
+            ControlMode.Adb -> if (adb.ensureConnected()) "ADB" else null
+            ControlMode.Auto, ControlMode.Accessibility -> when {
+                shizuku.available -> "Shizuku"
+                adb.ensureConnected() -> "ADB"
+                else -> null
+            }
+        }
     }
 
     suspend fun available(): Boolean = channel() != null
@@ -54,6 +68,7 @@ class DeviceShell @Inject constructor(val shizuku: ShizukuShell, val adb: LocalA
     /** Default-display screenshot through Shizuku's uid-2000 service; null when unavailable. */
     suspend fun captureMain(maxWidth: Int): ByteArray? = when (channel()) {
         "Shizuku" -> shizuku.captureMain(maxWidth)
+        "ADB" -> adb.captureMain(maxWidth)
         else -> null
     }
 
@@ -61,6 +76,10 @@ class DeviceShell @Inject constructor(val shizuku: ShizukuShell, val adb: LocalA
     fun reason(): String {
         val a = adb.state.value
         val s = access.state.value.reason
-        return if (a == LocalAdbState.NotPaired || a == LocalAdbState.Unsupported) s else "$s, and ${a.reason}"
+        return when (settings.currentCached()?.controlMode) {
+            ControlMode.Shizuku -> s
+            ControlMode.Adb -> a.reason
+            else -> if (a == LocalAdbState.NotPaired || a == LocalAdbState.Unsupported) s else "$s, and ${a.reason}"
+        }
     }
 }

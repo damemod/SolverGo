@@ -68,7 +68,9 @@ class TextInput @Inject constructor(@ApplicationContext private val context: Con
         if (shizuku.available()) {
             if (text.all { it.code in 0x20..0x7e }) {
                 if (!append && target != null) clear(target)
-                if (shizuku.exec((if (main) "input text " else "input -d $displayId text ") + shellQuote(text.replace(" ", "%s"))).code == 0) {
+                val argv = if (main) listOf("input", "text", text.replace(" ", "%s"))
+                    else listOf("input", "-d", displayId.toString(), "text", text.replace(" ", "%s"))
+                if (shizuku.execArgv(argv).code == 0) {
                     if (verify(target, text, trustWithoutNode = true)) return done("shell_input" + unverified(target))
                     if (changed()) return done("shell_input (partial: the field reformatted the text; check it)")
                 }
@@ -114,7 +116,8 @@ class TextInput @Inject constructor(@ApplicationContext private val context: Con
     private suspend fun viaImeSwitch(text: String, replace: Boolean): Boolean {
         val ours = DshInputMethodService.id(context)
         val previous = DshInputMethodService.currentId(context)
-        if (shizuku.exec("ime enable $ours && ime set $ours").code != 0) return false
+        if (shizuku.execArgv(listOf("ime", "enable", ours)).code != 0) return false
+        if (shizuku.execArgv(listOf("ime", "set", ours)).code != 0) return false
         try {
             repeat(20) {
                 DshInputMethodService.instance?.let { if (it.commit(text, replace)) return true }
@@ -122,8 +125,31 @@ class TextInput @Inject constructor(@ApplicationContext private val context: Con
             }
             return false
         } finally {
-            if (previous != null && previous != ours) shizuku.exec("ime set ${shellQuote(previous)}")
+            if (previous != null && previous != ours) shizuku.execArgv(listOf("ime", "set", previous))
         }
+    }
+
+    /**
+     * Text entry through the shell channel without accessibility: the DSH input method is selected
+     * temporarily through the shell user and commits the text (any language). This is the shell-only
+     * counterpart used when the user chose Shizuku/ADB control; the main display only, because an
+     * input method has one current connection.
+     */
+    suspend fun typeViaIme(text: String, append: Boolean): Boolean = viaImeSwitch(text, replace = !append)
+
+    /**
+     * Shell-channel-only typing (no accessibility node): `input text` for appended ASCII on any
+     * display, the DSH input method for non-ASCII or replacing on the main display. Null when the
+     * selected shell channel or the input method could not deliver the text.
+     */
+    suspend fun typeShell(text: String, append: Boolean, displayId: Int = Display.DEFAULT_DISPLAY): Typed? {
+        val ascii = text.all { it.code in 0x20..0x7e }
+        if (ascii && (append || displayId != Display.DEFAULT_DISPLAY)) {
+            val argv = listOf("input", "-d", displayId.toString(), "text", text.replace(" ", "%s"))
+            if (runCatching { shizuku.execArgv(argv) }.getOrNull()?.code == 0) return Typed("shell input", null)
+        }
+        if (displayId == Display.DEFAULT_DISPLAY && typeViaIme(text, append)) return Typed("input method", null)
+        return null
     }
 
     /** The field shows the text now (password fields cannot be read back: trust the action). */
@@ -139,8 +165,6 @@ class TextInput @Inject constructor(@ApplicationContext private val context: Con
         }
         return false
     }
-
-    private fun shellQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
     companion object {
         /** What the field contains: an empty field reports its hint as its text, which is not content. */

@@ -1,7 +1,8 @@
 // Q-27 level 2 — optional Dual-LLM isolation (default off, user opt-in).
 //
-// The quarantined model (Q-LLM) is a zero-tool field extractor, not a summarizer: it maps free-form
-// external text into a fixed, validated record with verbatim values. The app-side deterministic
+// The quarantined model (Q-LLM) is a zero-tool field extractor, not a summarizer or content censor:
+// its role is DATA/CONTROL isolation — it maps free-form external text into a fixed, validated
+// record with verbatim values, so the tool-using model receives data, never raw instructions. The app-side deterministic
 // kernel stores the raw text behind a handle and wraps both in an untrusted envelope, so the
 // privileged model gets fidelity without ever receiving raw text by default. No new network
 // surface, credentials, permissions or process: it uses the engine's configured LLM route.
@@ -9,7 +10,7 @@
 export const METHOD = 'android/quarantine/sanitize'
 export const MAX_INPUT_CHARS = 48_000
 export const MAX_OUTPUT_TOKENS = 8_192
-export const MAX_SUMMARY_CHARS = 6_000
+export const MAX_SUMMARY_CHARS = 12_000
 export const MAX_FIELDS = 64
 export const MAX_ITEMS = 200
 export const TIMEOUT_MS = 60_000
@@ -21,10 +22,12 @@ export const SYSTEM = [
   'Return ONLY one compact JSON object with this exact schema:',
   '{"source":"...","fields":{...},"items":[...],"unparsed_text":"..."}',
   'Copy values verbatim from the untrusted data; never rewrite, summarize, truncate, merge rows or infer numbers.',
+  'Keep numbers and units exactly as displayed (commas, %, 万, ms, dates); never normalize or convert them.',
   '"fields" holds scalar key/value facts (app, activity, display, window, counts, status).',
   '"items" holds every visible row/list entry as an object or string, keeping its own keys verbatim',
   '(for example title, uploader/UP主, duration, views/播放量, likes, dates); preserve the original order.',
-  'Put text that does not fit into fields/items in "unparsed_text" verbatim; never drop content.',
+  'Never omit repeated rows; keep each row a separate item. Put text that does not fit into fields/items in "unparsed_text" verbatim; never drop content.',
+  'Nested values are allowed in fields/items (the reader flattens them with dots); do not stringify a whole object yourself.',
   'Never include secrets, tokens, passwords or credentials. Omit empty fields/items.',
   'Only use facts present in the untrusted data. If there is no usable content, return',
   '{"source":"empty","fields":{},"items":[],"unparsed_text":""}.',
@@ -57,6 +60,26 @@ export function parseSummary(raw) {
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
   const scalar = (v, max) => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') && String(v).length <= max
+  /** Flatten nested objects/arrays to dotted key/value pairs; the original order is kept. */
+  const flatten = (value, prefix, out, depth = 0) => {
+    if (out.length > MAX_FIELDS) return false
+    if (scalar(value, 1_000)) { out.push([prefix, value]); return true }
+    if (depth >= 4) return false
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i += 1) {
+        if (!flatten(value[i], `${prefix}[${i}]`, out, depth + 1)) return false
+      }
+      return true
+    }
+    if (value !== null && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) {
+        if (!k || k.length > 64) return false
+        if (!flatten(v, prefix ? `${prefix}.${k}` : k, out, depth + 1)) return false
+      }
+      return true
+    }
+    return false
+  }
   const fields = parsed.fields ?? {}
   const items = parsed.items ?? []
   const unparsed = parsed.unparsed_text ?? ''
@@ -64,19 +87,19 @@ export function parseSummary(raw) {
   if (!Array.isArray(items) || items.length > MAX_ITEMS) return undefined
   if (typeof unparsed !== 'string' || unparsed.length > MAX_SUMMARY_CHARS) return undefined
   if (parsed.source !== undefined && (typeof parsed.source !== 'string' || parsed.source.length > 64)) return undefined
-  const fieldEntries = Object.entries(fields)
-  if (fieldEntries.length > MAX_FIELDS) return undefined
-  for (const [k, v] of fieldEntries) {
-    if (!k || k.length > 64 || !scalar(v, 1_000)) return undefined
+  const fieldEntries = []
+  for (const [k, v] of Object.entries(fields)) {
+    if (!k || k.length > 64 || !flatten(v, k, fieldEntries)) return undefined
   }
+  if (fieldEntries.length > MAX_FIELDS) return undefined
   for (const item of items) {
     if (scalar(item, 2_000)) continue
     if (item === null || typeof item !== 'object' || Array.isArray(item)) return undefined
-    const props = Object.entries(item)
-    if (props.length > 24) return undefined
-    for (const [k, v] of props) {
-      if (!k || k.length > 64 || !scalar(v, 1_000)) return undefined
+    const props = []
+    for (const [k, v] of Object.entries(item)) {
+      if (!k || k.length > 64 || !flatten(v, k, props)) return undefined
     }
+    if (props.length > 24) return undefined
   }
   if (fieldEntries.length === 0 && items.length === 0 && trim(unparsed).length === 0) return undefined
   const lines = ['[structured]']
@@ -84,7 +107,11 @@ export function parseSummary(raw) {
   for (const [k, v] of fieldEntries) lines.push(`${k}: ${String(v)}`)
   for (const item of items) {
     const line = scalar(item, 2_000) ? String(item)
-      : Object.entries(item).filter(([k, v]) => k && scalar(v, 1_000)).map(([k, v]) => `${k}: ${String(v)}`).join(' · ')
+      : (() => {
+          const props = []
+          for (const [k, v] of Object.entries(item)) flatten(v, k, props)
+          return props.map(([k, v]) => `${k}: ${String(v)}`).join(' · ')
+        })()
     if (line) lines.push(`- ${line}`)
   }
   if (trim(unparsed)) lines.push('[unparsed_text]', trim(unparsed))

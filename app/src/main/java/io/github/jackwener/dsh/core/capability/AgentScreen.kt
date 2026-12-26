@@ -10,6 +10,7 @@ import android.view.Display
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.platform.DisplayTiers
+import io.github.jackwener.dsh.core.platform.ControlMode
 import io.github.jackwener.dsh.core.platform.ShizukuShell
 import io.github.jackwener.dsh.service.DshAccessibilityService
 import kotlinx.coroutines.CoroutineScope
@@ -130,6 +131,11 @@ class AgentScreen @Inject constructor(
     /** Why this call cannot use an agent screen (model-facing), or null when it can. */
     suspend fun unavailableReason(): String? = when {
         Build.VERSION.SDK_INT < 30 -> "the agent screen needs Android 11 or newer"
+        !settings.current().controlMode.backgroundScreen -> when (settings.current().controlMode) {
+            ControlMode.Adb -> "the ADB control channel is selected; the agent screen needs Shizuku"
+            ControlMode.Accessibility -> "the accessibility control channel is selected; the agent screen needs Shizuku"
+            else -> "the agent screen is unavailable in the selected control mode"
+        }
         !settings.current().agentScreen -> "the user turned off \"operate apps on the agent screen\" in DSH settings"
         !shizuku.available -> shizuku.access.state.value.reason
         else -> null
@@ -150,6 +156,17 @@ class AgentScreen @Inject constructor(
      */
     suspend fun target(sessionId: String, screen: String?, create: Boolean = false): ScreenTarget {
         if (screen == "main") return ScreenTarget(Display.DEFAULT_DISPLAY, false)
+        // Explicit ADB / accessibility channels must not depend on Shizuku: the background screen
+        // needs Shizuku's display binder, so those modes work on the user's screen only.
+        if (!settings.current().controlMode.backgroundScreen) {
+            if (current(sessionId) != null) release(sessionId)
+            val why = when (settings.current().controlMode) {
+                ControlMode.Adb -> "the ADB control channel is selected; the agent screen needs Shizuku"
+                ControlMode.Accessibility -> "the accessibility control channel is selected; the agent screen needs Shizuku"
+                else -> "the agent screen is unavailable in the selected control mode"
+            }
+            return ScreenTarget(Display.DEFAULT_DISPLAY, false, "Working on the user's own screen ($why).")
+        }
         // Turning the setting off also ends the agent screens that are open.
         if (current(sessionId) != null && !settings.current().agentScreen) release(sessionId)
         current(sessionId)?.let { touch(sessionId); return awake(sessionId, it) }

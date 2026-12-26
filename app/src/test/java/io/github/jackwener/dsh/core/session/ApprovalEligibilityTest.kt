@@ -69,4 +69,33 @@ class ApprovalEligibilityTest {
             ApprovalEligibility.canDelegate("file_write", args, io.github.jackwener.dsh.core.model.Risk.write,
                 finalitySink = false, unrestricted = false, untrusted = false, semanticOk = true, preflightVerifiable = true))
     }
+
+    @Test fun `adb_op session grants require canonical valid args`() {
+        val good = """{"op":"GETPROP","args":{"name":"ro.build.version.release"}}"""
+        assertTrue(ApprovalEligibility.canDelegate("adb_op", good,
+            io.github.jackwener.dsh.core.model.Risk.read, finalitySink = true, unrestricted = false, untrusted = false,
+            semanticOk = true, preflightVerifiable = true))
+        val flat = """{"op":"GETPROP","name":"ro.build.version.release"}"""
+        assertFalse("a flat call has no approval-unit scope and must not get a persistent grant",
+            ApprovalEligibility.canDelegate("adb_op", flat,
+                io.github.jackwener.dsh.core.model.Risk.read, finalitySink = true, unrestricted = false, untrusted = false,
+                semanticOk = true, preflightVerifiable = true))
+        val invalid = """{"op":"SETTINGS_GET","args":{}}"""
+        assertFalse("an invalid nested call must not buy a grant before failing",
+            ApprovalEligibility.canDelegate("adb_op", invalid,
+                io.github.jackwener.dsh.core.model.Risk.read, finalitySink = true, unrestricted = false, untrusted = false,
+                semanticOk = true, preflightVerifiable = true))
+    }
+
+    @Test fun `structured screen adb_op ops follow the screen once and risk rules`() {
+        assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"INPUT_TAP","args":{"x":"120","y":"340"}}"""))
+        assertTrue(ApprovalEligibility.requiresOnce("adb_op", """{"op":"INPUT_SWIPE","args":{"x1":"1","y1":"2","x2":"3","y2":"4"}}"""))
+        assertFalse(ApprovalEligibility.requiresOnce("adb_op", """{"op":"UI_DUMP","args":{}}"""))
+        assertFalse(ApprovalEligibility.requiresOnce("adb_op", """{"op":"SCREENCAP","args":{}}"""))
+        val base = io.github.jackwener.dsh.core.model.Risk.write
+        assertEquals(io.github.jackwener.dsh.core.model.Risk.read,
+            ApprovalEligibility.effectiveRisk("adb_op", """{"op":"UI_DUMP","args":{}}""", base))
+        assertEquals(base,
+            ApprovalEligibility.effectiveRisk("adb_op", """{"op":"INPUT_TAP","args":{"x":"1","y":"2"}}""", base))
+    }
 }

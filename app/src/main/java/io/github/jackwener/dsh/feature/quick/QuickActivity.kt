@@ -187,7 +187,12 @@ class QuickActivity : ComponentActivity() {
 
     private fun captureContext(i: Intent) {
         // A double tap on the floating ball captured the screen itself, before the ball was shown again.
-        if (!i.getBooleanExtra(EXTRA_FROM_ASSIST, false) && !i.getBooleanExtra(EXTRA_SCREEN, false) && i.action != ACTION_RUN_TASK) {
+        if (i.getBooleanExtra(EXTRA_FROM_ASSIST, false)) {
+            // Default-assistant AssistStructure text: privacy (block list + redaction) applies before it
+            // can enter the composer or a conversation.
+            val s = settingsRepo.currentCached() ?: kotlinx.coroutines.runBlocking { settingsRepo.current() }
+            ScreenContext.applyPrivacy(s.screenBlocked, s.screenRedactionPatterns, s.screenRedactionByApp)
+        } else if (!i.getBooleanExtra(EXTRA_SCREEN, false) && i.action != ACTION_RUN_TASK) {
             val s = settingsRepo.currentCached() ?: kotlinx.coroutines.runBlocking { settingsRepo.current() }
             ScreenContext.captureFromAccessibility(s.screenBlocked, s.screenRedactionPatterns, s.screenRedactionByApp)
         }

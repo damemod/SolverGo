@@ -17,8 +17,11 @@ import android.os.Environment
 import android.os.StatFs
 import android.provider.AlarmClock
 import android.provider.Settings
+import android.util.Base64
+import android.view.Display
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.capability.ActivityLauncher
+import io.github.jackwener.dsh.core.capability.ActionOutcome
 import io.github.jackwener.dsh.core.capability.Card
 import io.github.jackwener.dsh.core.capability.CardAction
 import io.github.jackwener.dsh.core.capability.CommandCatalog
@@ -26,6 +29,7 @@ import io.github.jackwener.dsh.core.capability.UndoLedger
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.capability.AlarmCheck
 import io.github.jackwener.dsh.core.capability.CallContext
+import io.github.jackwener.dsh.core.capability.Frame
 import io.github.jackwener.dsh.core.capability.InvalidArgsException
 import io.github.jackwener.dsh.core.capability.PermissionMissingException
 import io.github.jackwener.dsh.core.capability.ReadQuery
@@ -41,12 +45,21 @@ import io.github.jackwener.dsh.core.model.Risk
 import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.core.capability.ShellGate
 import io.github.jackwener.dsh.core.capability.ShellUse
+import io.github.jackwener.dsh.core.capability.ScreenFocus
+import io.github.jackwener.dsh.core.capability.ScreenOcr
+import io.github.jackwener.dsh.core.capability.ScreenPrivacy
+import io.github.jackwener.dsh.core.capability.ScreenAccess
+import io.github.jackwener.dsh.core.capability.ScreenTarget
+import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.platform.AppVisibility
+import io.github.jackwener.dsh.core.platform.ControlMode
 import io.github.jackwener.dsh.core.platform.Locator
 import io.github.jackwener.dsh.core.platform.ShellUnavailableException
 import io.github.jackwener.dsh.core.platform.Termux
 import io.github.jackwener.dsh.core.platform.TermuxBridge
 import io.github.jackwener.dsh.core.platform.TermuxException
+import io.github.jackwener.dsh.service.ScreenSnapshot
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -62,6 +75,9 @@ class SystemTools @Inject constructor(
     private val launcher: ActivityLauncher,
     private val termux: TermuxBridge,
     private val undo: UndoLedger,
+    private val ocr: ScreenOcr,
+    private val screenAccess: ScreenAccess,
+    private val settingsRepo: SettingsRepository,
 ) : ToolSet {
     /** Shell-user commands: Shizuku, else DSH's own wireless-debugging ADB channel (#71). */
     private val deviceShell get() = gate.shell
@@ -130,6 +146,106 @@ class SystemTools @Inject constructor(
         change(call, tool, label, onOff(!on), onOff(on), on.toString(), { state()?.toString() }, {
             val r = run(cmd(!on)); if (r.code != 0) error(r.output.ifBlank { "exit ${r.code}" })
         })
+
+    /** One hierarchy rendered with the same element model as screen_read (ids are fresh, not stable). */
+    private fun dumpFrame(s: ScreenSnapshot): Frame =
+        Frame(0, s.packageName, s.elements, s.elements.indices.map { "e${it + 1}" })
+
+    private fun dumpText(s: ScreenSnapshot, max: Int = 6000): String {
+        val f = dumpFrame(s)
+        val text = "App: ${s.packageName}\n" + f.render()
+        return if (text.length <= max) text else text.take(max) + "\n…(truncated; call adb_op UI_DUMP for the full hierarchy)"
+    }
+
+    /**
+     * Structured screen operations (UI_DUMP / INPUT_TAP / INPUT_SWIPE / INPUT_KEY / SCREENCAP).
+     * They share screen_*'s channel selection, self-panel guard, ScreenPrivacy, approval binding and
+     * readback instead of becoming a second unguarded screen path. Main display only: the background
+     * screen needs the session's Shizuku display and its screen_* tools.
+     */
+    private suspend fun runScreenOp(op: CommandCatalog.Op, argv: List<String>, params: JsonObject, timeoutS: Int): ToolResult {
+        val st = settingsRepo.current()
+        if (st.controlMode == ControlMode.Accessibility) return ToolResult.error("channel_unavailable",
+            "The accessibility control channel is selected; use screen_* for screen work instead of adb_op ${op.name}. Nothing was done.")
+        screenAccess.channelError()?.let { return ToolResult.error("channel_unavailable", it) }
+        if (op != CommandCatalog.Op.UI_DUMP && op != CommandCatalog.Op.SCREENCAP && !deviceShell.available())
+            return ToolResult.error("channel_unavailable",
+                "No shell channel is ready for adb_op ${op.name} (${deviceShell.reason()}). Set up Shizuku/ADB or switch the control channel; nothing was done.")
+        screenAccess.hideSelf()
+        val fg = screenAccess.foreground(Display.DEFAULT_DISPLAY)
+        if (ScreenFocus.check(fg, null, context.packageName) == ScreenFocus.Verdict.SELF_WINDOW)
+            return ToolResult.error("self_window",
+                "DSH's own approval or quick panel is still in front of the target app, so adb_op ${op.name} did nothing. Close it or wait a moment, then retry.")
+        if (fg != null && fg in st.screenBlocked)
+            return ToolResult.error("screen_blocked",
+                "The user's screen privacy policy blocks reading or operating '$fg'. Ask the user to handle this app themselves, or use another app.")
+        val patterns = ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, fg)
+        fun redact(result: ToolResult) = ScreenPrivacy.redactResult(result, patterns)
+
+        when (op) {
+            CommandCatalog.Op.UI_DUMP -> {
+                val out = screenAccess.structure(Display.DEFAULT_DISPLAY, fresh = true)
+                val snap = out.structure?.snap ?: return ToolResult.error("screen_unavailable",
+                    "The screen hierarchy could not be read (${out.error ?: screenAccess.lastError ?: "unknown error"}); nothing was done.")
+                return redact(ToolResult.text(dumpText(snap, 12_000)))
+            }
+            CommandCatalog.Op.SCREENCAP -> {
+                val cap = screenAccess.capture(ScreenTarget(Display.DEFAULT_DISPLAY, false))
+                val bmp = cap.bitmap ?: return ToolResult.error("channel_unavailable",
+                    "The screenshot could not be captured on the selected channel (${screenAccess.lastError ?: "no image"}); nothing was done.")
+                val interactive = context.getSystemService(android.os.PowerManager::class.java).isInteractive
+                if (android.os.Build.VERSION.SDK_INT < 34 && interactive && ScreenAccess.isBlank(bmp))
+                    return ToolResult.error("screen_protected",
+                        "The page blocks screenshots (payment/password/secure page); use screen_capture or hand_to_user instead of reading a black frame.")
+                val safe = if (patterns.isEmpty()) bmp else ocr.redact(bmp, patterns)
+                    ?: return ToolResult.error("screen_redaction_failed",
+                        "Screenshot text recognition failed, so the user's screen redaction rules could not be applied; nothing was captured.")
+                val img = Images.encode(safe)
+                val k = safe.width.toFloat() / img.width
+                val caption = (if (img.width == safe.width) "image ${img.width}x${img.height} = screen pixels"
+                    else "image ${img.width}x${img.height} = screen ${safe.width}x${safe.height} scaled ${"%.3f".format(1 / k)}. " +
+                        "screen_tap/screen_swipe take SCREEN pixels: multiply image coordinates by ${"%.3f".format(k)}.") +
+                    " (user's screen; structured adb_op SCREENCAP)"
+                return ToolResult.image(Images.MIME, Base64.encodeToString(img.bytes, Base64.NO_WRAP), caption)
+            }
+            CommandCatalog.Op.INPUT_TAP, CommandCatalog.Op.INPUT_SWIPE, CommandCatalog.Op.INPUT_TEXT, CommandCatalog.Op.INPUT_KEY -> {
+                val beforeOut = screenAccess.structure(Display.DEFAULT_DISPLAY, fresh = true)
+                val beforeDump = beforeOut.structure?.snap ?: return ToolResult.error("screen_unavailable",
+                    "The screen hierarchy could not be read before the action (${beforeOut.error ?: screenAccess.lastError ?: "unknown error"}); nothing was done.")
+                val r = deviceShell.execArgv(argv, timeoutS * 1000L)
+                if (r.code != 0) return ToolResult.error("failed",
+                    "adb_op ${op.name} failed via ${r.via} (exit ${r.code}): ${r.output.trim().take(300)}")
+                delay(400)
+                val afterOut = screenAccess.structure(Display.DEFAULT_DISPLAY, fresh = true)
+                val afterDump = afterOut.structure?.snap
+                val doneX = when (op) {
+                    CommandCatalog.Op.INPUT_TAP -> "Tapped at ${params.int("x")},${params.int("y")}"
+                    CommandCatalog.Op.INPUT_SWIPE -> "Swiped ${params.int("x1")},${params.int("y1")} → ${params.int("x2")},${params.int("y2")}"
+                    CommandCatalog.Op.INPUT_TEXT -> "Typed text"
+                    else -> "Pressed key ${params.str("key")}"
+                }
+                val effect = if (afterDump == null) {
+                    "Effect: could not be read back (${afterOut.error ?: screenAccess.lastError ?: "unknown error"}); verify before retrying."
+                } else if (dumpFrame(beforeDump).fingerprint == dumpFrame(afterDump).fingerprint) {
+                    "Effect: nothing changed on screen."
+                } else if (beforeDump.packageName != afterDump.packageName && afterDump.packageName != null) {
+                    "Effect: switched to ${agentLabel(afterDump.packageName)} (${afterDump.packageName})."
+                } else "Effect: screen changed."
+                val outcome = when {
+                    afterDump == null -> null
+                    dumpFrame(beforeDump).fingerprint == dumpFrame(afterDump).fingerprint -> ActionOutcome.NoEffect
+                    else -> ActionOutcome.Effective
+                }
+                val screenText = afterDump?.let { "\nScreen now — " + dumpText(it) }.orEmpty()
+                return redact(ToolResult.text("$doneX (structured adb_op, via ${r.via})\n$effect$screenText")
+                    .withOutcome(outcome, afterDump?.let { dumpFrame(it).fingerprint }))
+            }
+            else -> return ToolResult.error("invalid_args", "op ${op.name} is not a screen operation")
+        }
+    }
+
+    private fun agentLabel(pkg: String): String =
+        runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
 
     private companion object {
         const val SCREEN_DESC = io.github.jackwener.dsh.core.capability.SchemaBuilder.SCREEN_DESC
@@ -522,21 +638,31 @@ class SystemTools @Inject constructor(
         },
         object : Tool(AdbOp.NAME, ToolGroup.System, Risk.write, false, AdbOp.DESCRIPTION, {
                 string("op", "Structured operation from the catalog", required = true, enum = CommandCatalog.Op.entries.map { it.name })
-                obj("args", "Validated parameters for the operation", required = true)
+                obj("args", "Validated parameters for the operation (canonical; GETPROP args.name is optional, SETTINGS_GET needs args.namespace and args.key, ...)")
                 int("timeout_s", "Seconds before the command is stopped (default ${AdbShell.DEFAULT_TIMEOUT_S}, max ${AdbShell.MAX_TIMEOUT_S})")
             }, ShellUse.Required, channel = ToolChannel.SHELL) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
                 if (!call.viaEngine) return ToolResult.error("not_authorized", AdbShell.NOT_FROM_ENGINE)
-                val argv = try {
-                    CommandCatalog.build(args.reqStr("op"), args["args"] as? JsonObject ?: JsonObject(emptyMap()))
-                } catch (e: InvalidArgsException) {
-                    return ToolResult.error("invalid_args", e.message ?: "invalid op arguments")
+                val opName = args.reqStr("op")
+                val nested = args["args"] as? JsonObject
+                val flat = args.filterKeys { it != "op" && it != "args" && it != "timeout_s" }
+                if (nested != null && flat.isNotEmpty()) {
+                    return ToolResult.error("invalid_args", "Give adb_op parameters either inside args {…} or flat at the top level, not both.")
                 }
-                if (!deviceShell.available()) throw ShellUnavailableException(gate.access.state.value)
+                val params = nested ?: JsonObject(flat)
+                val argv = try {
+                    CommandCatalog.build(opName, params)
+                } catch (e: InvalidArgsException) {
+                    return ToolResult.error("invalid_args",
+                        "${e.message ?: "invalid op arguments"} (adb_op takes {\"op\": \"$opName\", \"args\": {…}}; " +
+                            "required parameters: ${CommandCatalog.op(opName)?.params?.joinToString("/").orEmpty()})")
+                }
                 val timeoutS = AdbShell.timeoutS(args.int("timeout_s"))
+                val op = CommandCatalog.op(opName)
+                if (op?.screen == true) return runScreenOp(op, argv, params, timeoutS)
+                if (!deviceShell.available()) throw ShellUnavailableException(gate.access.state.value)
                 val r = deviceShell.execArgv(argv, timeoutS * 1000L)
-                val op = CommandCatalog.op(args.reqStr("op"))
-                val filter = (args["args"] as? JsonObject)?.let { (it["filter"] as? JsonPrimitive)?.contentOrNull }
+                val filter = (params["filter"] as? JsonPrimitive)?.contentOrNull
                 val output = if (filter != null && (op == CommandCatalog.Op.DUMPSYS || op == CommandCatalog.Op.DUMPSYS_WINDOW)) {
                     val tokens = filter.split('|').filter { it.isNotEmpty() }
                     val kept = r.output.lineSequence().filter { line -> tokens.any { line.contains(it, ignoreCase = true) } }.joinToString("\n")
@@ -604,11 +730,13 @@ internal object TermuxRun {
 internal object AdbOp {
     const val NAME = "adb_op"
     val DESCRIPTION = "Preferred way to run a structured operation as the Android shell user (uid 2000): fixed argv, no free-form command string. " +
-        "Use this instead of adb_shell whenever the operation is in the catalog; read-only operations (GETPROP, DUMPSYS*, SETTINGS_GET/LIST, PM_LIST/PATH, APP_OPS_GET, WM_SIZE/DENSITY, LOGCAT_D) need no confirmation, high-impact writes still ask once. " +
+        "Canonical call: {\"op\":\"GETPROP\",\"args\":{\"name\":\"ro.build.version.release\"}}; a missing required parameter returns the expected names. " +
+        "A flat call (parameters at the top level) is accepted, but only the nested args form can receive a session grant. " +
+        "Use this instead of adb_shell whenever the operation is in the catalog; read-only operations (GETPROP, DUMPSYS*, SETTINGS_GET/LIST, PM_LIST/PATH, APP_OPS_GET, WM_SIZE/DENSITY, LOGCAT_D, UI_DUMP, SCREENCAP) need no confirmation, high-impact writes still ask once. " +
         "DUMPSYS and DUMPSYS_WINDOW accept an optional filter (literal substrings joined by |) applied to the output lines; unknown parameters are rejected. " +
-        "Screen actions (input/screencap/uiautomator) are not in the catalog; use screen_* tools. " +
+        "Screen ops UI_DUMP/INPUT_TAP/INPUT_SWIPE/INPUT_TEXT/INPUT_KEY/SCREENCAP are structured and share the screen_* focus, privacy, approval and readback guards; use them instead of adb_shell for screen work. " +
         "Use adb_shell only for commands outside the catalog (it always asks for confirmation). " +
-        "Operations: " + CommandCatalog.Op.entries.joinToString(", ") { it.name } + "."
+        "The op enum lists every operation."
 }
 
 /** `adb_shell`: a command as the shell user (= `adb shell <command>`) through Shizuku or DSH's own ADB channel, for what an app's own shell cannot do. */

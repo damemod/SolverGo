@@ -462,12 +462,13 @@ text; values are copied verbatim, never rewritten or summarized away. The engine
 effort, one empty-output retry) and returns `[structured] … [/structured]` or throws on any invalid answer.
 
 On the app side `CapabilityHub` + `UntrustedRawStore` implement the deterministic kernel. Four tiers in 设置 → 隐私与访问:
-关闭 (default), 宽松 (free-form web/file prose), 标准 (adds SMS and screen reads), 严格 (adds notifications, contacts,
-calendar, clipboard; deterministic results like `app_*`/`file_list`/`adb_op` and image-bearing results never use the
-text extractor). Content-bearing results are wrapped in `<untrusted source="…">` with the validated structured
+关闭 (default), 宽松 (free-form web/file prose), 标准 (adds SMS), 严格 (adds notifications, contacts,
+calendar, clipboard; deterministic results like `screen_*` trees (including `screen_read`/`screen_capture`), `app_*`/`file_list`/`adb_op` and image-bearing results never use the
+text extractor — a screen tree stays lossless and latency does not depend on a second model). Content-bearing results are wrapped in `<untrusted source="…">` with the validated structured
 record plus `[raw_ref id="r_…" chars="…"/]`; the original text lives in a bounded, session-scoped handle store.
 `read_untrusted {handle}` returns the original text still inside an `<untrusted>` envelope. Q-LLM failures
-(429, timeout, invalid schema) degrade to `<untrusted quarantine_degraded="…">raw</untrusted>` so reads never break;
+(429, timeout, invalid schema) degrade to `<untrusted quarantine_degraded="…">` with only `[raw_ref]` (no raw expansion;
+`read_untrusted` still fetches it on demand), so a Q-LLM outage cannot auto-expose unfiltered content;
 identical content reuses a cached structured record and skips the Q-LLM call. Action confirmations (`screen_tap`,
 etc.) and failed calls do not mark `untrustedSinceUser`, so they do not disable session grants on later approval
 cards. No new network surface, credentials or process.
@@ -631,16 +632,22 @@ A `socketpair(AF_UNIX, SOCK_STREAM)`; Node opens it with `new net.Socket({ fd })
 ### `adb_op`: structured uid-2000 operations
 
 `adb_op` is the catalog-backed counterpart to `adb_shell` (`{ op: string, args: object, timeout_s?: integer }`).
+The nested `args` form is canonical. A flat call (`{op, name: ...}`) is accepted for resilience because models
+occasionally flatten the parameters; it is never eligible for a session grant (`ApprovalEligibility.canDelegate`
+requires canonical valid args), so a malformed/ambiguous scope cannot be approved as "always allow".
 `op` is one of the `CommandCatalog.Op` names (`GETPROP`, `DUMPSYS`, `DUMPSYS_WINDOW`, `SETTINGS_GET/LIST/PUT/DELETE`,
 `PM_LIST/PATH/GRANT/REVOKE/ENABLE/DISABLE/CLEAR`, `AM_START/START_COMPONENT/FORCE_STOP`, `APP_OPS_GET/SET`,
-`WM_SIZE/DENSITY`, `LOGCAT_D`); optional parameters (`DUMPSYS.arg`, `DUMPSYS_WINDOW.arg`, `LOGCAT_D.filter`) may be
+`WM_SIZE/DENSITY`, `LOGCAT_D`, `UI_DUMP`, `SCREENCAP`, `INPUT_TAP`, `INPUT_SWIPE`, `INPUT_TEXT`, `INPUT_KEY`); optional parameters (`DUMPSYS.arg`, `DUMPSYS_WINDOW.arg`, `LOGCAT_D.filter`, `INPUT_SWIPE.duration`, `GETPROP.name`, `PM_LIST.arg`) may be
 omitted, every other parameter is required. Catalog entries carry `readOnly`/`highImpact`/`dangerous` metadata:
-read-only operations (GETPROP, DUMPSYS*, SETTINGS_GET/LIST, PM_LIST/PATH, APP_OPS_GET, WM_SIZE/DENSITY, LOGCAT_D)
+read-only operations (GETPROP, DUMPSYS*, SETTINGS_GET/LIST, PM_LIST/PATH, APP_OPS_GET, WM_SIZE/DENSITY, LOGCAT_D, UI_DUMP, SCREENCAP)
 are treated as `risk=read` at approval time and allowed in read-only mode; high-impact writes require a per-call
 decision; `PM_CLEAR` is dangerous. Every argument is checked against a
 per-parameter regex whitelist and rejected on shell metacharacters, control characters or whitespace
-(`LOGCAT_D.filter` also rejects a leading `-` to prevent option injection). `input`, `screencap` and
-`uiautomator` are deliberately absent — screen actions stay in the `screen_*` domain. High-impact ops
+(`LOGCAT_D.filter` also rejects a leading `-` to prevent option injection). Structured screen ops
+`UI_DUMP` / `INPUT_TAP` / `INPUT_SWIPE` / `INPUT_TEXT` / `INPUT_KEY` / `SCREENCAP` are main-display only and share the
+`screen_*` domain's self-panel guard, foreground/privacy gate, approval/argsDigest binding, untrusted
+marking and post-action readback; coordinate ops (`INPUT_TAP`/`INPUT_SWIPE`) are per-call `once`.
+Free-form `adb_shell` remains a high-friction channel and must not be used for screen work. High-impact ops
 (`SETTINGS_PUT/DELETE`, `PM_GRANT/REVOKE/ENABLE/DISABLE/CLEAR`, `AM_START_COMPONENT/FORCE_STOP`, `APP_OPS_SET`;
 `AM_START` is fixed `am start <package>` and follows the normal preset like `app_launch`)
 require a per-call decision via `ApprovalEligibility.requiresOnce` — no preset auto-allow, approval-unit merging or session grant.
