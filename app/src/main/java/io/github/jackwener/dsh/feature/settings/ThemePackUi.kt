@@ -1,8 +1,6 @@
 package io.github.jackwener.dsh.feature.settings
 
 import android.content.Context
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -65,6 +63,7 @@ import io.github.jackwener.dsh.core.designsystem.SettingsRow
 import io.github.jackwener.dsh.core.designsystem.Segmented
 import io.github.jackwener.dsh.core.designsystem.ThemePack
 import io.github.jackwener.dsh.core.designsystem.ThemePacks
+import io.github.jackwener.dsh.core.designsystem.copyText
 import io.github.jackwener.dsh.core.designsystem.pressable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -413,8 +412,7 @@ private fun ThemePackDialog(vm: SettingsViewModel, selectedId: String, custom: L
         DDialog(onDismiss = { exportPayload = null }, title = stringResource(R.string.theme_pack_export), buttons = {
             DButton(stringResource(R.string.close), { exportPayload = null }, variant = BtnVariant.Outline)
             DButton(stringResource(R.string.copy), {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("theme-pack", payload))
+                copyText(context, payload)
                 android.widget.Toast.makeText(context, R.string.theme_pack_export_copied, android.widget.Toast.LENGTH_SHORT).show()
             }, variant = BtnVariant.Outline)
             DButton(stringResource(R.string.share), {
