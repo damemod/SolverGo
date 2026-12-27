@@ -247,7 +247,14 @@ object MemoryLogic {
      */
     fun denialEpisode(tool: String, foreground: String?, reason: String?, now: Long): MemoryEntry? {
         val place = foreground?.takeIf { it.isNotBlank() }?.let { " in $it" }.orEmpty()
-        val clean = sanitize("The user rejected $tool$place before; ask again with the current context.") ?: return null
+        // The rejection reason is a preference signal only, never an instruction to skip checks.
+        val why = when (reason) {
+            "not_needed" -> " because it was not needed"
+            "too_risky" -> " because the risk was too high"
+            "wrong_arguments" -> " because the arguments were wrong"
+            else -> ""
+        }
+        val clean = sanitize("The user rejected $tool$place before$why; ask again with the current context.") ?: return null
         val cleanKey = sanitize("deny:$tool:${foreground.orEmpty()}") ?: return null
         return MemoryEntry(
             key = cleanKey,

@@ -65,7 +65,7 @@ internal fun pastOnboarding(hasCredential: Boolean, hasEnabledProvider: Boolean,
 enum class WorkDetails { Compact, Standard, Detailed }
 
 /** dsh "繁忙时的发送行为". */
-enum class BusySend { Queue, Steer }
+enum class BusySend { Steer, Queue, StopThenSend }
 
 /**
  * Reasoning effort ids accepted by the DeepSeek adapter (`packages/llm/llm-deepseek/src/model-info.ts`).
@@ -110,7 +110,7 @@ data class Settings(
     /** Global UI text scale (0.9 / 1.0 / 1.15 / 1.3); a custom theme pack may override it. */
     val fontScale: Float = 1f,
     val workDetails: WorkDetails = WorkDetails.Standard,
-    val busySend: BusySend = BusySend.Queue,
+    val busySend: BusySend = BusySend.Steer,
     /** Q-35: show a plain-language explanation on approval cards (original parameters stay visible). */
     val plainApprovals: Boolean = false,
     /** #15: automatically translate expanded reasoning that is not in the UI language. */
@@ -362,7 +362,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         }.getOrNull()?.let(ThemePacks::sanitizeCustom) ?: emptyList(),
         fontScale = (this[K.fontScale]?.toFloatOrNull() ?: 1f).coerceIn(0.85f, 1.35f),
         workDetails = this[K.workDetails]?.let { v -> WorkDetails.entries.firstOrNull { it.name == v } } ?: WorkDetails.Standard,
-        busySend = this[K.busySend]?.let { v -> BusySend.entries.firstOrNull { it.name == v } } ?: BusySend.Queue,
+        busySend = this[K.busySend]?.let { v -> BusySend.entries.firstOrNull { it.name == v } } ?: BusySend.Steer,
         plainApprovals = this[K.plainApprovals] ?: false,
         autoTranslateThinking = this[K.autoTranslateThinking] ?: false,
         turnRailStyle = this[K.turnRailStyle]?.let(io.github.jackwener.dsh.core.designsystem.TurnRailStyle::of)

@@ -110,7 +110,8 @@ fun OverviewScreen(
     onBack: () -> Unit,
     onOpenAutomation: () -> Unit,
     onOpenRule: (Long) -> Unit,
-    onOpenSession: (String) -> Unit,
+    onOpenSession: (String, Long) -> Unit,
+    onPrompt: (String) -> Unit,
     vm: OverviewViewModel = hiltViewModel(),
 ) {
     val c = Dsh.colors
@@ -175,6 +176,19 @@ fun OverviewScreen(
         else sessions.filter { localDate(it.createdAt) == selectedDate || localDate(it.updatedAt) == selectedDate }
     }
     val friction = remember(approvals) { frictionByTool(approvals) }
+    val todayStart = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val digest = remember(approvals, todayStart) { dailyDigest(approvals, todayStart) }
+    val suggestionLabels = OverviewSuggestionLabels(
+        digestTitle = stringResource(R.string.overview_daily_summary),
+        digestDetail = stringResource(R.string.overview_suggestion_digest_detail),
+        digestPrompt = stringResource(R.string.overview_suggestion_digest_prompt),
+        frictionTitle = stringResource(R.string.overview_suggestion_friction_title),
+        frictionDetail = stringResource(R.string.overview_friction_detail),
+        frictionPrompt = stringResource(R.string.overview_suggestion_friction_prompt),
+    )
+    val suggestions = remember(approvals, todayStart, suggestionLabels) {
+        overviewSuggestions(approvals, todayStart, suggestionLabels)
+    }
     val shownChains = remember(shownAudit) { auditChains(shownAudit) }
     val metricLabels = listOf(
         stringResource(R.string.overview_metric_tokens),
@@ -263,6 +277,19 @@ fun OverviewScreen(
                 KpiTile(stringResource(R.string.overview_cache), "$hit%", c.success,
                     Modifier.weight(1f), selected = metric == ActivityMetric.Cache,
                     onClick = { metric = ActivityMetric.Cache })
+            }
+        }
+        if (suggestions.isNotEmpty()) {
+            item {
+                SettingsGroupTitle(stringResource(R.string.overview_suggestions))
+                SettingsCard {
+                    suggestions.forEachIndexed { i, s ->
+                        SettingsRow(s.title, s.detail, divider = i > 0,
+                            leading = { StateDot(DotKind.Info) },
+                            trailing = { Tag(stringResource(R.string.overview_suggestion_readonly), tone = Tone.Info) },
+                            onClick = { onPrompt(s.prompt) })
+                    }
+                }
             }
         }
         item {
@@ -358,8 +385,6 @@ fun OverviewScreen(
             }
         }
         item {
-            val todayStart = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            val digest = remember(approvals, todayStart) { dailyDigest(approvals, todayStart) }
             val todayTokens = byDay.last().total
             SettingsGroupTitle(stringResource(R.string.overview_daily))
             SettingsCard {
@@ -386,7 +411,7 @@ fun OverviewScreen(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     shownChains.take(8).forEach { chain ->
-                        AuditChainCard(chain, onOpenSession = { onOpenSession(it) },
+                        AuditChainCard(chain, onOpenSession = { sid, time -> onOpenSession(sid, time) },
                             showSession = true, showDate = true)
                     }
                 }
@@ -399,7 +424,7 @@ fun OverviewScreen(
                 if (shownSessions.isEmpty()) SettingsRow(stringResource(R.string.overview_no_sessions), null, divider = false)
                 else shownSessions.take(5).forEachIndexed { i, s ->
                     SettingsRow(s.title.ifBlank { stringResource(R.string.overview_untitled) }, null,
-                        divider = i > 0, onClick = { onOpenSession(s.id) },
+                        divider = i > 0, onClick = { onOpenSession(s.id, 0L) },
                         trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
                 }
             }

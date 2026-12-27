@@ -133,6 +133,9 @@ class SessionStore @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> android.util.Log.e(TAG, "session task crashed", e) })
     private val states = ConcurrentHashMap<String, MutableStateFlow<SessionLive>>()
+    private val _viewing = MutableStateFlow<String?>(null)
+    /** Most recently viewed session id, for session-scoped previews and diagnostics. */
+    val viewing: StateFlow<String?> = _viewing.asStateFlow()
     /** Transient live stream preview, kept out of SessionLive so a delta never re-projects the whole log. */
     private val liveDrafts = ConcurrentHashMap<String, MutableStateFlow<LiveDraft?>>()
     private fun draftOf(sessionId: String): MutableStateFlow<LiveDraft?> = liveDrafts.computeIfAbsent(sessionId) { MutableStateFlow(null) }
@@ -350,6 +353,8 @@ class SessionStore @Inject constructor(
      */
     fun setViewing(viewer: Any, sessionId: String?) {
         if (sessionId == null) viewers.remove(viewer) else viewers[viewer] = sessionId
+        if (sessionId != null) _viewing.value = sessionId
+        else if (viewers.isEmpty()) _viewing.value = null
         if (sessionId != null) {
             runCatching { Notifications.cancelSession(context, sessionId) }
             scope.launch { dao.setUnread(sessionId, false) }
@@ -401,7 +406,8 @@ class SessionStore @Inject constructor(
      * (dsh 排队发送) unless [now] is set (插话发送) or it carries images: then it is steered into the
      * running turn ([steer]).
      */
-    suspend fun send(sessionId: String, text: String, images: List<Pair<String, String>> = emptyList(), now: Boolean = false) {
+    suspend fun send(sessionId: String, text: String, images: List<Pair<String, String>> = emptyList(), now: Boolean = false,
+                     stopFirst: Boolean = false) {
         // The session's preset is the store's (row value, or the settings default for a new id;
         // setPreset changes it): a caller's copy can belong to the previously shown session.
         val initial = flowOf(sessionId).value
@@ -409,6 +415,12 @@ class SessionStore @Inject constructor(
         if (initial.hostId == null && PluginCommand.nameOf(text)?.let { pluginCommand(it) } != null) { command(sessionId, text.trim(), images); return }
         // Re-read after pluginCommand() may have suspended (the running turn may have finished meanwhile).
         val live = flowOf(sessionId).value
+        // "立即发送": stop the running turn (keeping its StopSummary) and start this as a new turn.
+        if (stopFirst && live.running) {
+            stop(sessionId)
+            prompt(sessionId, text, images = images)
+            return
+        }
         // Stock remote dsh has no steer mode (#51): queue text instead of sending a concurrent session/prompt.
         if (live.running && (!now || live.hostId != null) && images.isEmpty()) {
             mutate(sessionId) { it.copy(queue = it.queue + QueuedMessage(UUID.randomUUID().toString(), text)) }

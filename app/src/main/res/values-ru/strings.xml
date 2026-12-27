@@ -614,6 +614,9 @@
     <string name="rule_conflict_warning">Триггер пересекается с правилом «%1$s»; оба могут сработать одновременно</string>
     <string name="set_preset_preview_title">Изменить режим разрешений?</string>
     <string name="set_preset_preview_body">По %1$d последним решениям режима: при переключении на «%2$s» будет дополнительно разрешено %3$d и заблокировано/запрошено %4$d. Это локальная симуляция, ничего не выполняется.</string>
+    <string name="set_preset_preview_all">Все сеансы</string>
+    <string name="set_preset_preview_session">Текущий сеанс</string>
+    <string name="set_preset_preview_tools">Затронутые инструменты: %1$s</string>
     <string name="overview_friction">Риск и трения</string>
     <string name="overview_friction_detail">%1$d согласований · %2$d отказов</string>
     <string name="err_hint_rate">Достигнут предел частоты; подождите пару секунд или используйте структурный инструмент</string>
@@ -638,6 +641,12 @@
     <string name="overview_selected_tool">%1$s: разбивка</string>
     <string name="overview_tool_breakdown">Разово %1$d · Сессия %2$d · Отказ %3$d · Прочее %4$d</string>
     <string name="overview_filter_current">Текущие фильтры: %1$s</string>
+    <string name="overview_suggestions">Подсказки</string>
+    <string name="overview_suggestion_readonly">Только чтение</string>
+    <string name="overview_suggestion_digest_detail">%1$d разрешено · %2$d отказано</string>
+    <string name="overview_suggestion_digest_prompt">Кратко подведите итоги использования и трения за день без изменений: %1$d разрешено, %2$d отказано; не меняйте разрешения и настройки.</string>
+    <string name="overview_suggestion_friction_title">Разбор отказов: %1$s</string>
+    <string name="overview_suggestion_friction_prompt">Без изменений разберите, почему %1$s отклонён (%2$d раз), и предложите более узкие права доступа; не меняйте разрешения и ничего не выполняйте.</string>
     <string name="perm_tighten">Ужесточить до «Спрашивать всегда»</string>
     <string name="perm_tighten_title">Ужесточить уровень разрешений по умолчанию?</string>
     <string name="perm_tighten_body">Уровень по умолчанию станет «Спрашивать всегда»: последующие чувствительные действия потребуют подтверждения. Уже выданные системные разрешения не отзываются автоматически — отключите их отдельно в настройках системы.</string>
@@ -708,6 +717,8 @@
     <string name="theme_pack_edit">Изменить тему</string>
     <string name="theme_pack_name">Название</string>
     <string name="theme_pack_accent">Акцент</string>
+    <string name="theme_pack_contrast_warn">Низкий контраст: %1$s</string>
+    <string name="theme_pack_contrast_fix">Исправить</string>
     <string name="theme_pack_invalid">Введите название и корректный цвет из 6 hex-цифр</string>
     <string name="theme_pack_colors">Свои цвета (пусто = по умолчанию)</string>
     <string name="theme_pack_rail_line">Линия навигации</string>
@@ -765,6 +776,7 @@
     <string name="set_busy_send_desc">Когда при работающем агенте приходит новое сообщение</string>
     <string name="busy_queue">В очередь</string>
     <string name="busy_steer">Вклиниться и отправить</string>
+    <string name="busy_immediate">Отправить сейчас</string>
     <string name="set_entry_points">Способы вызова</string>
     <string name="floating_ball">Плавающий шар</string>
     <string name="floating_ball_desc">Нажатие открывает панель, двойное отправляет текущий экран; долгое нажатие в простое — голос, во время задачи — остановка</string>
@@ -837,6 +849,8 @@
     <string name="privacy_global_patterns_desc">Действуют для всех приложений; правила для конкретного приложения добавляются сверху</string>
     <string name="privacy_per_app">Приватность по приложениям</string>
     <string name="privacy_per_app_desc">Доступ к экрану, уведомлениям, правила скрытия и заметки для каждого приложения</string>
+    <string name="im_connectors">Мост IM и уведомлений</string>
+    <string name="im_connectors_desc">Сводка диалогов и ответы по сообщениям; другие IM-каналы можно подключить в разделе «Коннекторы / MCP»</string>
     <string name="privacy_permissions">Разрешения приложения</string>
     <string name="privacy_allow_screen">Разрешить чтение экрана и действия</string>
     <string name="privacy_allow_screen_desc">Если выключено, чтение экрана, снимки и действия в этом приложении запрещены</string>

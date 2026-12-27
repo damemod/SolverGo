@@ -217,8 +217,9 @@ open class ConversationController(
     }
 
     /** The session's preset is the store's own; [live] can still be the previous session's right after open/newSession. */
-    fun send(text: String, images: List<Pair<String, String>> = emptyList(), now: Boolean = false) = viewModelScope.launch {
-        store.send(sessionId.value, text, images, now = now)
+    fun send(text: String, images: List<Pair<String, String>> = emptyList(), now: Boolean = false,
+             stopFirst: Boolean = false) = viewModelScope.launch {
+        store.send(sessionId.value, text, images, now = now, stopFirst = stopFirst)
     }
 
     /** The composer took [SessionLive.restoredDraft] (queued messages handed back after a stop or failure). */
@@ -401,6 +402,15 @@ class HomeViewModel @Inject constructor(
     private val _jump = MutableStateFlow<Pair<String, Long>?>(null)
     val jump: StateFlow<Pair<String, Long>?> = _jump
     fun openHit(sessionId: String, seq: Long) { open(sessionId); _jump.value = sessionId to seq }
+    /** Open a session and scroll to the turn active at [time] (audit-to-trajectory jumps); time <= 0 opens normally. */
+    fun openAt(sessionId: String, time: Long) {
+        if (time <= 0L) { open(sessionId); return }
+        viewModelScope.launch {
+            val live = store.state(sessionId).first()
+            val seq = io.github.jackwener.dsh.core.session.Projector.conversation(live.events, live.running).turnSeqAt(time)
+            if (seq != null) openHit(sessionId, seq) else open(sessionId)
+        }
+    }
     fun consumeJump(sessionId: String) { if (_jump.value?.first == sessionId) _jump.value = null }
 
     /** Text to drop into the composer (e.g. "新建" on the automation screen). */

@@ -51,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.jackwener.dsh.R
+import io.github.jackwener.dsh.core.data.BusySend
 import io.github.jackwener.dsh.core.data.Effort
 import io.github.jackwener.dsh.core.provider.DEEPSEEK_MODELS
 import io.github.jackwener.dsh.core.provider.EngineCatalog
@@ -93,6 +95,7 @@ import io.github.jackwener.dsh.core.designsystem.Chevron
 import io.github.jackwener.dsh.core.designsystem.DIcon
 import io.github.jackwener.dsh.core.designsystem.DInput
 import io.github.jackwener.dsh.core.designsystem.DMenu
+import io.github.jackwener.dsh.core.designsystem.MenuItem
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.Fmt
@@ -305,6 +308,9 @@ fun Composer(
     contextTokens: Long,
     onSend: () -> Unit,
     onStop: () -> Unit,
+    /** Selected send行为 while a turn runs; long-pressing Send offers the other two. */
+    busySend: BusySend = BusySend.Steer,
+    onSendWith: (BusySend) -> Unit = {},
     modifier: Modifier = Modifier,
     hero: Boolean = false,
     actions: ComposerActions = ComposerActions(),
@@ -356,6 +362,7 @@ fun Composer(
     // A plugin's catalog changes from day to day: the list is the engine's, fetched again each time it opens.
     androidx.compose.runtime.LaunchedEffect(modelOpen) { if (modelOpen) onRefreshModels() }
     var modeOpen by remember { mutableStateOf(false) }
+    var sendModesOpen by remember { mutableStateOf(false) }
     var confirmFull by remember { mutableStateOf(false) }
     var confirmFullCapability by remember { mutableStateOf(false) }
     val settled = rememberSettled()
@@ -687,7 +694,12 @@ fun Composer(
             SendButton(running, state.isEmpty && !canSendEmpty, {
                 if (state.pending > 0) android.widget.Toast.makeText(context, R.string.attachments_loading, android.widget.Toast.LENGTH_SHORT).show()
                 else onSend()
-            }, onStop)
+            }, onStop, onLongSend = if (running && (!state.isEmpty || canSendEmpty)) { { sendModesOpen = true } } else null)
+            if (sendModesOpen) DMenu(sendModesOpen, { sendModesOpen = false }, offset = DpOffset((-176).dp, (-4).dp)) {
+                BusySend.entries.filter { it != busySend }.forEach { mode ->
+                    MenuItem(stringResource(mode.label()), onClick = { sendModesOpen = false; onSendWith(mode) })
+                }
+            }
         }
         }
     }
@@ -761,15 +773,21 @@ private fun PlusTile(@DrawableRes icon: Int, label: String, modifier: Modifier =
 }
 
 /** 34 dp blue circle: up arrow to send, rounded square to stop (dsh Send/Stop). */
+private fun BusySend.label() = when (this) {
+    BusySend.Steer -> R.string.busy_steer
+    BusySend.Queue -> R.string.busy_queue
+    BusySend.StopThenSend -> R.string.busy_immediate
+}
+
 @Composable
-fun SendButton(running: Boolean, empty: Boolean, onSend: () -> Unit, onStop: () -> Unit) {
+fun SendButton(running: Boolean, empty: Boolean, onSend: () -> Unit, onStop: () -> Unit, onLongSend: (() -> Unit)? = null) {
     val c = Dsh.colors
     val stop = running && empty
     val enabled = stop || !empty
     val label = stringResource(if (stop) R.string.stop_generating else R.string.send_message)
     val fg = io.github.jackwener.dsh.core.designsystem.ThemePacks.onAccent(c.info)
     Box(Modifier.size(36.dp).alpha(if (enabled) 1f else 0.4f).glow(CircleShape, c.glow).clip(CircleShape).background(c.glow)
-        .pressable({ if (stop) onStop() else if (!empty) onSend() }, CircleShape, enabled)
+        .pressable({ if (stop) onStop() else if (!empty) onSend() }, CircleShape, enabled, onLongClick = onLongSend)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(16.dp)) {
             if (stop) {

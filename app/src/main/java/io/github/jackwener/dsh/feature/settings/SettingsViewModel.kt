@@ -78,6 +78,7 @@ class SettingsViewModel @Inject constructor(
     val updater: io.github.jackwener.dsh.core.update.AppUpdater,
 ) : ViewModel() {
     val settings: StateFlow<DshSettings> = repo.settings.stateIn(viewModelScope, SharingStarted.Eagerly, DshSettings())
+    val currentSessionId: StateFlow<String?> = sessions.viewing
     val usage: StateFlow<List<UsageEntity>> = usage.observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val usageTotal: StateFlow<UsageEntity?> = usage.observeTotal().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     /** F-34: global command frequency (same pure reducer as the session card in UsageSheet). */

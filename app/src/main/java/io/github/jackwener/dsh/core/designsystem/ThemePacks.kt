@@ -254,4 +254,25 @@ object ThemePacks {
         val lb = b.luminance()
         return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
     }
+
+    /** Custom-theme keys whose contrast against their surface is below the legibility floor. */
+    fun contrastIssues(spec: CustomThemePack): List<String> {
+        val surface = spec.surface?.let(::argb) ?: MinimalLight.bgBase
+        val darkSurface = spec.surface?.let(::argb) ?: MinimalDark.bgBase
+        return buildList {
+            if (contrast(argb(spec.accent), surface) < 3f) add("accent")
+            if (spec.railDot != null && contrast(argb(spec.railDot), surface) < 3f) add("railDot")
+            if (spec.railLine != null && contrast(argb(spec.railLine), darkSurface) < 1.6f) add("railLine")
+        }
+    }
+
+    /** One-tap contrast repair: replace only low-contrast accent / rail-dot with readable ink. */
+    fun readableContrastFix(spec: CustomThemePack): CustomThemePack {
+        val surface = spec.surface?.let(::argb) ?: MinimalLight.bgBase
+        val ink = if (surface.luminance() > 0.5f) 0x14171CL else 0xFFFFFFL
+        return spec.copy(
+            accent = if (contrast(argb(spec.accent), surface) < 3f) ink else spec.accent,
+            railDot = if (spec.railDot != null && contrast(argb(spec.railDot), surface) < 3f) ink else spec.railDot,
+        )
+    }
 }

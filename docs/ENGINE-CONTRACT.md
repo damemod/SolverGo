@@ -200,7 +200,8 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   process `TZ`. Each request carries a
   `dsh-time-context` reading (date, time, zone, elapsed time) so relative requests ("tomorrow 7:00") resolve.
   `session/prompt` takes an optional `mode: 'followup' | 'steer'` (patch 21; default `followup`, dsh's own: a new turn
-  after the running one). **插话发送 / 立即发送 send `mode: 'steer'` while the session runs**: dsh's `Agent.steer` puts
+  after the running one). **插话发送 sends `mode: 'steer'` while the session runs** (the app's default `BusySend.Steer`):
+  dsh's `Agent.steer` puts
   the message into the running turn, claimed at its next step boundary (after the current tool calls finish, before
   the next model request), where it is logged as the turn's next `user/message` (`data.id` = the returned
   `messageId`). The result is `{ messageId, delivery: 'step' | 'turn' }`: `turn` when the session was idle (a new
@@ -210,6 +211,10 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   shows the message at once as pending and replaces it with the logged `user/message`; if the request fails it
   moves to the app-side queue (sent after the turn). `session/resume` drops input the dead process never claimed;
   the app hands undelivered steers back to the composer (stop, failure) or queues them (engine-loss continuation).
+  **立即发送 (`BusySend.StopThenSend`)** is app-side only: it stops the running turn locally (`SessionStore.stop`) and
+  sends a plain `session/prompt` (`followup`) starting a new turn; on SSH remote sessions, where there is no local
+  engine stop, the message is queued instead. **队列发送 (`BusySend.Queue`)** keeps the message in the app-side queue
+  until the running turn ends, then sends a `followup` prompt.
 - `android/session/permission { sessionId, preset: 'read-only' | 'workspace-write' | 'danger-full-access' | null }` → `{}`
   (plugin-guard, through patch 10). **The app sends it before each `session/prompt` and whenever the user changes the
   conversation's permission mode** (`PermissionPreset.id`; `null` forgets it). With it the engine refuses actions that

@@ -5,8 +5,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PresetSimulationTest {
-    private fun e(tool: String, risk: String, scope: String = ApprovalAudit.SCOPE_PRESET) = AuditEntry(
-        key = "a1", time = 1L, tool = tool, scope = scope,
+    private fun e(tool: String, risk: String, scope: String = ApprovalAudit.SCOPE_PRESET, sessionId: String = "") = AuditEntry(
+        key = "a1", time = 1L, tool = tool, scope = scope, sessionId = sessionId,
         result = ApprovalAudit.RESULT_ALLOWED_ONCE, preset = "full",
         risk = risk, outward = false, stage = ApprovalAudit.STAGE_APPROVE,
         callId = null, source = null,
@@ -30,5 +30,13 @@ class PresetSimulationTest {
         assertEquals(1, sim.sampled)
         assertEquals(1, sim.newlyAllowed)
         assertEquals(0, sim.newlyBlocked)
+    }
+
+    @Test fun `session-scoped preview replays only that session and names affected tools`() {
+        val entries = listOf(e("file_write", "write", sessionId = "s1"), e("file_write", "write", sessionId = "s2"))
+        val sim = simulatePresetChange(entries, PermissionPreset.Ask, PermissionPreset.Full, sessionId = "s1")
+        assertEquals(1, sim.sampled)
+        assertEquals(1, sim.newlyAllowed)
+        assertEquals(listOf("file_write"), sim.affectedTools)
     }
 }

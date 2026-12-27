@@ -125,9 +125,17 @@ jobs:
           test -n "$EXPECTED_SIGNER" || { echo "::error::缺少 Secret RELEASE_SIGNER_SHA256，拒绝发布（无法确认签名未被更换）"; exit 1; }
           APK="$(ls dist/*.apk | head -1)"
           test -n "$APK" || { echo "::error::产物中没有 APK"; exit 1; }
+          cat > dist/notes-zh.md <<'EOF'
+          - 新增 IM 通知会话摘要与主动建议卡；运行中发送支持插话 / 队列 / 立即三种模式；审计链可跳转轮次、预设预演支持当前会话范围；折叠显示一句话结论，主题对比度可一键校正
+          EOF
+          cat > dist/notes-en.md <<'EOF'
+          - Add IM conversation notification digest and proactive overview suggestions; choose steer / queue / stop-then-send while busy; jump from audit to turns, session-scoped preset preview; folded one-line conclusions and one-tap theme contrast fix
+          EOF
           python3 tools/make-update-manifest.py "$APK" \
             --tag "$TAG" --expect-signer "$EXPECTED_SIGNER" \
-            --repo "${{ github.repository }}" -o dist/update.json
+            --repo "${{ github.repository }}" \
+            --notes-zh dist/notes-zh.md --notes-en dist/notes-en.md \
+            -o dist/update.json
           (cd dist && sha256sum *.apk update.json sbom.json > SHA256SUMS && cat SHA256SUMS)
 
       - name: 覆盖同名 tag 并公开 Release
@@ -145,7 +153,8 @@ jobs:
           git push origin "$TAG"
           gh release delete "$TAG" --yes --cleanup-tag=false 2>/dev/null || true
           gh release create "$TAG" dist/*.apk dist/update.json dist/sbom.json dist/SHA256SUMS \
-            --title "$TAG" --notes "资产含 APK / update.json（format 1）/ sbom.json / SHA256SUMS。发布后按 docs/RELEASE.md 第 6 步提交 update/latest.json 并刷新 jsDelivr 缓存。"
+            --title "$TAG" \
+            --notes "$(printf '### 中文\n%s\n\n### English\n%s\n\n资产含 APK / update.json（format 1）/ sbom.json / SHA256SUMS。发布后按 docs/RELEASE.md 第 6 步提交 update/latest.json 并刷新 jsDelivr 缓存。' "$(cat dist/notes-zh.md)" "$(cat dist/notes-en.md)")"
 
       - name: 提示人工收尾
         run: echo "::notice::Release ${{ needs.resolve.outputs.tag }} 已创建。按 docs/RELEASE.md 第 6 步提交 update/latest.json 到 main 并推送。"

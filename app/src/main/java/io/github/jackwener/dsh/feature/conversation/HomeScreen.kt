@@ -504,9 +504,9 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
     // F-02: read-only status facts are collected only when the user opens the picker.
     var statusOpen by remember { mutableStateOf(false) }
     var statusBundle by remember { mutableStateOf(StatusBundle()) }
+    // Minimal default: unambiguous fields only; the rest stay behind "更多" until chosen.
     var statusFields by remember { mutableStateOf(setOf(
         StatusBundle.Field.TIME, StatusBundle.Field.FOREGROUND,
-        StatusBundle.Field.NETWORK, StatusBundle.Field.SAF_ROOTS,
     )) }
     if (statusOpen) LaunchedEffect(statusOpen) {
         statusBundle = collectStatusBundle(context, vm.settings.value)
@@ -519,18 +519,19 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             if (text.isNotEmpty()) composer.text = listOf(text, composer.text).filter { it.isNotBlank() }.joinToString("\n\n")
             statusOpen = false
         })
-    val send = {
+    val send = { mode: io.github.jackwener.dsh.core.data.BusySend ->
         val text = prepare(composer.outgoingText(context))
         val images = composer.images.map { it.mime to it.base64 }
         val editing = composer.editing
         composer.clear()
         // 编辑 (#2): the edited message goes to a new version of the conversation.
         if (editing != null) vm.resend(editing.messageId, io.github.jackwener.dsh.core.session.ForkKind.Edit, text, images, editing.attachments)
-        else vm.send(text, images, now = settings.busySend == io.github.jackwener.dsh.core.data.BusySend.Steer)
+        else vm.send(text, images, now = mode == io.github.jackwener.dsh.core.data.BusySend.Steer,
+            stopFirst = mode == io.github.jackwener.dsh.core.data.BusySend.StopThenSend)
     }
     val voice = io.github.jackwener.dsh.feature.voice.rememberVoiceInput(composer) {
         // Attachments still loading: leave the spoken text in the draft for a manual send.
-        if (composer.pending == 0 && !composer.isEmpty) send()
+        if (composer.pending == 0 && !composer.isEmpty) send(settings.busySend)
     }
     // 用量 (#91): the conversation's tokens and estimated cost, in the "+" menu and its sheet.
     val usage by vm.usage.collectAsStateWithLifecycle()
@@ -571,8 +572,10 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             onFullCapability = vm::setFullCapability,
             engineProviders = engineProviders, onRefreshModels = vm::refreshEngineModels,
             effort = model.effort, onModel = vm::setModel, onEffort = vm::setEffort, contextTokens = conv.contextTokens,
-            onSend = { voice.cancel(); send() },
+            onSend = { voice.cancel(); send(settings.busySend) },
             onStop = { vm.stop() },
+            busySend = settings.busySend,
+            onSendWith = { voice.cancel(); send(it) },
             onFocusChange = onFocusChange,
             expanded = expanded,
             reasoning = model.reasoning(settings.reasoningCatalog), reasoningChoice = model.reasoningChoice, onReasoning = vm::setReasoning,

@@ -617,6 +617,9 @@
     <string name="rule_conflict_warning">Its trigger overlaps rule "%1$s"; both may fire together</string>
     <string name="set_preset_preview_title">Change permission mode?</string>
     <string name="set_preset_preview_body">From %1$d recent preset approvals: switching to “%2$s” would newly allow %3$d and newly block or ask for %4$d. This is a local dry-run; nothing runs.</string>
+    <string name="set_preset_preview_all">All sessions</string>
+    <string name="set_preset_preview_session">Current session</string>
+    <string name="set_preset_preview_tools">Affected tools: %1$s</string>
     <string name="overview_friction">Risk &amp; friction</string>
     <string name="overview_friction_detail">%1$d approvals · %2$d denied</string>
     <string name="err_hint_rate">Hit the safety rate limit; wait a few seconds, or use a structured tool for bulk work</string>
@@ -641,6 +644,12 @@
     <string name="overview_selected_tool">%1$s breakdown</string>
     <string name="overview_tool_breakdown">Once %1$d · Session %2$d · Denied %3$d · Other %4$d</string>
     <string name="overview_filter_current">Current filters: %1$s</string>
+    <string name="overview_suggestions">Suggestions</string>
+    <string name="overview_suggestion_readonly">Read-only</string>
+    <string name="overview_suggestion_digest_detail">%1$d allowed · %2$d denied</string>
+    <string name="overview_suggestion_digest_prompt">Summarize today\'s usage and friction read-only: %1$d allowed, %2$d denied; give a brief conclusion without changing any permissions or settings.</string>
+    <string name="overview_suggestion_friction_title">Analyze denials: %1$s</string>
+    <string name="overview_suggestion_friction_prompt">Analyze read-only why %1$s was denied (%2$d times) and suggest a tighter authorization scope; do not change permissions or execute anything.</string>
     <string name="perm_tighten">Tighten to Ask each time</string>
     <string name="perm_tighten_title">Tighten the default permission tier?</string>
     <string name="perm_tighten_body">The default tier becomes Ask every time, so later sensitive actions need confirmation. System permissions already granted are not revoked automatically; disable them individually in system settings.</string>
@@ -711,6 +720,8 @@
     <string name="theme_pack_edit">Edit custom theme</string>
     <string name="theme_pack_name">Name</string>
     <string name="theme_pack_accent">Accent color</string>
+    <string name="theme_pack_contrast_warn">Low contrast: %1$s</string>
+    <string name="theme_pack_contrast_fix">Auto-fix</string>
     <string name="theme_pack_invalid">Enter a name and a valid 6-digit hex color</string>
     <string name="theme_pack_colors">Custom colors (blank = default)</string>
     <string name="theme_pack_rail_line">Rail line</string>
@@ -768,6 +779,7 @@
     <string name="set_busy_send_desc">When you send while the agent is running</string>
     <string name="busy_queue">Queue message</string>
     <string name="busy_steer">Steer</string>
+    <string name="busy_immediate">Send now</string>
     <string name="set_entry_points">Entry points</string>
     <string name="floating_ball">Floating button</string>
     <string name="floating_ball_desc">Tap to summon, double-tap to send the current screen; long-press for voice when idle, to stop while running</string>
@@ -840,6 +852,8 @@
     <string name="privacy_global_patterns_desc">Apply to every app; per-app rules can be added on top</string>
     <string name="privacy_per_app">Per-app privacy</string>
     <string name="privacy_per_app_desc">Set screen access, notification access, redaction rules and app notes for each app</string>
+    <string name="im_connectors">IM &amp; notification bridge</string>
+    <string name="im_connectors_desc">Conversation digest and per-message replies; add other IM channels under Connectors / MCP</string>
     <string name="privacy_permissions">Permissions for this app</string>
     <string name="privacy_allow_screen">Allow screen reading and actions</string>
     <string name="privacy_allow_screen_desc">When off, screen reads, screenshots and actions in this app are refused</string>

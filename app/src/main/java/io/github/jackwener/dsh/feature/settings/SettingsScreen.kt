@@ -298,6 +298,8 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
     // The floating ball needs "display over other apps" first; it is only switched on once granted.
     var wantBall by rememberSaveable { mutableStateOf(false) }
     var pendingPreset by remember { mutableStateOf<PermissionPreset?>(null) }
+    var previewSessionOnly by remember { mutableStateOf(false) }
+    val currentSessionId by vm.currentSessionId.collectAsStateWithLifecycle()
     LaunchedEffect(canOverlay) { if (wantBall && canOverlay) { wantBall = false; vm.setBall(true) } }
     val openOverlay = {
         wantBall = true
@@ -311,16 +313,29 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
                 { pendingPreset = PermissionPreset.entries[it] })
             val p = pendingPreset
             if (p != null && p != s.defaultPreset) {
-                val sim = remember(audit, p, s.defaultPreset) { simulatePresetChange(audit, s.defaultPreset, p) }
+                val scopeId = currentSessionId.takeIf { previewSessionOnly }
+                val sim = remember(audit, p, s.defaultPreset, scopeId) {
+                    simulatePresetChange(audit, s.defaultPreset, p, scopeId)
+                }
                 io.github.jackwener.dsh.core.designsystem.DDialog(
                     { pendingPreset = null }, stringResource(R.string.set_preset_preview_title),
                     buttons = {
                         DButton(stringResource(R.string.cancel), { pendingPreset = null }, variant = BtnVariant.Outline)
-                        DButton(stringResource(R.string.apply), { vm.setDefaultPreset(p); pendingPreset = null })
+                        DButton(stringResource(R.string.apply), { vm.setDefaultPreset(p); pendingPreset = null; previewSessionOnly = false })
                     },
                 ) {
                     Text(stringResource(R.string.set_preset_preview_body, sim.sampled,
                         stringResource(PresetUi.label(p)), sim.newlyAllowed, sim.newlyBlocked), style = DshType.xs13, color = Dsh.colors.labelSecondary)
+                    if (currentSessionId != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterPill(stringResource(R.string.set_preset_preview_all), !previewSessionOnly) { previewSessionOnly = false }
+                            FilterPill(stringResource(R.string.set_preset_preview_session), previewSessionOnly) { previewSessionOnly = true }
+                        }
+                    }
+                    if (sim.affectedTools.isNotEmpty()) {
+                        Text(stringResource(R.string.set_preset_preview_tools, sim.affectedTools.joinToString(", ")),
+                            style = DshType.xxs12, color = Dsh.colors.labelTertiary)
+                    }
                 }
             }
         }
@@ -372,7 +387,9 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
                 rails.indexOf(s.turnRailStyle), { vm.setTurnRailStyle(rails[it]) }, modifier = Modifier.fillMaxWidth())
         }
         SettingsRow(stringResource(R.string.set_busy_send), stringResource(R.string.set_busy_send_desc), stacked = true) {
-            Segmented(listOf(stringResource(R.string.busy_queue), stringResource(R.string.busy_steer)), s.busySend.ordinal, { vm.setBusySend(BusySend.entries[it]) })
+            Segmented(listOf(stringResource(R.string.busy_steer), stringResource(R.string.busy_queue),
+                stringResource(R.string.busy_immediate)), BusySend.entries.indexOf(s.busySend),
+                { vm.setBusySend(BusySend.entries[it]) })
         }
         SettingsRow(stringResource(R.string.plain_approvals), stringResource(R.string.plain_approvals_desc),
             trailing = { DSwitch(s.plainApprovals, vm::setPlainApprovals) })
@@ -1120,6 +1137,11 @@ private fun PrivacySection(open: (io.github.jackwener.dsh.nav.Route) -> Unit, vm
     SettingsCard {
         SettingsRow(stringResource(R.string.privacy_per_app), stringResource(R.string.privacy_per_app_desc),
             divider = false, onClick = { open(io.github.jackwener.dsh.nav.AppPrivacyListRoute) },
+            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
+    }
+    SettingsCard {
+        SettingsRow(stringResource(R.string.im_connectors), stringResource(R.string.im_connectors_desc),
+            divider = false, onClick = { open(io.github.jackwener.dsh.nav.McpRoute()) },
             trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
     }
     SecurityChangeLogRow(vm)

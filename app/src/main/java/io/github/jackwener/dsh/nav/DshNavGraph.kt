@@ -72,7 +72,8 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
         OverviewScreen(onBack = { nav.up(e) },
             onOpenAutomation = { nav.navigate(AutomationRoute) },
             onOpenRule = { open(RuleRoute(it.toString())) },
-            onOpenSession = { sid -> home().open(sid); nav.toHome() })
+            onOpenSession = { sid, time -> home().openAt(sid, time); nav.toHome() },
+            onPrompt = { prefill -> home().newSession(prefill); nav.toHome() })
     }
     composable<EngineRoute> { e ->
         io.github.jackwener.dsh.feature.settings.EngineScreen(onBack = { nav.up(e) })

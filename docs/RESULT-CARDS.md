@@ -86,7 +86,7 @@
 | `rule_create` / `rule_list` | Event / List | open（自动化页） |
 | `clipboard_get` | Facts | copy |
 | `sms_send`、`notification_reply`、`share_to_app` | Message | open |
-| `sms_read`、`call_log_read`、`notification_list` | List | open |
+| `sms_read`、`call_log_read`、`notification_list`、`notification_digest` | List | open |
 | `volume_set`、`brightness_set`、`dnd_set`、`sound_mode`、`wifi_toggle`、`bluetooth_toggle`、`mobile_data_toggle`、`setting_put`、`flashlight` | Change | undo |
 | `device_status`、`setting_get`、`app_info` | Facts | — |
 | `location_get` | Place | navigate、copy |

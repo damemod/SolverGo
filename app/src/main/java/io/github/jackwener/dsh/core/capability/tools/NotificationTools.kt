@@ -24,6 +24,7 @@ import io.github.jackwener.dsh.core.capability.str
 import io.github.jackwener.dsh.core.capability.strs
 import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.platform.ActivityStarts
+import io.github.jackwener.dsh.core.session.InputRedactor
 import io.github.jackwener.dsh.core.model.Risk
 import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.service.DshNotificationListener
@@ -72,6 +73,22 @@ class NotificationTools @Inject constructor(
 
     private fun appLabel(pkg: String) = runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
 
+    /** MessagingStyle chat lines or plain extras, reduced to plain fields for digestGroups. */
+    private fun digestEntry(sbn: StatusBarNotification): DigestEntry {
+        val n = sbn.notification
+        val e = n.extras
+        val style = runCatching { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n) }.getOrNull()
+        val title = (style?.conversationTitle ?: e.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
+            ?: e.getCharSequence(Notification.EXTRA_TITLE))?.toString()?.trim().orEmpty()
+        val messages = style?.messages?.takeLast(3)
+        val text = messages?.joinToString(" | ") { m ->
+            val sender = m.person?.name?.toString()?.trim()
+            if (sender.isNullOrEmpty()) m.text.toString() else "$sender: ${m.text}"
+        }?.takeIf { it.isNotBlank() }
+            ?: (e.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: e.getCharSequence(Notification.EXTRA_TEXT) ?: "").toString()
+        return DigestEntry(sbn.packageName, title, text, sbn.postTime)
+    }
+
     /** A notification as a card row: app · title, its text; tapping opens the app. */
     private fun item(sbn: StatusBarNotification): Card.Item {
         val e = sbn.notification.extras
@@ -98,6 +115,35 @@ class NotificationTools @Inject constructor(
                     .sortedByDescending { it.postTime }.take((args.int("limit") ?: 30).coerceIn(1, 100))
                 return ToolResult.text(list.joinToString("\n") { "${fmt.format(Date(it.postTime))} ${describe(it)}  key=${it.key}" }.ifEmpty { "No notifications." },
                     list.takeIf { it.isNotEmpty() }?.let { l -> Card.Items(context.getString(R.string.card_notifications), l.map(::item)) })
+            }
+        },
+        object : Tool("notification_digest", ToolGroup.Notifications, Risk.sensitive, false,
+            "Summarize current IM notifications by conversation (app, title, count, latest time, redacted excerpt) without sending replies.", {
+                int("limit", "Default 20, max 50"); strings("apps", "Package filter")
+            }) {
+            override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
+                val blocked = blocked()
+                val apps = args.strs("apps").toSet()
+                val limit = (args.int("limit") ?: 20).coerceIn(1, 50)
+                val groups = digestGroups(
+                    listener().activeNotifications.map(::digestEntry),
+                    blocked, apps, limit, ::appLabel,
+                )
+                val total = groups.sumOf { it.count }
+                val text = if (groups.isEmpty()) "No matching notifications." else
+                    "Notification digest: $total notifications in ${groups.size} conversations.\n" +
+                        groups.joinToString("\n") { g ->
+                            "[${g.appLabel} · ${g.conversation}] ${g.count} · ${g.latest}: \"${g.excerpt}\""
+                        }
+                return ToolResult.text(text, groups.takeIf { it.isNotEmpty() }?.let { list ->
+                    Card.Items(context.getString(R.string.card_notifications), list.map { g ->
+                        Card.Item(
+                            listOf(g.appLabel, g.conversation).joinToString(" · "),
+                            "${g.count} · ${g.latest}: ${g.excerpt}".take(200),
+                            CardAction.Open("app:${g.packageName}"),
+                        )
+                    })
+                })
             }
         },
         object : Tool("notification_dismiss", ToolGroup.Notifications, Risk.write, false, "Dismiss notifications by key (or all dismissable ones).", {
@@ -159,4 +205,53 @@ class NotificationTools @Inject constructor(
             }
         },
     )
+}
+
+/** One notification reduced to the fields needed for a conversation digest. */
+internal data class DigestEntry(
+    val packageName: String,
+    val title: String,
+    val text: String,
+    val postTime: Long,
+)
+
+/** Redacted summary of one (package, conversation) group. */
+internal data class DigestGroup(
+    val packageName: String,
+    val appLabel: String,
+    val conversation: String,
+    val count: Int,
+    val latest: String,
+    val excerpt: String,
+)
+
+private const val DIGEST_EXCERPT_MAX = 180
+
+/** Pure grouping, package filtering, redaction and bounding; JVM-testable without Android. */
+internal fun digestGroups(
+    entries: List<DigestEntry>,
+    blocked: Set<String>,
+    apps: Set<String> = emptySet(),
+    limit: Int = 20,
+    labelOf: (String) -> String = { it },
+): List<DigestGroup> {
+    val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
+    return entries
+        .filter { it.packageName !in blocked && (apps.isEmpty() || it.packageName in apps) }
+        .groupBy { it.packageName to it.title.trim().ifBlank { "Conversation" } }
+        .entries
+        .sortedByDescending { (_, list) -> list.maxOf { it.postTime } }
+        .take(limit.coerceIn(1, 50))
+        .map { (key, list) ->
+            val latest = list.maxByOrNull { it.postTime }!!
+            val body = list.sortedByDescending { it.postTime }.joinToString(" | ") { it.text.trim() }
+            DigestGroup(
+                packageName = key.first,
+                appLabel = labelOf(key.first),
+                conversation = InputRedactor.redact(key.second).take(80),
+                count = list.size,
+                latest = fmt.format(Date(latest.postTime)),
+                excerpt = InputRedactor.redact(body).take(DIGEST_EXCERPT_MAX),
+            )
+        }
 }

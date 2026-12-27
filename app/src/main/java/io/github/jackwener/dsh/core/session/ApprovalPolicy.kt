@@ -34,20 +34,36 @@ object ApprovalPolicy {
 }
 
 /** Result of replaying recent preset-only audit metadata against a proposed preset; no tool runs. */
-data class PresetSimulation(val sampled: Int, val newlyAllowed: Int, val newlyBlocked: Int)
+data class PresetSimulation(
+    val sampled: Int,
+    val newlyAllowed: Int,
+    val newlyBlocked: Int,
+    /** Distinct tools whose auto-allow verdict changes; capped for display. */
+    val affectedTools: List<String> = emptyList(),
+)
 
-/** Uses the same [ApprovalPolicy.presetAutoAllows] as live decisions; only metadata is read. */
-fun simulatePresetChange(entries: List<AuditEntry>, from: PermissionPreset, to: PermissionPreset): PresetSimulation {
+/**
+ * Uses the same [ApprovalPolicy.presetAutoAllows] as live decisions; only metadata is read.
+ * When [sessionId] is given, replays only that session's decisions instead of the whole ledger.
+ */
+fun simulatePresetChange(
+    entries: List<AuditEntry>,
+    from: PermissionPreset,
+    to: PermissionPreset,
+    sessionId: String? = null,
+): PresetSimulation {
     var sampled = 0; var newlyAllowed = 0; var newlyBlocked = 0
+    val affected = LinkedHashSet<String>()
     entries.forEach { e ->
+        if (sessionId != null && e.sessionId != sessionId) return@forEach
         if (e.scope != ApprovalAudit.SCOPE_PRESET || e.stage == ApprovalAudit.STAGE_EXECUTE || e.tool.isBlank()) return@forEach
         val risk = Risk.entries.firstOrNull { it.name == e.risk } ?: return@forEach
         val outward = e.outward ?: return@forEach
         sampled++
         val old = ApprovalPolicy.presetAutoAllows(e.tool, from, risk, outward, false, false, false)
         val new = ApprovalPolicy.presetAutoAllows(e.tool, to, risk, outward, false, false, false)
-        if (!old && new) newlyAllowed++
-        if (old && !new) newlyBlocked++
+        if (!old && new) { newlyAllowed++; affected += e.tool }
+        if (old && !new) { newlyBlocked++; affected += e.tool }
     }
-    return PresetSimulation(sampled, newlyAllowed, newlyBlocked)
+    return PresetSimulation(sampled, newlyAllowed, newlyBlocked, affected.take(8).toList())
 }

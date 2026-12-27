@@ -133,4 +133,12 @@ class MemoryLogicTest {
         assertTrue(snapshot.contains("- [U] 工作目录: /sdcard/project"))
         assertFalse(snapshot.contains("… (+"))
     }
+
+    @Test fun `denial episode records the reject reason as a preference signal`() {
+        val e = MemoryLogic.denialEpisode("sms_send", "Messages", "too_risky", 100L)!!
+        assertTrue(e.value.contains("risk was too high"))
+        assertTrue(e.key.startsWith("deny:sms_send:"))
+        assertEquals("denied", e.outcome)
+        assertFalse(MemoryLogic.denialEpisode("sms_send", "Messages", null, 100L)!!.value.contains("because"))
+    }
 }

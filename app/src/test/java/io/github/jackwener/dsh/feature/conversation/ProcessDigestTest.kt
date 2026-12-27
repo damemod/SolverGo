@@ -40,6 +40,13 @@ class ProcessDigestTest {
         assertTrue(d.risky)
     }
 
+    @Test fun `conclusion strips markdown and invisible characters and stays bounded`() {
+        val t = turn(listOf(Block.Text("x1", "## 已完成\u200B整理与归档\n细节省略", interrupted = false)))
+        assertEquals("已完成整理与归档", ProcessDigest.conclusion(t))
+        val long = turn(listOf(Block.Text("x2", "甲".repeat(80), interrupted = false)))
+        assertEquals(56, ProcessDigest.conclusion(long)!!.length)
+    }
+
     @Test fun `error guidance maps known failures and stays silent on unknown ones`() {
         assertEquals(io.github.jackwener.dsh.R.string.err_hint_rate, ErrorGuidance.hintOf("coordinate_rate_limit"))
         assertEquals(io.github.jackwener.dsh.R.string.err_hint_denied, ErrorGuidance.hintOf("finality sink mismatch"))

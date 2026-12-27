@@ -394,6 +394,20 @@ data class Conversation(
     fun turnIndexForSeq(seq: Long): Int? = turns.indexOfFirst { turn ->
         turn.user?.seq == seq || turn.blocks.any { it.key == "x$seq" }
     }.takeIf { it >= 0 }
+
+    /**
+     * The message seq of the turn active at [time], for audit-chain jumps into the trajectory.
+     * Prefers the turn whose [Turn.startTime]..[Turn.endTime] window covers [time], else the
+     * nearest start time. Returns null when the conversation has no displayable turn.
+     */
+    fun turnSeqAt(time: Long): Long? {
+        if (turns.isEmpty()) return null
+        val chosen = turns.firstOrNull { it.startTime <= time && (it.endTime == null || time <= it.endTime) }
+            ?: turns.minByOrNull { kotlin.math.abs(it.startTime - time) }
+            ?: return null
+        return chosen.user?.seq
+            ?: chosen.blocks.firstNotNullOfOrNull { b -> b.key.removePrefix("x").toLongOrNull().takeIf { b.key.startsWith("x") && it != null } }
+    }
 }
 
 /**

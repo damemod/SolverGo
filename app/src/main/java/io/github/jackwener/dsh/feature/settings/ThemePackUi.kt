@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.designsystem.BtnVariant
+import io.github.jackwener.dsh.core.designsystem.BtnSize
 import io.github.jackwener.dsh.core.designsystem.CustomThemePack
 import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.DDialog
@@ -346,6 +347,24 @@ private fun ThemePackDialog(vm: SettingsViewModel, selectedId: String, custom: L
                 Text(stringResource(R.string.theme_pack_accent), style = DshType.xs13m, color = c.labelSecondary)
                 DInput(accentText, { accentText = it.uppercase().take(7); invalid = false },
                     placeholder = "#3F6FE0", singleLine = true)
+                val draftSpec = ThemePacks.parseAccent(accentText)?.let { a ->
+                    parsedColors()?.let { cols -> specOf(editing?.id.orEmpty(), name, a, cols) }
+                }
+                val contrastIssues = draftSpec?.let(ThemePacks::contrastIssues).orEmpty()
+                if (contrastIssues.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.theme_pack_contrast_warn, contrastIssues.joinToString(" · ")),
+                            style = DshType.xxs12, color = c.warn, modifier = Modifier.weight(1f))
+                        if (draftSpec != null) DButton(stringResource(R.string.theme_pack_contrast_fix), {
+                            val fixed = ThemePacks.readableContrastFix(draftSpec)
+                            accentText = ThemePacks.accentHex(fixed.accent)
+                            if (fixed.railDot != draftSpec.railDot && fixed.railDot != null) {
+                                colorTexts = colorTexts + ("railDot" to ThemePacks.accentHex(fixed.railDot))
+                            }
+                        }, size = BtnSize.Sm, variant = BtnVariant.Outline)
+                    }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ACCENT_SEEDS.forEach { seed ->
                         val on = accent == seed

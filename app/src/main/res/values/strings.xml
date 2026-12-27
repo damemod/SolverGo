@@ -617,6 +617,9 @@
     <string name="rule_conflict_warning">与规则「%1$s」的触发条件重叠，两者可能同时触发</string>
     <string name="set_preset_preview_title">更改权限模式？</string>
     <string name="set_preset_preview_body">基于最近 %1$d 条预设审批记录：改为「%2$s」后将新增放行 %3$d 条，新增拦截或询问 %4$d 条。仅为本地预演，不会执行任何操作。</string>
+    <string name="set_preset_preview_all">全部会话</string>
+    <string name="set_preset_preview_session">仅当前会话</string>
+    <string name="set_preset_preview_tools">受影响工具：%1$s</string>
     <string name="overview_friction">风险与摩擦</string>
     <string name="overview_friction_detail">%1$d 次审批 · %2$d 次拒绝</string>
     <string name="err_hint_rate">操作频率已达安全上限，稍等几秒再试；批量操作建议改用结构化工具</string>
@@ -641,6 +644,12 @@
     <string name="overview_selected_tool">%1$s 审批构成</string>
     <string name="overview_tool_breakdown">单次 %1$d · 会话 %2$d · 拒绝 %3$d · 其他 %4$d</string>
     <string name="overview_filter_current">当前筛选：%1$s</string>
+    <string name="overview_suggestions">主动建议</string>
+    <string name="overview_suggestion_readonly">只读</string>
+    <string name="overview_suggestion_digest_detail">%1$d 次放行 · %2$d 次拒绝</string>
+    <string name="overview_suggestion_digest_prompt">只读总结今天的使用情况与摩擦：放行 %1$d 次、拒绝 %2$d 次；给出简要结论，不要修改任何权限或设置。</string>
+    <string name="overview_suggestion_friction_title">分析拒绝：%1$s</string>
+    <string name="overview_suggestion_friction_prompt">只读分析工具 %1$s 被拒绝的原因（共 %2$d 次），并建议更精确的授权范围；不要自动修改权限或执行任何操作。</string>
     <string name="perm_tighten">一键收紧至「每次询问」</string>
     <string name="perm_tighten_title">收紧默认权限档？</string>
     <string name="perm_tighten_body">默认权限档改为「每次询问」，后续敏感操作都需要逐次确认；已授予的系统权限不会自动撤销，可在系统设置中单独关闭。</string>
@@ -711,6 +720,8 @@
     <string name="theme_pack_edit">编辑自定义主题</string>
     <string name="theme_pack_name">名称</string>
     <string name="theme_pack_accent">强调色</string>
+    <string name="theme_pack_contrast_warn">对比度偏低：%1$s</string>
+    <string name="theme_pack_contrast_fix">一键校正</string>
     <string name="theme_pack_invalid">请输入名称和有效的 6 位十六进制颜色</string>
     <string name="theme_pack_colors">自定义色彩（留空则跟随默认）</string>
     <string name="theme_pack_rail_line">导轨线色</string>
@@ -768,6 +779,7 @@
     <string name="set_busy_send_desc">智能体运行中发送新消息时</string>
     <string name="busy_queue">排队发送</string>
     <string name="busy_steer">插话发送</string>
+    <string name="busy_immediate">立即发送</string>
     <string name="set_entry_points">唤起方式</string>
     <string name="floating_ball">悬浮球</string>
     <string name="floating_ball_desc">点一下唤起，双击把当前屏幕发给 DSH；空闲长按语音，任务中长按停止</string>
@@ -840,6 +852,8 @@
     <string name="privacy_global_patterns_desc">对所有应用生效；可按应用追加脱敏规则</string>
     <string name="privacy_per_app">分应用隐私</string>
     <string name="privacy_per_app_desc">按应用设置屏幕访问、通知读取、脱敏规则与 App 经验</string>
+    <string name="im_connectors">IM 与通知桥接</string>
+    <string name="im_connectors_desc">通知会话摘要与逐条回复；其余 IM 通道可在连接器/MCP 中自行接入</string>
     <string name="privacy_permissions">该应用的权限</string>
     <string name="privacy_allow_screen">允许屏幕读取与操作</string>
     <string name="privacy_allow_screen_desc">关闭后该应用的屏幕读取、截图与操作都会被拒绝</string>

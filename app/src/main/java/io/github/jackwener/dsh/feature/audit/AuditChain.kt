@@ -196,7 +196,7 @@ private fun entryDetails(entry: AuditEntry): String = listOfNotNull(
 internal fun AuditChainCard(
     chain: AuditChain,
     onInspect: ((String) -> Unit)? = null,
-    onOpenSession: ((String) -> Unit)? = null,
+    onOpenSession: ((String, Long) -> Unit)? = null,
     showSession: Boolean = false,
     showDate: Boolean = false,
 ) {
@@ -247,7 +247,7 @@ internal fun AuditChainCard(
                         FilterPill(stringResource(R.string.audit_chain_inspect), false) { onInspect(callId) }
                     }
                     if (onOpenSession != null && chain.sessionId.isNotBlank()) {
-                        FilterPill(stringResource(R.string.audit_chain_open_session), false) { onOpenSession(chain.sessionId) }
+                        FilterPill(stringResource(R.string.audit_chain_open_session), false) { onOpenSession(chain.sessionId, chain.time) }
                     }
                 }
             }

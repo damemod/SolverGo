@@ -468,6 +468,12 @@ private fun TurnHeader(turn: Turn, digest: ProcessDigest, open: Boolean, onToggl
             Spacer(Modifier.weight(1f))
             Chevron(open = open)
         }
+        val summary = ProcessDigest.conclusion(turn).takeIf { !open }
+        if (summary != null) {
+            Text(summary, style = DshType.xxs12, color = c.labelSecondary, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp))
+        }
     }
 }
 
