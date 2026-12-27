@@ -26,6 +26,7 @@ import { skillScripts } from './skills.js'
 import { pruneSources } from './plugin-sources.js'
 import { clientPlatform, clientPlatformOf, hasPlainConfig } from './rows.js'
 import { createPanels } from './panel.js'
+import { readPluginInventory } from './inventory.js'
 
 export const name = 'android-extensions'
 export const inject = ['loader', 'profileContext']
@@ -195,6 +196,11 @@ export function apply(ctx) {
   // ── per-entry Loader state ─────────────────────────────────────────────────
   const entries = () => { try { return [...ctx.loader.entries()] } catch { return [] } }
   const entryByRow = rowId => entries().find(e => e.options?.id === rowId)
+  const loaderInventory = () => {
+    const packages = ctx.get('pluginPackages')
+    return readPluginInventory(entries(), (specifier, base) => packages?.metaOf?.(specifier, base),
+      entry => entry.fiber?.runtime?.Config !== undefined || hasPlainConfig(entry.options?.config))
+  }
   async function rowState(entry) {
     if (entry === undefined) return { phase: 'missing' }
     try { if (entry.disabled) return { phase: 'disabled' } } catch (error) { return { phase: 'failed', error: firstLine(error) } }
@@ -538,10 +544,11 @@ export function apply(ctx) {
 
   const methods = new Map(Object.entries({
     'android/ext/list': () => list(),
-    // Thin SDK bridge over upstream services: pluginInventory/list (every Loader entry,
-    // including built-ins we do not own) plus upstream command/tool ownership for feature entries.
+    // Thin SDK bridge: every Loader entry (built-ins included) from the one hot Loader tree,
+    // plus upstream command/tool ownership for feature entries. The engine does not mount
+    // `pluginInventory` on Android, so read entries directly.
     'android/ext/inventory': async () => {
-      const snapshot = await ctx.get('pluginInventory')?.list() ?? { entries: [] }
+      const snapshot = { entries: await loaderInventory() }
       const commands = []
       const tools = []
       try {

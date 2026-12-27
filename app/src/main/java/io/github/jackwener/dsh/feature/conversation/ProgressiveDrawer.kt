@@ -282,6 +282,7 @@ fun DrawerRail(
     onSessions: () -> Unit,
     onAutomation: () -> Unit,
     onOverview: () -> Unit = {},
+    onEngine: () -> Unit = {},
     onSettings: () -> Unit,
 ) {
     val c = Dsh.colors
@@ -309,6 +310,10 @@ fun DrawerRail(
         Box(borderedTile.pressable(onOverview, circle), contentAlignment = Alignment.Center) {
             DIcon(R.drawable.dsw_folder_open_outline, size = 18.dp, tint = c.labelSecondary,
                 contentDescription = stringResource(R.string.overview_title))
+        }
+        Box(borderedTile.pressable(onEngine, circle), contentAlignment = Alignment.Center) {
+            DIcon(R.drawable.dsw_gauge_outline, size = 18.dp, tint = c.labelSecondary,
+                contentDescription = stringResource(R.string.engine))
         }
         Spacer(Modifier.weight(1f))
         Box(borderedTile.pressable(onSettings, circle), contentAlignment = Alignment.Center) {

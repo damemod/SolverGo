@@ -105,6 +105,21 @@ class MemoryLogicTest {
         assertTrue(MemoryLogic.snapshot(emptyList(), "你好", now = 1000L).isEmpty())
     }
 
+    @Test fun `confirmed conflict replacement keeps pin history and expiry is explicit`() {
+        val old = MemoryEntry("语言", "中文", MemoryKind.Preference, 1L, pinned = true, hits = 4, source = "user")
+        val candidate = MemoryEntry("语言", "English", MemoryKind.Preference, 2L, source = "user")
+        val replaced = MemoryLogic.replace(listOf(old), candidate)
+        assertEquals(1, replaced.size)
+        assertEquals("English", replaced.single().value)
+        assertTrue(replaced.single().pinned)
+        assertEquals(4, replaced.single().hits)
+        assertEquals("user", replaced.single().source)
+        val entry = MemoryEntry("临时", "只是今天", MemoryKind.Fact, 1L, validUntil = 100L)
+        assertFalse(MemoryLogic.isExpired(entry, 99L))
+        assertTrue(MemoryLogic.isExpired(entry, 100L))
+        assertTrue(MemoryLogic.isExpired(entry, 101L))
+    }
+
     @Test fun `cjk bigram tokenizer and auto mode inject the whole store`() {
         assertEquals(setOf("整理", "理相", "相册"), MemoryLogic.tokenize("整理相册"))
         val entries = listOf(

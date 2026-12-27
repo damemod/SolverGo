@@ -122,8 +122,10 @@ private fun ConfirmCard(vm: ExtensionsViewModel, info: InspectResult, error: Use
     val c = Dsh.colors
     val context = LocalContext.current
     val list by vm.store.list.collectAsStateWithLifecycle()
-    Header(info.titleText ?: info.name, info.version)
-    info.descriptionText?.let { Text(it, style = DshType.xs13, color = c.labelSecondary) }
+    val hidden = PluginText.hasHidden(info.titleText ?: info.name, info.descriptionText, emptyList(), emptyList())
+    Header(PluginText.clean(info.titleText ?: info.name), info.version)
+    info.descriptionText?.let { Text(PluginText.clean(it), style = DshType.xs13, color = c.labelSecondary) }
+    if (hidden) Text(stringResource(R.string.ext_hidden_chars_body), style = DshType.xs13, color = c.warnLabel)
     Column(Modifier.fillMaxWidth().clip(Radius.lg).background(c.bgModule).padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val source = listOfNotNull(sourceLabel(info.kind) ?: info.kind, info.repo ?: info.registry?.removePrefix("https://")?.trimEnd('/')).joinToString(" · ")
         if (source.isNotBlank()) KeyValue(stringResource(R.string.ext_card_source), source)

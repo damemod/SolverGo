@@ -76,16 +76,27 @@ class MemoryViewModel @Inject constructor(
 
     fun setEnabled(on: Boolean) { viewModelScope.launch { repo.setMemoryEnabled(on) } }
 
-    /** Returns null on success, or the user-facing refusal (invalid / credential / conflict). */
-    suspend fun add(key: String, value: String, kind: MemoryKind): String? {
-        val cleanKey = MemoryLogic.sanitize(key) ?: return "invalid"
-        val cleanValue = MemoryLogic.sanitize(value) ?: return "invalid"
+    /** Result of adding a memory: explicit conflict carries both sides for the user's decision. */
+    sealed interface AddResult {
+        data object Added : AddResult
+        data object Duplicate : AddResult
+        data object Invalid : AddResult
+        data class Conflict(val existing: MemoryEntry, val candidate: MemoryEntry) : AddResult
+    }
+
+    suspend fun add(key: String, value: String, kind: MemoryKind): AddResult {
+        val cleanKey = MemoryLogic.sanitize(key) ?: return AddResult.Invalid
+        val cleanValue = MemoryLogic.sanitize(value) ?: return AddResult.Invalid
         val entry = MemoryEntry(cleanKey, cleanValue, kind, System.currentTimeMillis(), source = "user")
         return when (val d = MemoryLogic.dispose(store.memoriesNow(), entry)) {
-            MemoryLogic.Disposition.Accept -> { store.remember(entry); null }
-            MemoryLogic.Disposition.Drop -> "duplicate"
-            is MemoryLogic.Disposition.Defer -> "conflict:${d.conflictWith.value}"
+            MemoryLogic.Disposition.Accept -> { store.remember(entry); AddResult.Added }
+            MemoryLogic.Disposition.Drop -> AddResult.Duplicate
+            is MemoryLogic.Disposition.Defer -> AddResult.Conflict(d.conflictWith, entry)
         }
+    }
+
+    suspend fun replace(entry: MemoryEntry) {
+        store.replace(entry)
     }
 
     suspend fun draftMacro(title: String, prompt: String): Boolean {
@@ -118,18 +129,12 @@ fun MemorySection(vm: MemoryViewModel = hiltViewModel()) {
     var macroTitle by remember { mutableStateOf("") }
     var macroPrompt by remember { mutableStateOf("") }
     var clearConfirm by remember { mutableStateOf(false) }
+    var conflict by remember { mutableStateOf<MemoryViewModel.AddResult.Conflict?>(null) }
 
     val invalidText = stringResource(R.string.memory_invalid)
     val duplicateText = stringResource(R.string.memory_duplicate)
     val conflictText = stringResource(R.string.memory_conflict)
     val noSlotsText = stringResource(R.string.memory_macro_no_slots)
-    fun refusal(code: String) = when {
-        code == "invalid" -> invalidText
-        code == "duplicate" -> duplicateText
-        code.startsWith("conflict:") -> "$conflictText (${code.removePrefix("conflict:")})"
-        else -> code
-    }
-
     // SettingsPage already owns a verticalScroll; a nested LazyColumn here crashes on infinite height.
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         run {
@@ -176,7 +181,12 @@ fun MemorySection(vm: MemoryViewModel = hiltViewModel()) {
                     DButton(stringResource(R.string.memory_add), {
                         scope.launch(Dispatchers.IO) {
                             val r = vm.add(key, value, kind)
-                            hint = if (r == null) { key = ""; value = ""; null } else refusal(r)
+                            when (r) {
+                                MemoryViewModel.AddResult.Added -> { key = ""; value = ""; hint = null }
+                                MemoryViewModel.AddResult.Duplicate -> hint = duplicateText
+                                MemoryViewModel.AddResult.Invalid -> hint = invalidText
+                                is MemoryViewModel.AddResult.Conflict -> { hint = conflictText; conflict = r }
+                            }
                         }
                     }, size = BtnSize.Sm)
                 }
@@ -188,6 +198,7 @@ fun MemorySection(vm: MemoryViewModel = hiltViewModel()) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Tag(stringResource(kindLabel(e.kind)), if (e.pinned) Tone.Info else Tone.Neutral)
+                            if (MemoryLogic.isExpired(e, System.currentTimeMillis())) Tag(stringResource(R.string.memory_expired), Tone.Warn)
                             Text(e.key, style = DshType.s14, color = c.labelPrimary)
                         }
                         Text(e.value, style = DshType.s14, color = c.labelPrimary)
@@ -244,6 +255,21 @@ fun MemorySection(vm: MemoryViewModel = hiltViewModel()) {
         DButton(stringResource(R.string.memory_clear), { vm.clear(); clearConfirm = false }, variant = BtnVariant.Danger)
     }) {
         Text(stringResource(R.string.memory_clear_body, memories.size), style = DshType.s14)
+    }
+    conflict?.let { cfl ->
+        DDialog({ conflict = null }, stringResource(R.string.memory_conflict_title), buttons = {
+            DButton(stringResource(R.string.memory_keep_existing), { conflict = null }, variant = BtnVariant.Outline)
+            DButton(stringResource(R.string.memory_replace_new), {
+                val candidate = cfl.candidate
+                conflict = null
+                scope.launch(Dispatchers.IO) { vm.replace(candidate); key = ""; value = ""; hint = null }
+            }, variant = BtnVariant.Primary)
+        }) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.memory_conflict_existing, cfl.existing.value), style = DshType.s14)
+                Text(stringResource(R.string.memory_conflict_new, cfl.candidate.value), style = DshType.s14)
+            }
+        }
     }
 }
 

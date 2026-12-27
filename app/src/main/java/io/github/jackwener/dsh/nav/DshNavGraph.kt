@@ -51,6 +51,7 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
     val open: (Route) -> Unit = { nav.navigate(it) }
     composable<HomeRoute> { HomeScreen(home(), onSettings = { nav.openSettings(it) },
         onAutomation = { nav.navigate(AutomationRoute) }, onOverview = { nav.navigate(OverviewRoute) },
+        onEngine = { nav.navigate(EngineRoute) },
         onPanel = { open(PanelRoute(it)) }) }
     composable<OnboardingRoute> { e -> OnboardingPage(nav, e, keyStep = false) }
     composable<OnboardingKeyRoute> { e -> OnboardingPage(nav, e, keyStep = true) }
@@ -72,6 +73,9 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
             onOpenAutomation = { nav.navigate(AutomationRoute) },
             onOpenRule = { open(RuleRoute(it.toString())) },
             onOpenSession = { sid -> home().open(sid); nav.toHome() })
+    }
+    composable<EngineRoute> { e ->
+        io.github.jackwener.dsh.feature.settings.EngineScreen(onBack = { nav.up(e) })
     }
     // Outside the settings graph: reached from the drawer as well as from a plugin's page; a page link pushes another.
     composable<PanelRoute> { e -> PanelScreen(onBack = { nav.up(e) }, onOpenPage = { open(PanelRoute(it)) }) }
@@ -109,9 +113,6 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
         } }
         composable<AppPrivacyDetailRoute> { e -> InSettings(nav, e) {
             io.github.jackwener.dsh.feature.settings.AppPrivacyDetailScreen(e.toRoute<AppPrivacyDetailRoute>().pkg, onBack = { nav.up(e) }, onOpenNotes = { open(AppNotesGroupRoute(it)) })
-        } }
-        composable<DiagnosticsRoute> { e -> InSettings(nav, e) {
-            io.github.jackwener.dsh.feature.settings.DiagnosticsScreen(onBack = { nav.up(e) })
         } }
         composable<ShellGuideRoute> { e -> InSettings(nav, e) {
             io.github.jackwener.dsh.feature.settings.ChannelGuideScreen(io.github.jackwener.dsh.feature.settings.ChannelGuide.Shizuku, onBack = { nav.up(e) })

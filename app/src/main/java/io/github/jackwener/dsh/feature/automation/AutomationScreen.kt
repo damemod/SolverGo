@@ -278,6 +278,10 @@ fun RuleDetailScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit, onEdit
                     val outcome = when {
                         run.outcome == "ok" -> stringResource(R.string.run_outcome_ok)
                         run.outcome == "started" -> stringResource(R.string.run_outcome_started)
+                        run.outcome == "skipped:paused" -> stringResource(R.string.run_outcome_skipped_paused)
+                        run.outcome == "skipped:daily_limit" -> stringResource(R.string.run_outcome_skipped_daily_limit)
+                        run.outcome.startsWith("skipped:") ->
+                            stringResource(R.string.run_outcome_skipped, run.outcome.substringAfter(':', "").trim().ifEmpty { run.outcome })
                         run.outcome.startsWith("fail") || run.outcome.startsWith("error") ->
                             stringResource(R.string.run_outcome_failed, run.outcome.substringAfter(':', "").trim().ifEmpty { run.outcome })
                         else -> run.outcome

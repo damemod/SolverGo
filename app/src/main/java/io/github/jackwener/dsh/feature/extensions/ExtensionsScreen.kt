@@ -3,6 +3,7 @@ package io.github.jackwener.dsh.feature.extensions
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +48,7 @@ import io.github.jackwener.dsh.core.designsystem.DotKind
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.EmptyNote
+import io.github.jackwener.dsh.core.designsystem.FilterPill
 import io.github.jackwener.dsh.core.designsystem.IconBtn
 import io.github.jackwener.dsh.core.designsystem.MenuItem
 import io.github.jackwener.dsh.core.designsystem.Radius
@@ -119,8 +122,8 @@ fun extensionsPageTitle(route: Route, vm: ExtensionsViewModel = hiltViewModel())
     val list by vm.store.list.collectAsStateWithLifecycle()
     val lang = language()
     return when (route) {
-        is PluginRoute -> list?.plugins?.firstOrNull { it.name == route.name }?.displayTitle ?: route.name
-        is MarketEntryRoute -> vm.market.state.value.entries.firstOrNull { it.second.name == route.name }?.second?.title(lang) ?: route.name
+        is PluginRoute -> list?.plugins?.firstOrNull { it.name == route.name }?.displayTitle?.let(PluginText::clean) ?: route.name
+        is MarketEntryRoute -> vm.market.state.value.entries.firstOrNull { it.second.name == route.name }?.second?.title(lang)?.let(PluginText::clean) ?: route.name
         IndexesRoute -> stringResource(R.string.ext_manage_indexes)
         BuiltinPluginsRoute -> stringResource(R.string.ext_builtin)
         is BuiltinPluginRoute -> vm.inventory.value?.entries?.firstOrNull { it.moduleName == route.module }
@@ -141,7 +144,7 @@ fun ExtensionsSubPage(route: Route, onBack: () -> Unit, toSection: () -> Unit, o
         is PluginRoute -> PluginDetailPage(vm, route.name, onBack = onBack, onOpenPanel = { open(io.github.jackwener.dsh.nav.PanelRoute(it)) })
         is MarketEntryRoute -> MarketEntryPage(vm, route.url, route.name, onInstalled = onBack)
         IndexesRoute -> IndexesPage(vm)
-        BuiltinPluginsRoute -> BuiltinPluginsScreen(vm)
+        BuiltinPluginsRoute -> BuiltinPluginsScreen(vm, open)
         is BuiltinPluginRoute -> BuiltinPluginScreen(vm, route.module)
         is McpRoute -> McpEditorPage(vm, route.id, route.npm, onDone = onBack)
         else -> {}
@@ -168,30 +171,91 @@ private fun ExtensionsTabs(vm: ExtensionsViewModel, open: (Route) -> Unit) {
 }
 
 /** 内置插件: one entry per upstream Loader module, from `pluginInventory/list`. */
+private data class BuiltinModule(
+    val module: String, val title: String, val desc: String?, val phase: String?, val disabled: Boolean,
+    val tools: List<String>, val commands: List<String>, val configurable: Boolean, val diagnostic: String?,
+    val hidden: Boolean,
+)
+
 @Composable
 private fun BuiltinPluginsScreen(vm: ExtensionsViewModel, open: (Route) -> Unit = {}) {
     val c = Dsh.colors
     val inventory by vm.inventory.collectAsStateWithLifecycle()
     val loadError by vm.inventoryError.collectAsStateWithLifecycle()
     val lang = language()
-    LaunchedEffect(Unit) { vm.loadInventory(); vm.loadBuiltins() }
-    Text(stringResource(R.string.ext_builtin_desc), Modifier.padding(vertical = 8.dp), style = DshType.xs13, color = c.labelTertiary)
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(0) }
+    LaunchedEffect(Unit) { vm.loadInventory() }
     loadError?.let { Text(stringResource(R.string.ext_builtin_load_failed, it), Modifier.padding(vertical = 8.dp), style = DshType.xs13, color = c.error) }
-    val groups = inventory?.entries.orEmpty().groupBy { it.moduleName }
+    val modules = remember(inventory, lang) {
+        inventory?.entries.orEmpty().groupBy { it.moduleName }.map { (module, rows) ->
+            val ids = rows.map { it.entryId }.toSet()
+            val matches = { owner: String -> owner == module || owner in ids }
+            val rawTitle = rows.firstNotNullOfOrNull { it.meta?.title?.get(lang)?.ifBlank { null } } ?: module
+            val rawDesc = rows.firstNotNullOfOrNull { it.meta?.description?.get(lang)?.ifBlank { null } }
+            val toolNames = inventory?.tools.orEmpty().filter { matches(it.owner) }.map { it.name }
+            val commandNames = inventory?.commands.orEmpty().filter { matches(it.owner) }.map { it.name }
+            BuiltinModule(
+                module = module,
+                title = PluginText.clean(rawTitle),
+                desc = rawDesc?.let(PluginText::clean),
+                phase = rows.firstOrNull { it.fiberPhase == "failed" }?.fiberPhase
+                    ?: rows.firstOrNull { it.fiberPhase == "active" }?.fiberPhase
+                    ?: rows.firstOrNull()?.fiberPhase,
+                disabled = rows.all { !it.enabled },
+                tools = toolNames.map(PluginText::clean),
+                commands = commandNames.map(PluginText::clean),
+                configurable = rows.any { it.configurable && it.enabled },
+                diagnostic = rows.firstNotNullOfOrNull { it.diagnostic },
+                hidden = PluginText.hasHidden(rawTitle, rawDesc, toolNames, commandNames),
+            )
+        }
+    }
+    val groups = modules.filter { m ->
+        val okFilter = when (filter) {
+            1 -> !m.disabled && m.phase == "active"
+            2 -> m.phase == "failed"
+            3 -> m.configurable
+            else -> true
+        }
+        okFilter && (query.isBlank() || MarketIndex.matches(query, listOf(m.module, m.title, m.desc ?: "") + m.tools + m.commands))
+    }.associate { it.module to it }
+    SettingsCard(Modifier.padding(bottom = 4.dp)) {
+        val active = modules.count { !it.disabled && it.phase == "active" }
+        val bad = modules.count { it.phase == "failed" }
+        SettingsRow(
+            stringResource(R.string.ext_builtin_overview, modules.size),
+            stringResource(R.string.ext_builtin_overview_desc, active, bad, modules.count { it.configurable }),
+            divider = false, stacked = true,
+            leading = { StateDot(if (bad > 0) DotKind.Error else if (modules.isEmpty()) DotKind.Idle else DotKind.Done) },
+        )
+    }
+    Text(stringResource(R.string.ext_builtin_desc), Modifier.padding(vertical = 8.dp), style = DshType.xs13, color = c.labelTertiary)
+    DInput(query, { query = it }, placeholder = stringResource(R.string.ext_builtin_search))
+    Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(
+            stringResource(R.string.ext_builtin_filter_all, modules.size),
+            stringResource(R.string.ext_builtin_filter_active),
+            stringResource(R.string.ext_builtin_filter_failed),
+            stringResource(R.string.ext_builtin_filter_configurable),
+        ).forEachIndexed { i, label -> FilterPill(label, filter == i, { filter = i }) }
+    }
     if (inventory != null && groups.isEmpty()) EmptyNote(stringResource(R.string.ext_builtin_none))
     SettingsCard {
-        groups.entries.forEachIndexed { i, (module, rows) ->
-            val title = rows.firstNotNullOfOrNull { it.meta?.title?.get(lang)?.ifBlank { null } } ?: module
-            val desc = rows.firstNotNullOfOrNull { it.meta?.description?.get(lang)?.ifBlank { null } }
-            val tools = inventory?.tools?.count { t -> rows.any { it.entryId == t.owner || it.moduleName == t.owner } } ?: 0
-            val commands = inventory?.commands?.count { cmd -> rows.any { it.entryId == cmd.owner || it.moduleName == cmd.owner } } ?: 0
-            val phase = rows.firstOrNull { it.fiberPhase == "failed" }?.fiberPhase
-                ?: rows.firstOrNull { it.fiberPhase == "active" }?.fiberPhase
-                ?: rows.firstOrNull()?.fiberPhase
-            SettingsRow(title, desc ?: stringResource(R.string.ext_builtin_summary, phaseLabel(phase), tools, commands),
-                divider = i > 0, onClick = { open(BuiltinPluginRoute(module)) },
-                leading = { StateDot(builtinDot(phase, rows.all { !it.enabled })) },
-                trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
+        groups.values.forEachIndexed { i, m ->
+            SettingsRow(m.title, m.desc ?: stringResource(R.string.ext_builtin_summary, phaseLabel(m.phase), m.tools.size, m.commands.size),
+                divider = i > 0, onClick = { open(BuiltinPluginRoute(m.module)) },
+                leading = { StateDot(builtinDot(m.phase, m.disabled)) },
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (m.hidden) Tag(stringResource(R.string.ext_hidden_chars_tag), Tone.Warn)
+                        when {
+                            m.phase == "failed" -> Tag(stringResource(R.string.ext_builtin_phase_failed), Tone.Error)
+                            m.configurable -> Tag(stringResource(R.string.ext_builtin_configurable), Tone.Info)
+                        }
+                        DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary)
+                    }
+                })
         }
     }
 }
@@ -217,16 +281,18 @@ private fun phaseLabel(phase: String?) = stringResource(when (phase) {
 private fun BuiltinPluginScreen(vm: ExtensionsViewModel, module: String) {
     val c = Dsh.colors
     val inventory by vm.inventory.collectAsStateWithLifecycle()
-    val builtins by vm.builtins.collectAsStateWithLifecycle()
     val lang = language()
-    LaunchedEffect(Unit) { vm.loadInventory(); vm.loadBuiltins() }
+    LaunchedEffect(Unit) { vm.loadInventory() }
     val rows = inventory?.entries.orEmpty().filter { it.moduleName == module }
     val ids = rows.map { it.entryId }.toSet()
     val matches = { owner: String -> owner == module || owner in ids }
     val tools = inventory?.tools.orEmpty().filter { matches(it.owner) }.map { it.name }
     val commands = inventory?.commands.orEmpty().filter { matches(it.owner) }
-    val title = rows.firstNotNullOfOrNull { it.meta?.title?.get(lang)?.ifBlank { null } } ?: module
-    val desc = rows.firstNotNullOfOrNull { it.meta?.description?.get(lang)?.ifBlank { null } }
+    val rawTitle = rows.firstNotNullOfOrNull { it.meta?.title?.get(lang)?.ifBlank { null } } ?: module
+    val rawDesc = rows.firstNotNullOfOrNull { it.meta?.description?.get(lang)?.ifBlank { null } }
+    val title = PluginText.clean(rawTitle)
+    val desc = rawDesc?.let(PluginText::clean)
+    val hidden = PluginText.hasHidden(rawTitle, rawDesc, tools, commands.map { it.name })
     SettingsGroupTitle(title)
     SettingsCard {
         SettingsRow(phaseLabel(rows.firstOrNull { it.fiberPhase == "failed" }?.fiberPhase
@@ -234,6 +300,8 @@ private fun BuiltinPluginScreen(vm: ExtensionsViewModel, module: String) {
             ?: rows.firstOrNull()?.fiberPhase),
             desc ?: module, divider = false, stacked = true,
             leading = { StateDot(builtinDot(rows.firstOrNull()?.fiberPhase, rows.all { !it.enabled })) })
+        if (hidden) SettingsRow(stringResource(R.string.ext_hidden_chars_title), stringResource(R.string.ext_hidden_chars_body),
+            leading = { StateDot(DotKind.Warn) })
         rows.firstNotNullOfOrNull { it.diagnostic }?.let { d ->
             Text(d.take(240), Modifier.padding(start = 52.dp, end = 16.dp, bottom = 10.dp),
                 style = DshType.xxs12, color = c.warnLabel, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -244,12 +312,12 @@ private fun BuiltinPluginScreen(vm: ExtensionsViewModel, module: String) {
         SettingsCard {
             SettingsRow(stringResource(R.string.ext_builtin_summary, phaseLabel(rows.firstOrNull()?.fiberPhase), tools.size, commands.size),
                 null, divider = false, stacked = true) {
-                if (tools.isNotEmpty()) Text(tools.joinToString(" · "), style = DshType.mono11, color = c.labelSecondary)
-                if (commands.isNotEmpty()) Text(commands.joinToString(" · ") { "/" + it.name }, style = DshType.mono11, color = c.labelSecondary)
+                if (tools.isNotEmpty()) Text(tools.joinToString(" · ") { PluginText.clean(it) }, style = DshType.mono11, color = c.labelSecondary)
+                if (commands.isNotEmpty()) Text(commands.joinToString(" · ") { "/" + PluginText.clean(it.name) }, style = DshType.mono11, color = c.labelSecondary)
             }
         }
     }
-    val configIds = builtins.entries.filter { it.module == module }.map { it.entryId }
+    val configIds = rows.filter { it.configurable && it.enabled }.map { it.entryId }
     if (configIds.isNotEmpty()) {
         SettingsGroupTitle(stringResource(R.string.ext_builtin_settings))
         configIds.forEach { ConfigForm(vm, it) }
@@ -371,7 +439,7 @@ private fun PluginsTab(vm: ExtensionsViewModel, open: (Route) -> Unit) {
     val plugins = list?.plugins.orEmpty().filter { query.isBlank() || direct != null || MarketIndex.matches(query, listOf(it.name) + it.title?.all.orEmpty() + it.description?.all.orEmpty()) }
     val updates = list?.updates.orEmpty()
     if (updates.isNotEmpty() && query.isBlank()) SettingsCard(Modifier.padding(top = 12.dp)) {
-        SettingsRow(stringResource(R.string.ext_updates_title, updates.size), updates.joinToString(", ") { "${it.displayTitle} ${it.update?.version}" },
+        SettingsRow(stringResource(R.string.ext_updates_title, updates.size), updates.joinToString(", ") { "${PluginText.clean(it.displayTitle)} ${it.update?.version}" },
             divider = false, trailing = { DButton(stringResource(R.string.ext_update_all), { vm.updateAll() }, size = BtnSize.Sm) })
     }
     SettingsGroupTitle(stringResource(R.string.ext_installed, list?.plugins?.size ?: 0))
@@ -416,17 +484,24 @@ private fun PluginsTab(vm: ExtensionsViewModel, open: (Route) -> Unit) {
 internal fun PluginRow(p: ExtPlugin, divider: Boolean, busy: Boolean, onOpen: () -> Unit, onToggle: (Boolean) -> Unit) {
     val c = Dsh.colors
     val context = LocalContext.current
-    SettingsRow(p.displayTitle, statusLine(p), divider = divider, onClick = onOpen,
+    var confirmEnable by remember { mutableStateOf(false) }
+    val hidden = PluginText.hasHidden(p)
+    SettingsRow(PluginText.clean(p.displayTitle), statusLine(p), divider = divider, onClick = onOpen,
         leading = { PluginIcon(p.iconDataUrl, statusDot(p)) },
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 p.version?.let { Text(it, style = DshType.mono11, color = c.labelTertiary, maxLines = 1) }
+                if (hidden) Tag(stringResource(R.string.ext_hidden_chars_tag), Tone.Warn)
                 if (p.update?.compatible == true) Tag(stringResource(R.string.ext_update_available_tag), Tone.Info)
                 if (busy) Spinner(14.dp)
                 else if (p.status == ExtStatus.SUSPENDED) Tag(stringResource(R.string.ext_status_suspended), Tone.Warn)
-                else DSwitch(p.enabled, onToggle)
+                else DSwitch(p.enabled, { on -> if (on && hidden) confirmEnable = true else onToggle(on) })
             }
         })
+    if (confirmEnable) DDialog({ confirmEnable = false }, stringResource(R.string.ext_hidden_chars_enable), buttons = {
+        DButton(stringResource(R.string.cancel), { confirmEnable = false }, variant = BtnVariant.Outline)
+        DButton(stringResource(R.string.ext_enable), { confirmEnable = false; onToggle(true) }, variant = BtnVariant.Danger)
+    }) { Text(stringResource(R.string.ext_hidden_chars_body), style = DshType.s14) }
     if (p.status == ExtStatus.FAILED || p.status == ExtStatus.WAITING || p.status == ExtStatus.INCOMPATIBLE) p.statusDetail?.let { d ->
         Text(ExtText.error(context, d), Modifier.padding(start = 52.dp, end = 16.dp, bottom = 10.dp), style = DshType.xxs12, color = c.warnLabel, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
@@ -498,8 +573,8 @@ private fun MarketRow(e: MarketEntry, lang: String, meta: MarketIndexMetadata?, 
     val c = Dsh.colors
     val v = e.installVersion
     val compatible = v?.compatibility?.compatible != false
-    val sub = listOfNotNull(e.author, e.description?.get(lang)?.takeIf { it.isNotBlank() }).joinToString(" · ")
-    SettingsRow(e.title(lang), sub.ifEmpty { null }, divider = divider, onClick = onOpen,
+    val sub = listOfNotNull(e.author?.let(PluginText::clean), e.description?.get(lang)?.takeIf { it.isNotBlank() }?.let(PluginText::clean)).joinToString(" · ")
+    SettingsRow(PluginText.clean(e.title(lang)), sub.ifEmpty { null }, divider = divider, onClick = onOpen,
         leading = { PluginIcon(e.icon, null) },
         trailing = {
             when {

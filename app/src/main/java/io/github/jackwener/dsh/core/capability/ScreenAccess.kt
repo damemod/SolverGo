@@ -74,12 +74,15 @@ class ScreenAccess @Inject constructor(
             ?: runCatching { agent.tasks().firstOrNull { it.displayId == displayId }?.packageName }.getOrNull()
 
     /**
-     * Structural read with the selected channel: accessibility tree, shell `uiautomator` (main
-     * display only), never a silent switch to another display. Returns an empty hierarchy (not
-     * null) for a genuinely blank accessibility screen so OCR can still be tried by the caller.
+     * Structural read with the selected channel: accessibility tree, or shell `uiautomator`
+     * (the main display uses the smaller single-display classic dump; a background agent screen
+     * uses `--windows` filtered on-device to [displayId]). Never a silent switch to another
+     * display. Returns an empty hierarchy (not null) for a genuinely blank accessibility screen
+     * so OCR can still be tried by the caller.
      */
     suspend fun structure(displayId: Int, fresh: Boolean): Outcome {
         var hiddenSelf = false
+        var forceFresh = fresh
         val mode = mode()
         while (true) {
             val a11y = DshAccessibilityService.instance
@@ -94,12 +97,14 @@ class ScreenAccess @Inject constructor(
                 lastError = null
                 return Outcome(Structure(a11ySnap, "accessibility"))
             }
-            if (mode.shellScreen && displayId == Display.DEFAULT_DISPLAY) {
-                val out = shellUi.read(fresh)
+            if (mode.shellScreen) {
+                val out = shellUi.read(displayId, forceFresh)
                 val parsed = out.dump
                 if (parsed != null) {
                     if (parsed.packageName == context.packageName && !hiddenSelf) {
                         hiddenSelf = true
+                        shellUi.invalidate(displayId)
+                        forceFresh = true
                         DshUi.hideForScreenAction()
                         delay(200)
                         continue
@@ -136,7 +141,9 @@ class ScreenAccess @Inject constructor(
         var bmp: Bitmap? = null
         var errorCode: Int? = null
         if (mode.shellScreen) {
-            bmp = deviceShell.captureMain(1080)?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+            // Full-size capture: a 1080 downscale on a wider main screen made OCR pixel coordinates
+            // disagree with input/metrics coordinates.
+            bmp = deviceShell.captureMain(0)?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
         }
         if (bmp == null && mode.a11yScreen) {
             val a11y = DshAccessibilityService.instance

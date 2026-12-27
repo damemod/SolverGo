@@ -45,4 +45,96 @@ class UiHierarchyTest {
         assertNull(UiHierarchy.parse("ERROR: could not get idle state."))
         assertNull(UiHierarchy.parse("""<hierarchy rotation="0"><node text="x" package="p" bounds="[0,0][0,0]"/></hierarchy>"""))
     }
+
+    private fun node(
+        text: String,
+        pkg: String,
+        bounds: String = "[0,0][100,100]",
+        cls: String = "android.widget.TextView",
+        password: Boolean = false,
+        clickable: Boolean = false,
+        desc: String = "",
+    ) = """
+        <node index="0" text="$text" resource-id="" class="$cls" package="$pkg" content-desc="$desc"
+          checkable="false" checked="false" clickable="$clickable" enabled="true" focusable="false" focused="false"
+          scrollable="false" long-clickable="false" password="$password" selected="false" bounds="$bounds" />
+    """.trimIndent()
+
+    private val windowsXml = """
+        <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+        <displays>
+          <display id="0" name="Built-in">
+            <window index="0" title="Main" bounds="[0,0][1080,2400]" active="true" focused="true" accessibility-focused="false" id="1" layer="1" type="APPLICATION">
+              <hierarchy rotation="0">
+                ${node("主屏标题", "com.main.app")}
+              </hierarchy>
+            </window>
+            <window index="1" title="StatusBar" bounds="[0,0][1080,80]" active="false" focused="false" accessibility-focused="false" id="2" layer="2" type="SYSTEM">
+              <hierarchy rotation="0">
+                ${node("12:00", "com.android.systemui")}
+              </hierarchy>
+            </window>
+          </display>
+          <display id="7" name="DSH Agent Display">
+            <window index="0" title="Behind" bounds="[0,0][1080,2280]" active="false" focused="false" accessibility-focused="false" id="3" layer="1" type="APPLICATION">
+              <hierarchy rotation="0">
+                ${node("后窗按钮", "com.behind.app", "[10,20][30,40]", clickable = true)}
+              </hierarchy>
+            </window>
+            <window index="1" title="Foreground" bounds="[0,0][1080,2280]" active="true" focused="true" accessibility-focused="false" id="4" layer="2" type="APPLICATION">
+              <hierarchy rotation="0">
+                ${node("前窗文本", "com.agent.app", "[50,60][70,80]")}
+                ${node("secret", "com.agent.app", cls = "android.widget.EditText", password = true)}
+                ${node("", "com.agent.app", desc = "返回")}
+              </hierarchy>
+            </window>
+            <window index="2" title="System" bounds="[0,0][1080,80]" active="false" focused="false" accessibility-focused="false" id="5" layer="3" type="SYSTEM">
+              <hierarchy rotation="0">
+                ${node("7:00", "com.android.systemui")}
+              </hierarchy>
+            </window>
+          </display>
+        </displays>
+    """.trimIndent()
+
+    @Test fun `display-filtered windows dump reads only the requested background display`() {
+        val r = UiHierarchy.parseDisplays(windowsXml, 7)!!
+        // Active application window labels the screen and comes before the window behind it.
+        assertEquals("com.agent.app", r.packageName)
+        assertEquals("前窗文本", r.elements[0].text)
+        assertEquals(60, r.elements[0].x)
+        assertEquals(70, r.elements[0].y)
+        assertNull(r.elements[1].text)
+        assertTrue(r.elements[1].password)
+        assertEquals("返回", r.elements[2].desc)
+        assertTrue("主屏标题" !in r.elements.mapNotNull { it.text })
+        assertTrue(r.elements.any { it.text == "后窗按钮" }) // still present after the foreground window
+        val system = r.elements.first { it.text == "7:00" }
+        assertTrue(system.system)
+        assertTrue(r.elements.none { it.text == "12:00" })
+    }
+
+    @Test fun `main display keeps its own windows and system bars`() {
+        val r = UiHierarchy.parseDisplays(windowsXml, 0)!!
+        assertEquals("com.main.app", r.packageName)
+        assertEquals(listOf("主屏标题", "12:00"), r.elements.mapNotNull { it.text })
+        assertTrue(r.elements[1].system)
+    }
+
+    @Test fun `missing display or malformed window xml refuses instead of reading another display`() {
+        assertNull(UiHierarchy.parseDisplays(windowsXml, 8))
+        assertNull(UiHierarchy.parseDisplays(windowsXml.replace("</displays>", ""), 7))
+        assertNull(UiHierarchy.parseDisplays(xml, 0))
+        assertNull(UiHierarchy.parseDisplays("ERROR: no windows", 7))
+    }
+
+    @Test fun `sed-style single display fragment parses only when the id matches`() {
+        val start = windowsXml.indexOf("""<display id="7"""")
+        val end = windowsXml.indexOf("</display>", start) + "</display>".length
+        val fragment = windowsXml.substring(start, end)
+        val r = UiHierarchy.parseDisplays(fragment, 7)!!
+        assertEquals("com.agent.app", r.packageName)
+        assertTrue(r.elements.any { it.text == "前窗文本" })
+        assertNull(UiHierarchy.parseDisplays(fragment, 0))
+    }
 }

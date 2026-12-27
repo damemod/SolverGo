@@ -65,6 +65,15 @@ class MemoryStore @Inject constructor(@ApplicationContext private val context: C
         }
     }
 
+    /** User-confirmed replacement for a conflicting same (kind, key) entry. */
+    suspend fun replace(entry: MemoryEntry) {
+        context.memoryStore.edit { prefs ->
+            val current = runCatching { Json.decodeFromString(ListSerializer(MemoryEntry.serializer()), prefs[memoriesKey].orEmpty()) }.getOrDefault(emptyList())
+            val next = MemoryLogic.replace(current, entry).take(MAX_MEMORIES)
+            prefs[memoriesKey] = Json.encodeToString(ListSerializer(MemoryEntry.serializer()), next)
+        }
+    }
+
     /** Episodic rows replace the previous episode with the same key (latest outcome wins, no conflict). */
     suspend fun rememberEpisode(entry: MemoryEntry) {
         if (entry.kind != MemoryKind.Episode) return

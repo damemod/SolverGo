@@ -25,89 +25,181 @@ object UiHierarchy {
     /** Null when the text is not a complete hierarchy (truncated output, an error line, unrelated XML). */
     fun parse(xml: String): Result? {
         if (!xml.contains("<hierarchy") || !xml.contains("</hierarchy>")) return null
-        val doc = try {
-            val factory = DocumentBuilderFactory.newInstance().apply {
-                isNamespaceAware = false
-                isExpandEntityReferences = false
-                runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-                runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
-                runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
-            }
-            factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
-        } catch (_: Throwable) {
-            return null
-        }
-        val root = doc.documentElement ?: return null
+        val root = parseDocument(xml)?.documentElement ?: return null
         if (root.tagName != "hierarchy") return null
         val elements = ArrayList<UiElement>()
         val packages = LinkedHashSet<String>()
-
-        fun walk(node: Element, depth: Int) {
-            var childDepth = depth
-            val pkg = node.getAttribute("package").takeIf { it.isNotBlank() }
-            if (pkg != null) packages += pkg
-            val password = node.getAttribute("password") == "true"
-            val text = if (password) null else node.getAttribute("text").takeIf { it.isNotBlank() }?.take(MAX_TEXT)
-            val desc = if (password) null else node.getAttribute("content-desc").takeIf { it.isNotBlank() }?.take(MAX_TEXT)
-            val cls = node.getAttribute("class").substringAfterLast('.').ifBlank { "View" }
-            val clickable = node.getAttribute("clickable") == "true"
-            val longClickable = node.getAttribute("long-clickable") == "true"
-            val scrollable = node.getAttribute("scrollable") == "true"
-            val checkable = node.getAttribute("checkable") == "true"
-            val editable = cls.contains("EditText") || node.getAttribute("editable") == "true"
-            val interesting = password || text != null || desc != null || clickable || longClickable ||
-                scrollable || checkable || editable
-            if (interesting && depth < MAX_DEPTH) {
-                val bounds = BOUNDS.find(node.getAttribute("bounds"))?.groupValues
-                if (bounds != null && bounds.size == 5) {
-                    val left = bounds[1].toIntOrNull() ?: 0
-                    val top = bounds[2].toIntOrNull() ?: 0
-                    val right = bounds[3].toIntOrNull() ?: 0
-                    val bottom = bounds[4].toIntOrNull() ?: 0
-                    if (right > left && bottom > top) {
-                        val flags = buildList {
-                            if (clickable) add("click")
-                            if (longClickable) add("long")
-                            if (editable) add("edit")
-                            if (scrollable) add("scroll")
-                            if (checkable) add(if (node.getAttribute("checked") == "true") "checked" else "unchecked")
-                            if (node.getAttribute("enabled") == "false") add("disabled")
-                            if (node.getAttribute("focused") == "true") add("focused")
-                        }
-                        val resId = node.getAttribute("resource-id").takeIf { it.isNotBlank() }?.substringAfter(":id/")
-                        elements += UiElement(
-                            cls = cls,
-                            text = text,
-                            desc = desc,
-                            resId = resId,
-                            x = (left + right) / 2,
-                            y = (top + bottom) / 2,
-                            depth = depth,
-                            flags = flags,
-                            editable = editable,
-                            system = pkg == SYSTEM_UI,
-                            password = password,
-                        )
-                    }
-                }
-                childDepth = depth + 1
-            }
-            var child = node.firstChild
-            while (child != null) {
-                if (child is Element && child.tagName == "node") walk(child, childDepth)
-                child = child.nextSibling
-            }
-        }
-
         var child = root.firstChild
         while (child != null) {
-            if (child is Element && child.tagName == "node") walk(child, 0)
+            if (child is Element && child.tagName == "node") walkNode(child, 0, false, elements, packages)
             child = child.nextSibling
         }
+        return finish(packages, elements)
+    }
+
+    /**
+     * Parses `uiautomator dump --windows` XML and returns only [displayId]'s windows. A background
+     * display must never silently read display 0: when [displayId] is absent this returns null.
+     * Application windows come first (the active one labels the screen), system windows are
+     * auxiliary and marked [UiElement.system]; keyboards and overlays are left out the same way as
+     * the accessibility snapshot. DSH's own active window is kept on purpose so [ScreenAccess] can
+     * see that DSH is foreground, hide its own panel, and read again instead of reading the app
+     * underneath the panel.
+     */
+    fun parseDisplays(xml: String, displayId: Int): Result? {
+        if (!xml.contains("<displays") && !xml.contains("<display")) return null
+        val root = parseDocument(xml)?.documentElement ?: return null
+        // ShellUiReader runs an on-device sed range filter before transferring anything, so the
+        // normal production input is a single `<display id="N">…</display>` fragment. The full
+        // `<displays>…</displays>` form is still accepted for direct parser tests and for callers
+        // that have the whole dump in memory.
+        val display = when (root.tagName) {
+            "displays" -> childElements(root, "display").firstOrNull { it.getAttribute("id").toIntOrNull() == displayId }
+            "display" -> root.takeIf { it.getAttribute("id").toIntOrNull() == displayId }
+            else -> null
+        } ?: return null
+        val windows = ArrayList<Window>()
+        fun collect(win: Element) {
+            val hierarchy = childElements(win, "hierarchy").firstOrNull()
+            if (hierarchy != null) {
+                val type = win.getAttribute("type").ifBlank { "APPLICATION" }
+                val elements = ArrayList<UiElement>()
+                val packages = LinkedHashSet<String>()
+                var child = hierarchy.firstChild
+                while (child != null) {
+                    if (child is Element && child.tagName == "node")
+                        walkNode(child, 0, type == "SYSTEM", elements, packages)
+                    child = child.nextSibling
+                }
+                if (elements.isNotEmpty() || packages.isNotEmpty()) windows += Window(
+                    type = type,
+                    active = win.getAttribute("active") == "true",
+                    focused = win.getAttribute("focused") == "true",
+                    elements = elements,
+                    packages = packages.toList(),
+                )
+            }
+            childElements(win, "window").forEach(::collect)
+        }
+        childElements(display, "window").forEach(::collect)
+        if (windows.isEmpty()) return null
+        val apps = windows.filter { it.type == "APPLICATION" }
+        val orderedApps = apps.sortedWith(
+            compareByDescending<Window> { it.active }.thenByDescending { it.focused },
+        )
+        val system = windows.filter { it.type == "SYSTEM" }
+        val selected = orderedApps + system
+        val elements = ArrayList<UiElement>()
+        val packages = LinkedHashSet<String>()
+        for (w in selected) {
+            elements += w.elements
+            packages += w.packages
+        }
+        return finish(packages, elements)
+    }
+
+    private data class Window(
+        val type: String,
+        val active: Boolean,
+        val focused: Boolean,
+        val elements: List<UiElement>,
+        val packages: List<String>,
+    )
+
+    private fun finish(packages: Collection<String>, elements: List<UiElement>): Result? {
         if (elements.isEmpty()) return null
         // The active app window is what uiautomator dumps; system UI nodes are auxiliary. Prefer the
         // first non-system package so a status bar never labels the app.
         val packageName = packages.firstOrNull { it != SYSTEM_UI } ?: packages.firstOrNull()
         return Result(packageName, elements)
+    }
+
+    private fun parseDocument(xml: String): org.w3c.dom.Document? = try {
+        // A sed display fragment / test fixture may carry indentation before an XML declaration,
+        // which the JAXP parser rejects even though the XML is otherwise complete.
+        val text = xml.trimStart().removePrefix("\uFEFF")
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = false
+            isExpandEntityReferences = false
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        }
+        factory.newDocumentBuilder().parse(InputSource(StringReader(text)))
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun childElements(parent: Element, tag: String): List<Element> {
+        val out = ArrayList<Element>()
+        var child = parent.firstChild
+        while (child != null) {
+            if (child is Element && child.tagName == tag) out += child
+            child = child.nextSibling
+        }
+        return out
+    }
+
+    private fun walkNode(
+        node: Element,
+        depth: Int,
+        systemWindow: Boolean,
+        elements: MutableList<UiElement>,
+        packages: MutableSet<String>,
+    ) {
+        var childDepth = depth
+        val pkg = node.getAttribute("package").takeIf { it.isNotBlank() }
+        if (pkg != null) packages += pkg
+        val password = node.getAttribute("password") == "true"
+        val text = if (password) null else node.getAttribute("text").takeIf { it.isNotBlank() }?.take(MAX_TEXT)
+        val desc = if (password) null else node.getAttribute("content-desc").takeIf { it.isNotBlank() }?.take(MAX_TEXT)
+        val cls = node.getAttribute("class").substringAfterLast('.').ifBlank { "View" }
+        val clickable = node.getAttribute("clickable") == "true"
+        val longClickable = node.getAttribute("long-clickable") == "true"
+        val scrollable = node.getAttribute("scrollable") == "true"
+        val checkable = node.getAttribute("checkable") == "true"
+        val editable = cls.contains("EditText") || node.getAttribute("editable") == "true"
+        val interesting = password || text != null || desc != null || clickable || longClickable ||
+            scrollable || checkable || editable
+        if (interesting && depth < MAX_DEPTH) {
+            val bounds = BOUNDS.find(node.getAttribute("bounds"))?.groupValues
+            if (bounds != null && bounds.size == 5) {
+                val left = bounds[1].toIntOrNull() ?: 0
+                val top = bounds[2].toIntOrNull() ?: 0
+                val right = bounds[3].toIntOrNull() ?: 0
+                val bottom = bounds[4].toIntOrNull() ?: 0
+                if (right > left && bottom > top) {
+                    val flags = buildList {
+                        if (clickable) add("click")
+                        if (longClickable) add("long")
+                        if (editable) add("edit")
+                        if (scrollable) add("scroll")
+                        if (checkable) add(if (node.getAttribute("checked") == "true") "checked" else "unchecked")
+                        if (node.getAttribute("enabled") == "false") add("disabled")
+                        if (node.getAttribute("focused") == "true") add("focused")
+                    }
+                    val resId = node.getAttribute("resource-id").takeIf { it.isNotBlank() }?.substringAfter(":id/")
+                    elements += UiElement(
+                        cls = cls,
+                        text = text,
+                        desc = desc,
+                        resId = resId,
+                        x = (left + right) / 2,
+                        y = (top + bottom) / 2,
+                        depth = depth,
+                        flags = flags,
+                        editable = editable,
+                        system = systemWindow || pkg == SYSTEM_UI,
+                        password = password,
+                    )
+                }
+            }
+            childDepth = depth + 1
+        }
+        var child = node.firstChild
+        while (child != null) {
+            if (child is Element && child.tagName == "node") walkNode(child, childDepth, systemWindow, elements, packages)
+            child = child.nextSibling
+        }
     }
 }

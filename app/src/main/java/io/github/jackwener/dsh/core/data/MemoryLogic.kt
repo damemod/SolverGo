@@ -207,6 +207,23 @@ object MemoryLogic {
         return entries + entry.copy(key = sanitize(entry.key)!!, value = sanitize(entry.value)!!)
     }
 
+    /** Explicit user decision on a conflict: replace the same (kind, key), keeping pin/hits history. */
+    fun replace(entries: List<MemoryEntry>, entry: MemoryEntry): List<MemoryEntry> {
+        val cleanKey = sanitize(entry.key) ?: return entries
+        val cleanValue = sanitize(entry.value) ?: return entries
+        val old = entries.firstOrNull { it.kind == entry.kind && it.key.equals(cleanKey, ignoreCase = true) }
+        val next = entry.copy(
+            key = cleanKey,
+            value = cleanValue,
+            pinned = entry.pinned || old?.pinned == true,
+            hits = old?.hits ?: entry.hits,
+        )
+        return if (old == null) entries + next
+        else entries.map { if (it.kind == entry.kind && it.key.equals(cleanKey, ignoreCase = true)) next else it }
+    }
+
+    fun isExpired(entry: MemoryEntry, now: Long): Boolean = entry.validUntil != null && entry.validUntil <= now
+
     /** Build an episodic (outcome-tagged, turn-provenance) memory without ever storing secrets. */
     fun episode(key: String, value: String, turnIndex: Int, success: Boolean, now: Long): MemoryEntry? {
         val clean = sanitize(value) ?: return null

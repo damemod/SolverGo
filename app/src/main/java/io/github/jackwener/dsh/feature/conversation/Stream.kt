@@ -1,5 +1,9 @@
 package io.github.jackwener.dsh.feature.conversation
 
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
@@ -67,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collect
+import java.util.Locale
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.data.WorkDetails
 import io.github.jackwener.dsh.core.designsystem.BtnSize
@@ -572,12 +578,58 @@ private fun TailActions(turn: Turn, actions: TurnActions?) {
     val context = LocalContext.current
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(R.drawable.dsw_copy_outline, { copyText(context, turn.reply?.text ?: "") }, iconSize = 17.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.copy_reply))
+        turn.reply?.text?.takeIf { it.isNotBlank() }?.let { reply -> SpeakReply(reply) }
         // #2: a new reply to the same message, or a new conversation from here (both keep this one).
         turn.user?.let { u -> actions?.let { a ->
             IconBtn(R.drawable.dsw_refresh_outline, { a.retry(u) }, iconSize = 17.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.msg_retry))
             IconBtn(R.drawable.dsw_branch_outline, { a.fork() }, iconSize = 17.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.msg_fork))
         } }
     }
+}
+
+/** Offline system TTS for a reply; tapping again stops it, and leaving the screen releases the engine. */
+@Composable
+private fun SpeakReply(text: String) {
+    val c = Dsh.colors
+    val context = LocalContext.current
+    val main = remember { Handler(Looper.getMainLooper()) }
+    var tts by remember { mutableStateOf<TextToSpeech?>(null) }
+    var speaking by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context.applicationContext) { status ->
+            if (status != TextToSpeech.SUCCESS) return@TextToSpeech
+            val e = engine ?: return@TextToSpeech
+            e.language = Locale.getDefault()
+            e.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) { main.post { speaking = false } }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) { main.post { speaking = false } }
+                override fun onError(utteranceId: String?, errorCode: Int) { main.post { speaking = false } }
+            })
+            tts = e
+        }
+        onDispose {
+            tts = null
+            speaking = false
+            runCatching { engine?.stop() }
+            runCatching { engine?.shutdown() }
+        }
+    }
+    IconBtn(if (speaking) R.drawable.dsw_stop_fill else R.drawable.dsw_play_outline, {
+        val e = tts
+        if (e == null) {
+            android.widget.Toast.makeText(context, R.string.speak_unavailable, android.widget.Toast.LENGTH_SHORT).show()
+        } else if (speaking) {
+            e.stop()
+            speaking = false
+        } else {
+            e.language = Locale.getDefault()
+            speaking = e.speak(text, TextToSpeech.QUEUE_FLUSH, null, "reply") == TextToSpeech.SUCCESS
+        }
+    }, iconSize = 17.dp, tint = c.labelTertiary,
+        contentDescription = stringResource(if (speaking) R.string.stop_speaking else R.string.speak_reply))
 }
 
 /** Turn meta & token usage: hidden by default, revealed only when the user taps the assistant reply itself. */

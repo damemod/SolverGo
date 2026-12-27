@@ -217,7 +217,7 @@ interface RuleDao {
     @Insert suspend fun insertRun(r: RuleRunEntity)
     @Query("SELECT * FROM rule_runs WHERE ruleId = :ruleId ORDER BY firedAt DESC LIMIT 20")
     fun runs(ruleId: Long): Flow<List<RuleRunEntity>>
-    @Query("SELECT COUNT(*) FROM rule_runs WHERE ruleId = :ruleId AND firedAt > :since")
+    @Query("SELECT COUNT(*) FROM rule_runs WHERE ruleId = :ruleId AND firedAt > :since AND outcome NOT LIKE 'skipped:%'")
     suspend fun runsSince(ruleId: Long, since: Long): Int
 }
 

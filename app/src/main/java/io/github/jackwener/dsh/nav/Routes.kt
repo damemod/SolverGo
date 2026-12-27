@@ -37,6 +37,8 @@ sealed interface Route
 @Serializable data object AutomationRoute : Route
 /** 使用总览: activity, usage, rules and the global audit trail in one place. */
 @Serializable data object OverviewRoute : Route
+/** 智能体引擎: status & controls, doctor, diagnostics, keep-alive, runtime options and logs. */
+@Serializable data object EngineRoute : Route
 /** A rule; id as a string (AutomationViewModel reads it from the SavedStateHandle). */
 @Serializable data class RuleRoute(val id: String) : Route
 /** Manual rule editor; id for editing an existing rule, template for starting from a preset. */
@@ -78,8 +80,6 @@ sealed interface Route
 /** 分应用隐私 → one app's policy. */
 @Serializable data class AppPrivacyDetailRoute(val pkg: String) : Route
 @Serializable data object AppPrivacyListRoute : Route
-/** 关于 → 自检与诊断（权限状态、引擎自检、诊断与常驻，独立子页）. */
-@Serializable data object DiagnosticsRoute : Route
 /** 手机操控 → Shizuku 通道配置. */
 @Serializable data object ShellGuideRoute : Route
 /** 手机操控 → 自连 ADB 通道配置. */

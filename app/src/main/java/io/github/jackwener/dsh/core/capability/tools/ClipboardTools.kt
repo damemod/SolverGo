@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jackwener.dsh.core.platform.SensitiveClipboard
+import io.github.jackwener.dsh.core.session.InputRedactor
 import io.github.jackwener.dsh.core.capability.CallContext
 import io.github.jackwener.dsh.core.capability.Card
 import io.github.jackwener.dsh.core.capability.CardAction
@@ -27,7 +28,11 @@ class ClipboardTools @Inject constructor(@ApplicationContext private val context
     private val cm get() = context.getSystemService(ClipboardManager::class.java)
 
     private fun card(text: String) = text.takeIf { it.isNotEmpty() }?.let {
-        Card.Facts(context.getString(R.string.card_clipboard), listOf(Card.Fact(context.getString(R.string.card_clipboard_text), it.take(2000))), actions = listOf(CardAction.Copy(it)))
+        val preview = ClipboardPreview.preview(it)
+        val title = context.getString(R.string.card_clipboard).let { base ->
+            if (ClipboardPreview.wasRedacted(it)) "$base · ${context.getString(R.string.card_clipboard_redacted)}" else base
+        }
+        Card.Facts(title, listOf(Card.Fact(context.getString(R.string.card_clipboard_text), preview)), actions = listOf(CardAction.Copy(preview)))
     }
 
     override val tools = listOf(
@@ -61,4 +66,11 @@ class ClipboardTools @Inject constructor(@ApplicationContext private val context
             }
         },
     )
+}
+
+/** Approval-card preview: never show or offer Copy for credentials found in clipboard text. */
+object ClipboardPreview {
+    fun preview(raw: String): String = InputRedactor.redact(raw).take(2000)
+
+    fun wasRedacted(raw: String): Boolean = InputRedactor.redact(raw) != raw
 }

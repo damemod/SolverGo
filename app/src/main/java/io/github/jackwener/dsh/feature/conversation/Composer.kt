@@ -112,6 +112,7 @@ import io.github.jackwener.dsh.core.model.SessionMode
 import io.github.jackwener.dsh.core.session.QueuedMessage
 import io.github.jackwener.dsh.core.session.TodoItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -166,20 +167,44 @@ class ComposerState {
     }
 }
 
-/** Drafts per session for the life of the process (session switch, rotation, theme/locale change, panel → app). */
+/**
+ * Drafts per session: memory for instant switching, plus a local SharedPreferences copy so a draft
+ * survives a cold start. Only the text is persisted (attachments are process-local).
+ */
 private object Drafts {
+    private const val PREFS = "composer_drafts"
+    private const val PREFIX = "draft:"
     private val map = HashMap<String, ComposerState>()
-    fun of(key: String) = map.getOrPut(key) { ComposerState() }
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun of(key: String, context: Context? = null) = map.getOrPut(key) {
+        ComposerState().also { s ->
+            val stored = context?.let { prefs(it).getString(PREFIX + key, null) }
+            if (!stored.isNullOrEmpty()) s.text = stored
+        }
+    }
+    fun persist(context: Context, key: String, text: String) {
+        val p = prefs(context).edit()
+        if (text.isEmpty()) p.remove(PREFIX + key) else p.putString(PREFIX + key, text)
+        p.apply()
+    }
 }
 
-/** The composer draft for [key] (a session id); the text also survives process death via saved state. */
+/** The composer draft for [key] (a session id); text survives process death and cold start. */
 @Composable
 fun rememberComposerState(key: String): ComposerState {
-    val state = remember(key) { Drafts.of(key) }
+    val context = LocalContext.current.applicationContext
+    val state = remember(key) { Drafts.of(key, context) }
     var saved by androidx.compose.runtime.saveable.rememberSaveable(key) { mutableStateOf(state.text) }
-    androidx.compose.runtime.LaunchedEffect(state) {
+    androidx.compose.runtime.LaunchedEffect(state, context) {
         if (state.text.isEmpty() && saved.isNotEmpty()) state.text = saved
-        androidx.compose.runtime.snapshotFlow { state.text }.collect { saved = it }
+        androidx.compose.runtime.snapshotFlow { state.text }.collectLatest { text ->
+            saved = text
+            kotlinx.coroutines.delay(250)
+            Drafts.persist(context, key, text)
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(state, context) {
+        onDispose { Drafts.persist(context, key, state.text) }
     }
     return state
 }
@@ -991,4 +1016,4 @@ fun Modifier.ignoreTapsUntil(settled: () -> Boolean): Modifier = pointerInput(Un
 }
 
 /** The draft of [sessionId] outside composition (e.g. the quick panel filling in shared content). */
-fun draftFor(sessionId: String): ComposerState = Drafts.of(sessionId)
+fun draftFor(sessionId: String, context: Context): ComposerState = Drafts.of(sessionId, context)

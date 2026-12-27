@@ -19,6 +19,7 @@ import { fromManagerResult, localizedString, localizedText, marketError, parseGa
 import { SourcesError, fetchFirst, fetchMirrored, npmFileUrls, preferences, sourcesFor, usePreferences } from '../packages/plugin-extensions/fetch-sources.js'
 import { CURATED_INDEX, DEFAULT_INDEXES, migrateIndexes } from '../packages/plugin-extensions/boot.js'
 import { findBinary } from '../packages/plugin-extensions/scan.js'
+import { readPluginInventory } from '../packages/plugin-extensions/inventory.js'
 import { tarballOf } from './fixtures/fake-registry.mjs'
 
 const require = createRequire(import.meta.url)
@@ -560,4 +561,19 @@ test('rows with a browser face are told apart (#80/#88), pnpm layout included', 
   assert.equal(hasPlainConfig({}), false)
   assert.equal(hasPlainConfig([1]), false)
   assert.equal(hasPlainConfig(undefined), false)
+})
+
+
+test('inventory: reads Loader entries, skips groups, awaits failed diagnostics, carries meta', async () => {
+  const entries = [
+    { id: 'g', options: { group: true, name: 'group' } },
+    { id: 'a', options: { id: 'a', name: 'pkg-a' }, disabled: false, fiber: { state: 2 }, parent: { tree: { ctx: { baseUrl: 'file:///x' } } } },
+    { id: 'b', options: { id: 'b', name: 'pkg-b' }, disabled: true, fiber: { state: 3, await: async () => { throw new Error('boom') } }, parent: { tree: { ctx: {} } } },
+  ]
+  const out = await readPluginInventory(entries, (specifier, base) => specifier === 'pkg-a' && base === 'file:///x' ? { title: 'A' } : undefined,
+    entry => entry.id === 'a')
+  assert.deepEqual(out, [
+    { entryId: 'a', moduleName: 'pkg-a', enabled: true, fiberPhase: 'active', configurable: true, meta: { title: 'A' } },
+    { entryId: 'b', moduleName: 'pkg-b', enabled: false, fiberPhase: 'failed', configurable: false, diagnostic: 'boom' },
+  ])
 })

@@ -170,7 +170,7 @@ class QuickActivity : ComponentActivity() {
         setIntent(intent)
         captureContext(intent)
         useContext = ScreenContext.text != null
-        val reopened = if (!isShareOrTask(intent) && !intent.hasExtra(EXTRA_SESSION) && !vm.live.value.running && draftFor(vm.id).isEmpty) reopenRecent() else false
+        val reopened = if (!isShareOrTask(intent) && !intent.hasExtra(EXTRA_SESSION) && !vm.live.value.running && draftFor(vm.id, applicationContext).isEmpty) reopenRecent() else false
         handleIntent(intent, freshPanel = false, reopened = reopened || true)
     }
 
@@ -223,15 +223,15 @@ class QuickActivity : ComponentActivity() {
     private fun attachScreen(reopened: Boolean) {
         val shot = ScreenContext.takeShot()
         lifecycleScope.launch {
-            if (!reopened && draftFor(vm.id).isEmpty) store.conversations.first().filter { !it.archived }.maxByOrNull { it.updatedAt }
+            if (!reopened && draftFor(vm.id, applicationContext).isEmpty) store.conversations.first().filter { !it.archived }.maxByOrNull { it.updatedAt }
                 ?.takeIf { System.currentTimeMillis() - it.updatedAt < PanelSession.RECENT_MS }?.let { vm.open(it.id) }
-            shot?.let { addBitmap(draftFor(vm.id), it) }
+            shot?.let { addBitmap(draftFor(vm.id, applicationContext), it) }
         }
     }
 
     /** A share or RUN_TASK goes to a fresh session unless the current one is still untouched. */
     private fun freshSessionIfUsed() {
-        if (vm.live.value.running || vm.live.value.events.isNotEmpty() || !draftFor(vm.id).isEmpty) vm.newSession()
+        if (vm.live.value.running || vm.live.value.events.isNotEmpty() || !draftFor(vm.id, applicationContext).isEmpty) vm.newSession()
     }
 
     private fun handleIntent(i: Intent, freshPanel: Boolean, reopened: Boolean) {
@@ -255,7 +255,7 @@ class QuickActivity : ComponentActivity() {
         if (i.action != Intent.ACTION_SEND && i.action != Intent.ACTION_SEND_MULTIPLE) return
         // Shared content goes into the composer, where the user sees it and can edit or remove it.
         freshSessionIfUsed()
-        val draft = draftFor(vm.id)
+        val draft = draftFor(vm.id, applicationContext)
         val text = listOfNotNull(i.getStringExtra(Intent.EXTRA_SUBJECT), i.getStringExtra(Intent.EXTRA_TEXT)).distinct().joinToString("\n")
         if (text.isNotBlank()) draft.text = (draft.text + (if (draft.text.isBlank()) "" else "\n") + text).trim()
         @Suppress("DEPRECATION")

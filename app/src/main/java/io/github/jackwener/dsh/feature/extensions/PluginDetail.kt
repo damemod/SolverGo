@@ -80,11 +80,17 @@ fun PluginDetailPage(vm: ExtensionsViewModel, name: String, onBack: () -> Unit, 
     }
     var confirmRemove by remember { mutableStateOf(false) }
     var readmeOpen by remember { mutableStateOf(false) }
+    var confirmEnable by remember { mutableStateOf(false) }
+    val hidden = PluginText.hasHidden(p)
 
     SettingsCard {
-        SettingsRow(p.displayTitle, statusLine(p), divider = false, leading = { PluginIcon(p.iconDataUrl, statusDot(p)) },
-            trailing = { if (name in busy) Spinner(14.dp) else if (p.status != ExtStatus.SUSPENDED) DSwitch(p.enabled, { vm.setEnabled(name, it) }) })
-        p.descriptionText?.let { Text(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), style = DshType.xs13, color = c.labelSecondary) }
+        SettingsRow(PluginText.clean(p.displayTitle), statusLine(p), divider = false, leading = { PluginIcon(p.iconDataUrl, statusDot(p)) },
+            trailing = { if (name in busy) Spinner(14.dp) else if (p.status != ExtStatus.SUSPENDED) DSwitch(p.enabled, { on ->
+                if (on && hidden) confirmEnable = true else vm.setEnabled(name, on)
+            }) })
+        p.descriptionText?.let { Text(PluginText.clean(it), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), style = DshType.xs13, color = c.labelSecondary) }
+        if (hidden) SettingsRow(stringResource(R.string.ext_hidden_chars_title), stringResource(R.string.ext_hidden_chars_body),
+            leading = { StateDot(DotKind.Warn) })
         // #80/#88: its pages / panels / settings card belong to the web client, which the phone does not have.
         if (p.webUi) SettingsRow(stringResource(R.string.ext_web_ui_title), listOfNotNull(
             stringResource(R.string.ext_web_ui_desc),
@@ -161,10 +167,14 @@ fun PluginDetailPage(vm: ExtensionsViewModel, name: String, onBack: () -> Unit, 
         }
     }
 
+    if (confirmEnable) DDialog({ confirmEnable = false }, stringResource(R.string.ext_hidden_chars_enable), buttons = {
+        DButton(stringResource(R.string.cancel), { confirmEnable = false }, variant = BtnVariant.Outline)
+        DButton(stringResource(R.string.ext_enable), { confirmEnable = false; vm.setEnabled(name, true) }, variant = BtnVariant.Danger)
+    }) { Text(stringResource(R.string.ext_hidden_chars_body), style = DshType.s14) }
     if (confirmRemove) DDialog({ confirmRemove = false }, stringResource(R.string.ext_uninstall), buttons = {
         DButton(stringResource(R.string.cancel), { confirmRemove = false }, variant = BtnVariant.Outline)
         DButton(stringResource(R.string.ext_uninstall), { confirmRemove = false; vm.remove(name) }, variant = BtnVariant.Danger)
-    }) { Text(stringResource(R.string.ext_uninstall_confirm, p.displayTitle), style = DshType.s14, color = c.labelSecondary) }
+    }) { Text(stringResource(R.string.ext_uninstall_confirm, PluginText.clean(p.displayTitle)), style = DshType.s14, color = c.labelSecondary) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -241,9 +251,11 @@ fun MarketEntryPage(vm: ExtensionsViewModel, url: String, name: String, onInstal
     LaunchedEffect(name) { vm.loadDetail(name) }
     Spacer(Modifier.height(8.dp))
     SettingsCard {
-        SettingsRow(e?.title(lang) ?: name, listOfNotNull(e?.author, e?.installVersion?.version).joinToString(" · ").ifEmpty { null }, divider = false,
+        SettingsRow(PluginText.clean(e?.title(lang) ?: name), listOfNotNull(e?.author?.let { PluginText.clean(it) }, e?.installVersion?.version).joinToString(" · ").ifEmpty { null }, divider = false,
             leading = { PluginIcon(e?.icon, null) })
-        e?.description?.get(lang)?.let { Text(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), style = DshType.xs13, color = c.labelSecondary) }
+        e?.description?.get(lang)?.let { Text(PluginText.clean(it), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), style = DshType.xs13, color = c.labelSecondary) }
+        if (e != null && PluginText.hasHidden(e)) SettingsRow(stringResource(R.string.ext_hidden_chars_title), stringResource(R.string.ext_hidden_chars_body),
+            leading = { StateDot(DotKind.Warn) })
         Column(Modifier.padding(horizontal = 16.dp)) {
             KeyValue(stringResource(R.string.ext_card_source), url, mono = true)
             e?.repository?.let { KeyValue("GitHub", it.url + (it.directory?.let { d -> "/$d" } ?: ""), mono = true) }
@@ -254,7 +266,7 @@ fun MarketEntryPage(vm: ExtensionsViewModel, url: String, name: String, onInstal
         else {
             val v = e?.installVersion
             // Said before 安装, like the list's tag (the install sheet still offers 仍要安装).
-            if (v?.compatibility?.compatible == false) Text(stringResource(R.string.ext_incompatible, e?.title(lang) ?: name, v.engines["dsh"] ?: "?",
+            if (v?.compatibility?.compatible == false) Text(stringResource(R.string.ext_incompatible, PluginText.clean(e?.title(lang) ?: name), v.engines["dsh"] ?: "?",
                 v.compatibility.runtimeVersion ?: list?.dshVersion?.ifBlank { null } ?: "?"), Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), style = DshType.xs13, color = c.amber)
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
                 DButton(stringResource(R.string.ext_install), { vm.install.start(v?.let { MarketIndex.installSpec(name, it) } ?: name) }, size = BtnSize.Sm)

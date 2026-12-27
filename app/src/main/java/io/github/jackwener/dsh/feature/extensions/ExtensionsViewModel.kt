@@ -11,7 +11,6 @@ import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.engine.EngineManager
 import io.github.jackwener.dsh.core.engine.EngineState
 import io.github.jackwener.dsh.core.extensions.ChangeView
-import io.github.jackwener.dsh.core.extensions.BuiltinConfigList
 import io.github.jackwener.dsh.core.extensions.InventorySnapshot
 import io.github.jackwener.dsh.core.extensions.DetailResult
 import io.github.jackwener.dsh.core.extensions.ExtException
@@ -108,12 +107,6 @@ class ExtensionsViewModel @Inject constructor(
     }
 
     fun configEditor(entryId: String) = ConfigEditor(client, viewModelScope, entryId, language).also { it.load() }
-
-    /** Built-in plugin configs use the same config/get|set channel, discovered by cordis entry id. */
-    val builtins = MutableStateFlow<BuiltinConfigList>(BuiltinConfigList())
-    fun loadBuiltins() = viewModelScope.launch {
-        builtins.value = runCatching { client.builtinConfigList() }.getOrDefault(BuiltinConfigList())
-    }
 
     /** Upstream Loader inventory + command/tool ownership, bridged over the SDK channel. */
     val inventory = MutableStateFlow<InventorySnapshot?>(null)

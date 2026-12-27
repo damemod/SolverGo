@@ -222,6 +222,8 @@ class SettingsViewModel @Inject constructor(
     /** Only the degraded (untrusted) agent screen works on this phone (#60); the setting says what that means. */
     val agentScreenDegraded: Boolean get() = agentScreen.degradedReason != null
     fun restartEngine() = viewModelScope.launch { sessions.restartEngine() }
+    fun startEngine() = viewModelScope.launch { runCatching { engine.control() }; runDoctor() }
+    fun stopEngine() = viewModelScope.launch { runCatching { sessions.stop() } }
     val engineLog: String? get() = io.github.jackwener.dsh.core.engine.EngineDiagnostics.logTail(context, 4000)
     val lastEngineExit: String? get() = ReliabilityDoctor.lastExitText(context)
     /** Bumped on resume so permission rows re-check their status. */

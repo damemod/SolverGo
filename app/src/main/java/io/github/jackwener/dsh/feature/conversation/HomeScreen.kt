@@ -86,6 +86,7 @@ fun HomeScreen(
     onSettings: (String?) -> Unit,
     onAutomation: () -> Unit,
     onOverview: () -> Unit = {},
+    onEngine: () -> Unit = {},
     onPanel: (String) -> Unit = {},
 ) {
     var drawerStop by remember { mutableStateOf(DrawerStop.Closed) }
@@ -131,6 +132,7 @@ fun HomeScreen(
                 onOpen = { id, seq -> if (seq != null) vm.openHit(id, seq) else vm.open(id); onClose() },
                 onAutomation = { onClose(); onAutomation() },
                 onOverview = { onClose(); onOverview() },
+                onEngine = { onClose(); onEngine() },
                 panels = vm.panelPages.collectAsStateWithLifecycle().value,
                 onPanel = { id -> onClose(); onPanel(id) },
                 onSettings = { section -> onClose(); onSettings(section) },
@@ -155,6 +157,7 @@ fun HomeScreen(
                 onSessions = onExpand,
                 onAutomation = { closeDrawer(); onAutomation() },
                 onOverview = { closeDrawer(); onOverview() },
+                onEngine = { closeDrawer(); onEngine() },
                 onSettings = { closeDrawer(); onSettings("Phone") },
             )
         },

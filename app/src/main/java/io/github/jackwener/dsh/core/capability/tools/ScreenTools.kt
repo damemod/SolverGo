@@ -114,10 +114,10 @@ class ScreenTools @Inject constructor(
     private fun svc() = DshAccessibilityService.instance ?: throw PermissionMissingException("Accessibility service (DSH screen control)")
 
     /**
-     * Structural read, in order: the accessibility tree, then `uiautomator dump` through the shell
-     * user for the main display. `uiautomator` cannot see a background display, so for the agent
-     * screen it is never used — an old `--display` attempt silently read display 0 (DSH's own
-     * panel). Null when neither structure exists; callers fall back to OCR or say so honestly.
+     * Structural read: the accessibility tree when enabled, otherwise `uiautomator dump --windows`
+     * through the shell user, parsed for the requested display only (so the agent's background
+     * screen gets its own node tree without ever falling back to display 0). Null when no
+     * structure exists; callers fall back to OCR or say so honestly.
      */
     private suspend fun read(call: CallContext, d: Int, fresh: Boolean = false): Read? {
         val s = screenAccess.structure(d, fresh).structure ?: return null
@@ -141,7 +141,9 @@ class ScreenTools @Inject constructor(
     private fun where(t: ScreenTarget) = if (t.agent) "agent screen" else "user's screen"
 
     private fun header(f: Frame, t: ScreenTarget, g: Int, via: String? = null) = metrics(t.displayId).let {
-        "App: ${f.packageName} · read #$g · ${where(t)} ${it.widthPixels}x${it.heightPixels} px" + (via?.let { " · via $it" } ?: "")
+        "App: ${f.packageName} · read #$g · ${where(t)} ${it.widthPixels}x${it.heightPixels} px" +
+            " · coordinates are relative to ${if (t.agent) "this agent screen (not the user's screen)" else "the user's screen"}, origin top-left" +
+            (via?.let { " · via $it" } ?: "")
     }
 
     private fun body(f: Frame, max: Int): String {
@@ -205,7 +207,7 @@ class ScreenTools @Inject constructor(
         val bmp = screenshot(t) ?: return ToolResult.error("accessibility_required",
             "No structural read and no screenshot channel is available" +
                 (screenAccess.lastError?.let { " ($it)" } ?: "") +
-                "; enable the DSH accessibility service (needed for a background screen's structure) or Shizuku/ADB.")
+                "; enable the DSH accessibility service or check the Shizuku/ADB channel for the shell structure fallback.")
         if (ScreenAccess.isBlank(bmp)) return protectedScreen(call, t, "screen_read")
         val lines = try {
             ocr.read(bmp)
@@ -225,7 +227,7 @@ class ScreenTools @Inject constructor(
         val text = if (safe.isEmpty()) "(no text recognized; no accessibility service)"
             else "-- text recognized from the screenshot (tap with node \"t<n>\") --\n" + ScreenOcr.render(safe)
         val why = screenAccess.lastError?.let { "\n(no structural read: $it)" } ?: ""
-        return ToolResult.text("(no accessibility service; OCR fallback; read #$g)$why\n$text")
+        return ToolResult.text("(no structural read; OCR fallback; read #$g)$why\n$text")
             .withOutcome(if (textBefore == safe.map { it.text }) ActionOutcome.ReadUnchanged else ActionOutcome.ReadChanged, null)
     }
 
@@ -241,9 +243,9 @@ class ScreenTools @Inject constructor(
         val v = view(call, t.displayId)
         val r = read(call, t.displayId, fresh = true)
         if (r == null) {
-            // The background screen cannot be structurally read without accessibility, and the shell
-            // uiautomator backend only sees the main display. Use its recognized text as the only
-            // available effect measure instead of claiming "effect unknown" without looking.
+            // No structural backend returned a tree on this screen right now. Use its recognized
+            // text as the only available effect measure instead of claiming "effect unknown"
+            // without looking.
             if (t.agent && agent.showsProtected(t.displayId)) return protectedScreen(call, t, "screen")
             val bmp = screenshot(t)
             if (bmp != null && ScreenAccess.isBlank(bmp)) return protectedScreen(call, t, "screen")
@@ -726,9 +728,9 @@ class ScreenTools @Inject constructor(
                     }
                     // No structural read: type into the already focused field. Replacing/Unicode goes
                     // through the input method (main display only); plain appended ASCII can use input text.
-                    // On the background screen there is no accessibility tree in a shell-only mode,
-                    // so plain ASCII can still go to the focused field through `input -d`; replacing
-                    // existing text needs select-all and remains an accessibility action.
+                    // If even the shell structure read failed on this screen, plain ASCII can still
+                    // go to the focused field through `input -d`; replacing existing text needs
+                    // select-all and remains an accessibility action.
                     val typed = textInput.typeShell(text, append, d)
                         ?: return ToolResult.error("input_failed",
                             "Neither shell input nor the DSH input method accepted the text; enable accessibility or tap the field and retry.")
@@ -913,8 +915,8 @@ class ScreenTools @Inject constructor(
             override suspend fun run(args: JsonObject, call: CallContext, t: ScreenTarget): ToolResult {
                 val key = args.reqStr("key")
                 val d = t.displayId
-                // D-2 sibling: read() needs the accessibility tree. Without it, do not fail before
-                // the shell fallbacks below; the effect cannot be diffed, same as swipe/scroll.
+                // D-2 sibling: read() may have no structural tree here. Without it, do not fail
+                // before the shell fallbacks below; the effect cannot be diffed, same as swipe/scroll.
                 val a11y = DshAccessibilityService.instance.takeIf { controlMode().a11yScreen }
                 val r = read(call, d, fresh = true)
                 val done: String = when (key) {

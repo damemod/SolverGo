@@ -460,10 +460,12 @@ them schemas. plugin-mode (`deferred.js`) therefore loads definitions on demand,
 Plugins, skills and MCP servers: `android/ext/*` methods and `android.ext.*` notifications, specified in
 [`PLUGINS-CONTRACT.md`](PLUGINS-CONTRACT.md) §3–§5. Plugin panels (native pages a plugin declares): §2.9.
 
-Built-in plugin configuration reuses `android/ext/config/get {entryId}` and `android/ext/config/set {entryId, value}`:
-`android/ext/builtin-config/list {}` → `{entries: [{entryId, rowId?, module, configurable}]}` lists loaded cordis
-entries with a `Config` schema or a plain patch config, excluding rows already reported by `android/ext/list`. The
-app renders them with the same `ConfigForm` as installed plugins; no separate config channel or native dependency.
+Built-in plugin pages read one aggregated snapshot from `android/ext/inventory {}` → `{entries, commands, tools}`;
+each entry is `{entryId, moduleName, enabled, fiberPhase, configurable, diagnostic?, meta?}` read from the live
+Loader tree (no `pluginInventory` service needed on Android). `configurable` is true when the entry has a
+Schemastery `Config` schema or a plain patch config. Configuration reuses the same
+`android/ext/config/get {entryId}` and `android/ext/config/set {entryId, value}` channel, and the app renders
+the entry's form with the same `ConfigForm` as installed plugins; no separate config channel or native dependency.
 
 **Q-27② optional Handled Quarantine (Dual-LLM)** (`@dsh-android/plugin-guard`, `quarantine.js`):
 `android/quarantine/sanitize {text, provider, model, reasoningEffort?}` → `{summary, route}`. Provider and model are

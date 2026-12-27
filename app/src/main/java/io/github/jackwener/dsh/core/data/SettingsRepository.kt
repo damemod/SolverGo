@@ -4,6 +4,7 @@ import io.github.jackwener.dsh.core.engine.EngineRuntimeEnv
 import io.github.jackwener.dsh.core.capability.ScreenPrivacy
 import android.content.Context
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -193,6 +194,8 @@ data class Settings(
     val approvedCalls: List<io.github.jackwener.dsh.core.session.ApprovedCall> = emptyList(),
     /** Real-time user authority: one tap suspends all experience-based auto-allow without deleting history. */
     val experienceEnabled: Boolean = true,
+    /** Local audit of security/privacy setting changes (bounded summaries, no sensitive values). */
+    val securityChanges: List<SecurityChange> = emptyList(),
 ) {
     /** Built-in then user modes, in display order. */
     val allModes: List<SessionMode> get() = SessionModes.all(modes)
@@ -306,6 +309,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val reasoningCatalog = stringPreferencesKey("reasoning_catalog_json")
         val engineCatalog = stringPreferencesKey("engine_catalog_json")
         val deepseekPrices = stringPreferencesKey("deepseek_prices_json")
+        val securityChanges = stringPreferencesKey("security_changes")
     }
 
     @Volatile private var cached: Settings? = null
@@ -399,7 +403,16 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
             runCatching { json.decodeFromString(approvedCallList, it) }.getOrNull()
         }?.take(io.github.jackwener.dsh.core.session.ApprovedCalls.MAX) ?: emptyList(),
         experienceEnabled = this[K.experienceEnabled] != false,
+        securityChanges = SecurityChangeLog.parse(this[K.securityChanges]),
     )
+
+    private fun MutablePreferences.recordSecurity(key: String, summary: String) {
+        val next = SecurityChangeLog.append(
+            SecurityChangeLog.parse(this[K.securityChanges]),
+            SecurityChange(System.currentTimeMillis(), key, summary),
+        )
+        this[K.securityChanges] = SecurityChangeLog.encode(next)
+    }
 
     /** [provider] "" = DeepSeek. */
     suspend fun setModel(provider: String, model: String) = context.store.edit { it[K.provider] = provider; it[K.model] = model }
@@ -451,19 +464,31 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val cur = it[K.disabledGroups] ?: emptySet()
         it[K.disabledGroups] = if (enabled) cur - group.id else cur + group.id
     }
-    suspend fun setNotificationBlocked(apps: Set<String>) = context.store.edit { it[K.notifBlocked] = apps }
-    suspend fun setScreenBlocked(apps: Set<String>) = context.store.edit { it[K.screenBlocked] = apps }
-    suspend fun setScreenRedaction(patterns: Collection<String>) = context.store.edit { it[K.screenRedact] = patterns.toSet() }
+    suspend fun setNotificationBlocked(apps: Set<String>) = context.store.edit {
+        it[K.notifBlocked] = apps
+        it.recordSecurity("notificationBlocked", SecurityChangeLog.count(apps.size, "apps"))
+    }
+    suspend fun setScreenBlocked(apps: Set<String>) = context.store.edit {
+        it[K.screenBlocked] = apps
+        it.recordSecurity("screenBlocked", SecurityChangeLog.count(apps.size, "apps"))
+    }
+    suspend fun setScreenRedaction(patterns: Collection<String>) = context.store.edit {
+        val normalized = ScreenPrivacy.normalizePatterns(patterns)
+        it[K.screenRedact] = normalized.toSet()
+        it.recordSecurity("screenRedaction", SecurityChangeLog.count(normalized.size, "patterns"))
+    }
     /** Per-app redaction rules; an empty list removes the app's entry. */
     suspend fun setScreenRedactionForApp(pkg: String, patterns: Collection<String>) = context.store.edit { prefs ->
         val cur = decodePatternMap(prefs[K.screenRedactByApp]).toMutableMap()
         val normalized = ScreenPrivacy.normalizePatterns(patterns)
         if (normalized.isEmpty()) cur.remove(pkg) else cur[pkg] = normalized
         prefs[K.screenRedactByApp] = json.encodeToString(patternMap, cur)
+        prefs.recordSecurity("screenRedactionByApp", "app rules: ${cur.size} apps, ${normalized.size} patterns")
     }
     /** SAF 白名单根：整表替换（注册表是唯一写者，见 SafRoots.grant / revoke）。 */
     suspend fun setSafRoots(roots: Collection<io.github.jackwener.dsh.core.capability.tools.SafRoot>) = context.store.edit {
         it[K.safRoots] = json.encodeToString(safRootList, roots.toList())
+        it.recordSecurity("safRoots", SecurityChangeLog.count(roots.size, "roots"))
     }
     suspend fun setFloatingBall(on: Boolean) = context.store.edit { it[K.ball] = on }
     suspend fun setBallStatus(on: Boolean) = context.store.edit { it[K.ballStatus] = on }
@@ -489,8 +514,12 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setIsolationMode(mode: io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode) = context.store.edit {
         it[K.isolationMode] = mode.id
         it.remove(K.dualLlmIsolation)
+        it.recordSecurity("isolationMode", mode.id)
     }
-    suspend fun setDefaultFullCapability(on: Boolean) = context.store.edit { it[K.defaultFullCapability] = on }
+    suspend fun setDefaultFullCapability(on: Boolean) = context.store.edit {
+        it[K.defaultFullCapability] = on
+        it.recordSecurity("defaultFullCapability", SecurityChangeLog.onOff(on))
+    }
     suspend fun setQuarantineModel(provider: String?, model: String?) = context.store.edit {
         if (provider == null || model == null) { it.remove(K.quarantineProvider); it.remove(K.quarantineModel); it.remove(K.quarantineEffort) }
         else { it[K.quarantineProvider] = provider; it[K.quarantineModel] = model }
@@ -498,14 +527,26 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setQuarantineEffort(level: String?) = context.store.edit {
         if (level == null) it.remove(K.quarantineEffort) else it[K.quarantineEffort] = level
     }
-    suspend fun setDefaultPreset(p: PermissionPreset) = context.store.edit { it[K.preset] = p.id }
+    suspend fun setDefaultPreset(p: PermissionPreset) = context.store.edit {
+        it[K.preset] = p.id
+        it.recordSecurity("defaultPreset", p.id)
+    }
     suspend fun setAllowExternalApps(on: Boolean) = context.store.edit { it[K.externalApps] = on }
     suspend fun setAgentScreen(on: Boolean) = context.store.edit { it[K.agentScreen] = on }
     suspend fun setControlMode(mode: io.github.jackwener.dsh.core.platform.ControlMode) = context.store.edit { it[K.controlMode] = mode.id }
     suspend fun setReflectExperience(on: Boolean) = context.store.edit { it[K.reflect] = on }
-    suspend fun setShadowMode(on: Boolean) = context.store.edit { it[K.shadowMode] = on }
-    suspend fun setAutomationPaused(on: Boolean) = context.store.edit { it[K.automationPaused] = on }
-    suspend fun setMemoryEnabled(on: Boolean) = context.store.edit { it[K.memoryEnabled] = on }
+    suspend fun setShadowMode(on: Boolean) = context.store.edit {
+        it[K.shadowMode] = on
+        it.recordSecurity("shadowMode", SecurityChangeLog.onOff(on))
+    }
+    suspend fun setAutomationPaused(on: Boolean) = context.store.edit {
+        it[K.automationPaused] = on
+        it.recordSecurity("automationPaused", SecurityChangeLog.onOff(on))
+    }
+    suspend fun setMemoryEnabled(on: Boolean) = context.store.edit {
+        it[K.memoryEnabled] = on
+        it.recordSecurity("memoryEnabled", SecurityChangeLog.onOff(on))
+    }
     suspend fun setVoiceOnAssist(on: Boolean) = context.store.edit { it[K.voiceOnAssist] = on }
     suspend fun setAutoUpdateCheck(on: Boolean) = context.store.edit { it[K.autoUpdateCheck] = on }
     suspend fun setAutoTitle(on: Boolean) = context.store.edit { it[K.autoTitle] = on }
@@ -529,12 +570,16 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         context.store.edit { it[K.approvedCalls] = json.encodeToString(approvedCallList, calls) }
 
     suspend fun setExperienceEnabled(enabled: Boolean) {
-        context.store.edit { it[K.experienceEnabled] = enabled }
+        context.store.edit {
+            it[K.experienceEnabled] = enabled
+            it.recordSecurity("experienceEnabled", SecurityChangeLog.onOff(enabled))
+        }
     }
 
     // ── 扩展 ──
     suspend fun setPluginRegistry(mode: RegistryMode, custom: String) = context.store.edit {
         it[K.pluginRegistry] = mode.id; it[K.pluginRegistryCustom] = custom.trim()
+        it.recordSecurity("pluginRegistry", mode.id)
     }
     suspend fun setExtUpdateBadge(n: Int) = context.store.edit { it[K.extUpdateBadge] = n }
     /** Adds or replaces the MCP server with [s]'s id. */

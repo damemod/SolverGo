@@ -74,6 +74,7 @@ fun SessionDrawer(
     onOpen: (String, Long?) -> Unit,
     onAutomation: () -> Unit,
     onOverview: () -> Unit = {},
+    onEngine: () -> Unit = {},
     /** Plugin panels offered here (#103, entry `sidebar`), opened with [onPanel]. */
     panels: List<PanelPage> = emptyList(),
     onPanel: (String) -> Unit = {},
@@ -122,6 +123,7 @@ fun SessionDrawer(
         }
         PanelEntry(R.drawable.dsw_cordis_plugin_outline, stringResource(R.string.drawer_plugins)) { onSettings("Extensions") }
         PanelEntry(R.drawable.dsw_folder_open_outline, stringResource(R.string.overview_title), onOverview)
+        PanelEntry(R.drawable.dsw_gauge_outline, stringResource(R.string.engine), onEngine)
         PanelEntry(R.drawable.dsw_clock_outline, stringResource(R.string.automation), onAutomation)
         PanelEntry(R.drawable.dsw_perm_workspace_write, stringResource(R.string.drawer_permissions)) { onSettings("Phone") }
         // Global privacy settings belong in the drawer; per-session approval records, grants and the

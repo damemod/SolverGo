@@ -789,15 +789,6 @@ private fun ControlSection(vm: SettingsViewModel, open: (Route) -> Unit) {
             }),
             leading = { StateDot(if (structureReady) DotKind.Done else DotKind.Idle) },
             trailing = { Tag(stringResource(if (structureReady) R.string.control_ready else R.string.control_not_ready), if (structureReady) Tone.Success else Tone.Neutral) })
-        SettingsRow(stringResource(R.string.control_channel_a11y),
-            stringResource(if (a11yOn) R.string.control_a11y_on else R.string.control_a11y_off),
-            leading = { StateDot(if (a11yOn) DotKind.Done else DotKind.Idle) },
-            trailing = {
-                if (a11yOn) Tag(stringResource(R.string.control_ready), Tone.Success)
-                else DButton(stringResource(R.string.control_a11y_open), {
-                    runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                }, variant = BtnVariant.Outline, size = BtnSize.Sm)
-            })
         SettingsRow(stringResource(R.string.control_channel_background),
             stringResource(when {
                 !mode.backgroundScreen -> R.string.control_background_needs_shizuku
@@ -864,22 +855,11 @@ private fun controlHint(mode: io.github.jackwener.dsh.core.platform.ControlMode)
 @Composable
 private fun AboutSection(vm: SettingsViewModel, open: (Route) -> Unit) {
     val c = Dsh.colors
-    val engine by vm.engineState.collectAsStateWithLifecycle()
     SettingsCard {
         SettingsRow("DSH", stringResource(R.string.version, BuildConfig.VERSION_NAME), divider = false,
             leading = { io.github.jackwener.dsh.core.designsystem.Whale(width = 22.dp) })
         val s by vm.settings.collectAsStateWithLifecycle()
         io.github.jackwener.dsh.feature.update.UpdateSettingsRows(vm.updater, s.autoUpdateCheck, { vm.setAutoUpdateCheck(it) })
-        vm.engineVersion?.let { SettingsRow(stringResource(R.string.engine_version), "DeepSeek Harness $it") }
-        SettingsRow(stringResource(R.string.engine), when (val e = engine) {
-            EngineState.Ready -> stringResource(R.string.engine_ready); EngineState.Starting -> stringResource(R.string.starting_engine)
-            EngineState.Stopped -> stringResource(R.string.engine_idle); is EngineState.Failed -> e.message.take(300)
-        }, leading = { StateDot(when (engine) { EngineState.Ready -> DotKind.Done; is EngineState.Failed -> DotKind.Error; else -> DotKind.Idle }) },
-            trailing = { DButton(stringResource(R.string.restart_engine), { vm.restartEngine(); vm.runDoctor() }, variant = BtnVariant.Outline, size = BtnSize.Sm) })
-        // A plugin that keeps the engine from starting: start once with every third-party plugin paused (PLUGINS-DESIGN §7.6).
-        val ext: io.github.jackwener.dsh.feature.extensions.ExtensionsViewModel = hiltViewModel()
-        SettingsRow(stringResource(R.string.ext_safe_mode_start), stringResource(R.string.ext_safe_mode_start_desc),
-            trailing = { DButton(stringResource(R.string.ext_safe_mode_start), { ext.startSafeMode(); vm.runDoctor() }, variant = BtnVariant.Outline, size = BtnSize.Sm) })
         SettingsRow(stringResource(R.string.about_disclaimer_title), stringResource(R.string.about_disclaimer), divider = true)
         // Attribution for the bundled official Shizuku APK (Apache-2.0); tap shows the license shipped with it.
         val shizukuLicense = remember { runCatching { vm.context.assets.open("shizuku/LICENSE").bufferedReader().use { it.readText() } }.getOrNull() }
@@ -892,21 +872,45 @@ private fun AboutSection(vm: SettingsViewModel, open: (Route) -> Unit) {
             CodeCard(shizukuLicense, label = "Shizuku · LICENSE (Apache-2.0)", maxHeight = 320.dp)
         }
     }
-    SettingsGroupTitle(stringResource(R.string.doctor))
-    SettingsCard {
-        SettingsRow(stringResource(R.string.doctor), stringResource(R.string.diag_entry_desc), divider = false,
-            onClick = { open(io.github.jackwener.dsh.nav.DiagnosticsRoute) },
-            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
-    }
 }
 
-/** 关于 → 自检与诊断：权限与引擎自检、诊断报告、引擎常驻与引擎参数，各自成卡而非堆在「关于」里。 */
+/** 智能体引擎：状态与控制、自检与诊断、常驻保活、运行参数和日志，独立成页。 */
 @Composable
-fun DiagnosticsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
+fun EngineScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
+    val c = Dsh.colors
+    val engine by vm.engineState.collectAsStateWithLifecycle()
+    val s by vm.settings.collectAsStateWithLifecycle()
     val checks by vm.doctor.collectAsStateWithLifecycle()
     val report by vm.diagnostics.collectAsStateWithLifecycle()
+    val ext: io.github.jackwener.dsh.feature.extensions.ExtensionsViewModel = hiltViewModel()
     LaunchedEffect(Unit) { vm.runDoctor() }
-    SettingsPage(stringResource(R.string.doctor), onBack) {
+    SettingsPage(stringResource(R.string.engine), onBack) {
+        SettingsCard {
+            SettingsRow(stringResource(R.string.engine_section_status), when (val e = engine) {
+                EngineState.Ready -> stringResource(R.string.engine_ready)
+                EngineState.Starting -> stringResource(R.string.starting_engine)
+                EngineState.Stopped -> stringResource(R.string.engine_idle)
+                is EngineState.Failed -> e.message.take(300)
+            }, divider = false, stacked = true,
+                leading = { StateDot(when (engine) { EngineState.Ready -> DotKind.Done; is EngineState.Failed -> DotKind.Error; else -> DotKind.Idle }) }) {
+                Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (engine is EngineState.Ready) DButton(stringResource(R.string.engine_stop), { vm.stopEngine() }, variant = BtnVariant.Outline, size = BtnSize.Sm)
+                    else DButton(stringResource(R.string.engine_start), { vm.startEngine() }, size = BtnSize.Sm)
+                    DButton(stringResource(R.string.restart_engine), { vm.restartEngine(); vm.runDoctor() }, variant = BtnVariant.Outline, size = BtnSize.Sm,
+                        icon = R.drawable.dsw_refresh_outline)
+                }
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    vm.engineVersion?.let { Tag("DeepSeek Harness $it", Tone.Neutral) }
+                    if (s.engineKeepAlive) Tag(stringResource(R.string.engine_keep_alive), Tone.Success)
+                    if (s.engineCompatOn) Tag(stringResource(R.string.engine_compat_tag), Tone.Info)
+                }
+                Text(stringResource(R.string.engine_page_desc), Modifier.padding(top = 8.dp), style = DshType.xs13, color = c.labelTertiary)
+            }
+            SettingsRow(stringResource(R.string.ext_safe_mode_start), stringResource(R.string.ext_safe_mode_start_desc), stacked = true) {
+                DButton(stringResource(R.string.ext_safe_mode_start), { ext.startSafeMode(); vm.runDoctor() }, variant = BtnVariant.Outline, size = BtnSize.Sm)
+            }
+        }
+        SettingsGroupTitle(stringResource(R.string.doctor))
         SettingsCard {
             checks.forEachIndexed { i, ch ->
                 SettingsRow(ch.title, ch.detail, divider = i > 0,
@@ -922,10 +926,10 @@ fun DiagnosticsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel(
         SettingsCard {
             SettingsRow(stringResource(R.string.diag_entry), stringResource(R.string.diag_entry_desc), divider = false,
                 onClick = { vm.openDiagnostics() },
-                trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = Dsh.colors.labelTertiary) })
+                trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
         }
         report?.let { DiagnosticsSheet(it, vm::closeDiagnostics) }
-        SettingsGroupTitle(stringResource(R.string.keep_alive))
+        SettingsGroupTitle(stringResource(R.string.engine_keep_alive_section))
         KeepAliveCard(vm)
         SettingsGroupTitle(stringResource(R.string.set_engine_options))
         SettingsCard { EngineOptionRows(vm) }
@@ -1090,6 +1094,7 @@ private fun PrivacySection(open: (io.github.jackwener.dsh.nav.Route) -> Unit, vm
             divider = false, onClick = { open(io.github.jackwener.dsh.nav.AppPrivacyListRoute) },
             trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
     }
+    SecurityChangeLogRow(vm)
     GlobalRedactionRules(vm)
 }
 

@@ -20,6 +20,9 @@ object InvisibleText {
             cp in 0x2066..0x2069 || cp == 0xFEFF || cp in 0xFE00..0xFE0F || cp in 0xE0000..0xE007F ||
             cp in 0xE0100..0xE01EF
 
+    /** True when [s] contains any invisible control code point (i.e. [strip] would change it). */
+    fun hasInvisible(s: String): Boolean = s.codePoints().anyMatch { isInvisible(it) }
+
     /** 删除所有不可见控制码点，其余字符原样保留。 */
     fun strip(s: String): String {
         // 按码点判断：补充平面字符（如 U+E0100）在 UTF-16 里是两个代理项，逐 Char 检查会漏掉。

@@ -254,8 +254,14 @@ class TriggerHub @Inject constructor(
 
     private suspend fun run(e: RuleEntity, s: RuleSpec, events: List<DeviceEvent>) {
         val now = System.currentTimeMillis()
-        if (settings.current().automationPaused) return
-        if (s.dailyLimit > 0 && rules.runsSince(e.id, now - 86_400_000L) >= s.dailyLimit) return
+        if (settings.current().automationPaused) {
+            rules.insertRun(RuleRunEntity(ruleId = e.id, firedAt = now, sessionId = null, outcome = RuleOutcome.SKIPPED_PAUSED))
+            return
+        }
+        if (s.dailyLimit > 0 && rules.runsSince(e.id, now - 86_400_000L) >= s.dailyLimit) {
+            rules.insertRun(RuleRunEntity(ruleId = e.id, firedAt = now, sessionId = null, outcome = RuleOutcome.SKIPPED_DAILY_LIMIT))
+            return
+        }
         rules.get(e.id)?.let { rules.upsert(it.copy(lastFiredAt = now)) }
         val shadow = settings.current().shadowMode
         if (shadow || s.observe) {

@@ -25,14 +25,6 @@ fun interface ExtRpc {
  */
 class ExtException(val error: UserError, cause: Throwable? = null) : Exception(error.message, cause)
 
-/** Method names of PLUGINS-DESIGN §14 (registered by `@dsh-android/plugin-extensions`, row `android-extensions`). */
-@Serializable data class BuiltinConfigEntry(
-    val entryId: String,
-    val module: String,
-    val configurable: Boolean = true,
-)
-@Serializable data class BuiltinConfigList(val entries: List<BuiltinConfigEntry> = emptyList())
-
 /** Upstream `pluginInventory/list` snapshot bridged through `android/ext/inventory`. */
 @Serializable data class InventorySnapshot(
     val entries: List<InventoryEntry> = emptyList(),
@@ -44,6 +36,7 @@ class ExtException(val error: UserError, cause: Throwable? = null) : Exception(e
     val moduleName: String,
     val enabled: Boolean = false,
     val fiberPhase: String? = null,
+    val configurable: Boolean = false,
     val diagnostic: String? = null,
     val meta: InventoryMeta? = null,
 )
@@ -70,7 +63,6 @@ object ExtMethods {
     const val DETAIL = "android/ext/detail"
     const val CONFIG_GET = "android/ext/config/get"
     const val CONFIG_SET = "android/ext/config/set"
-    const val BUILTIN_CONFIG_LIST = "android/ext/builtin-config/list"
     const val ASK_BEFORE_CALL = "android/ext/askBeforeCall"
     const val RESUME = "android/ext/resume"
     const val LOG = "android/ext/log"
@@ -156,7 +148,6 @@ class ExtensionsClient(private val rpc: ExtRpc) {
     suspend fun detail(name: String, language: String): DetailResult = call(ExtMethods.DETAIL, DetailResult.serializer(), obj { put("name", name); put("language", language) })
     suspend fun configGet(entryId: String): ConfigGetResult = call(ExtMethods.CONFIG_GET, ConfigGetResult.serializer(), obj { put("entryId", entryId) })
     suspend fun configSet(entryId: String, value: JsonElement): ConfigSetResult = call(ExtMethods.CONFIG_SET, ConfigSetResult.serializer(), obj { put("entryId", entryId); put("value", value) })
-    suspend fun builtinConfigList(): BuiltinConfigList = call(ExtMethods.BUILTIN_CONFIG_LIST, BuiltinConfigList.serializer())
     /** [key]: a bundle name, or `mcp:<id>` for an MCP server. */
     suspend fun askBeforeCall(key: String, enabled: Boolean) { call(ExtMethods.ASK_BEFORE_CALL, JsonElement.serializer(), obj { put("key", key); put("enabled", enabled) }) }
     suspend fun resume(name: String): ChangeView = call(ExtMethods.RESUME, ChangeView.serializer(), obj { put("name", name) })
