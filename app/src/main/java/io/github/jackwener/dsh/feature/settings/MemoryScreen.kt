@@ -155,6 +155,8 @@ fun MemorySection(vm: MemoryViewModel = hiltViewModel()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(R.string.memory_receipt_line, Fmt.relative(context, r.time),
                             r.injected, r.omitted, r.tokens), style = DshType.xs13, color = c.labelSecondary)
+                        if (r.expired > 0) Text(stringResource(R.string.memory_receipt_expired, r.expired),
+                            style = DshType.xxs12, color = c.labelTertiary)
                         if (r.keys.isNotEmpty()) Text(stringResource(R.string.memory_receipt_keys, r.keys.joinToString(", ")),
                             style = DshType.xxs12, color = c.labelTertiary)
                         Text(stringResource(R.string.memory_receipt_session, r.sessionId.takeLast(6)),

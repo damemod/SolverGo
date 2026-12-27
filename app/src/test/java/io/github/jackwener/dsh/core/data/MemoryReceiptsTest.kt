@@ -12,6 +12,15 @@ class MemoryReceiptsTest {
         assertEquals(1, r.injected)
         assertEquals(2, r.omitted)
         assertEquals(42, r.tokens)
+        assertEquals(0, r.expired)
+    }
+
+    @Test fun `expired entries are distinguished from budget omissions`() {
+        val e = EventEntity("s1", -1, "app/memory",
+            """{"keys":["ui.pref"],"count":3,"injected":1,"omitted":2,"expired":1,"tokens":42}""", 99L)
+        val r = MemoryReceipts.parse(e)!!
+        assertEquals(2, r.omitted)
+        assertEquals(1, r.expired)
     }
 
     @Test fun `older receipts fall back to keys and count`() {

@@ -13,6 +13,7 @@ data class MemoryReceipt(
     val injected: Int,
     val omitted: Int,
     val tokens: Int,
+    val expired: Int = 0,
 )
 
 object MemoryReceipts {
@@ -24,6 +25,7 @@ object MemoryReceipts {
         val injected = d["injected"]?.jsonPrimitive?.content?.toIntOrNull() ?: keys.size
         val omitted = d["omitted"]?.jsonPrimitive?.content?.toIntOrNull() ?: (count - keys.size).coerceAtLeast(0)
         val tokens = d["tokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
-        MemoryReceipt(e.sessionId, e.time, keys, injected, omitted, tokens)
+        val expired = d["expired"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+        MemoryReceipt(e.sessionId, e.time, keys, injected, omitted, tokens, expired)
     }.getOrNull()
 }

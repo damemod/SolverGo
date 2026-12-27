@@ -112,6 +112,20 @@ class TriggerHub @Inject constructor(
     suspend fun delete(id: Long) { runCatching { cancelAlarm(id); cancelGeofence(id) }; rules.delete(id); gates.remove(id); sync() }
 
     /**
+     * Manual dry run from the rule screen: record one history entry without running any tool,
+     * starting a session or sending a notification. Works even while automation is paused or the
+     * rule is disabled, so the user can check configuration safely; skipped rows never consume
+     * the daily limit or change lastFiredAt.
+     */
+    suspend fun dryRun(id: Long): Boolean {
+        val entity = rules.get(id) ?: return false
+        if (decode(entity) == null) return false
+        rules.insertRun(RuleRunEntity(ruleId = entity.id, firedAt = System.currentTimeMillis(), sessionId = null,
+            outcome = RuleOutcome.SKIPPED_DRY_RUN))
+        return true
+    }
+
+    /**
      * What the rule needs but does not have right now (so it would silently never fire). Shown to the
      * model by rule_create/rule_update and usable by the UI.
      */

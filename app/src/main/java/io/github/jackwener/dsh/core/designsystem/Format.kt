@@ -48,6 +48,14 @@ object Fmt {
         else -> n.toString()
     }
 
+    /** Storage size with one decimal from KB upward: "512 B", "12.4 KB", "3.2 MB", "1.10 GB". */
+    fun bytes(n: Long): String = when {
+        n >= 1L shl 30 -> String.format(Locale.US, "%.2f GB", n / 1073741824.0)
+        n >= 1L shl 20 -> String.format(Locale.US, "%.1f MB", n / 1048576.0)
+        n >= 1024 -> String.format(Locale.US, "%.1f KB", n / 1024.0)
+        else -> "$n B"
+    }
+
     /**
      * An estimated amount with its currency symbol (#91): two decimals from 1 up, three significant
      * digits below (¥0.0352), `<$0.001` for a positive dust amount.

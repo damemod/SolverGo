@@ -65,6 +65,9 @@ import io.github.jackwener.dsh.core.data.BallOpacity
 import io.github.jackwener.dsh.core.data.Effort
 import io.github.jackwener.dsh.core.data.ThemeMode
 import io.github.jackwener.dsh.core.data.WorkDetails
+import io.github.jackwener.dsh.core.data.StorageUsageReader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.github.jackwener.dsh.core.designsystem.dshBackground
 import io.github.jackwener.dsh.core.designsystem.BtnSize
 import io.github.jackwener.dsh.core.designsystem.findActivity
@@ -883,6 +886,8 @@ fun EngineScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
     val checks by vm.doctor.collectAsStateWithLifecycle()
     val report by vm.diagnostics.collectAsStateWithLifecycle()
     val ext: io.github.jackwener.dsh.feature.extensions.ExtensionsViewModel = hiltViewModel()
+    var storageUsage by remember { mutableStateOf<StorageUsageReader.Report?>(null) }
+    LaunchedEffect(Unit) { storageUsage = withContext(Dispatchers.IO) { StorageUsageReader.measure(vm.context) } }
     LaunchedEffect(Unit) { vm.runDoctor() }
     SettingsPage(stringResource(R.string.engine), onBack) {
         SettingsCard {
@@ -929,6 +934,19 @@ fun EngineScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
                 trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
         }
         report?.let { DiagnosticsSheet(it, vm::closeDiagnostics) }
+        SettingsGroupTitle(stringResource(R.string.storage_usage_title))
+        SettingsCard {
+            val usage = storageUsage
+            if (usage == null) {
+                SettingsRow(stringResource(R.string.storage_usage_measuring), divider = false)
+            } else {
+                SettingsRow(stringResource(R.string.storage_usage_total), Fmt.bytes(usage.totalBytes), divider = true)
+                usage.rows.forEachIndexed { i, row ->
+                    SettingsRow(stringResource(storageLabel(row.key)), Fmt.bytes(row.bytes), divider = i < usage.rows.lastIndex)
+                }
+                Text(stringResource(R.string.storage_usage_desc), Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = DshType.xxs12, color = c.labelTertiary)
+            }
+        }
         SettingsGroupTitle(stringResource(R.string.engine_keep_alive_section))
         KeepAliveCard(vm)
         SettingsGroupTitle(stringResource(R.string.set_engine_options))
@@ -942,6 +960,16 @@ fun EngineScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
             CodeCard(record, label = "exit / tombstone", maxHeight = 320.dp)
         }
     }
+}
+
+private fun storageLabel(key: String): Int = when (key) {
+    "engine" -> R.string.storage_usage_engine
+    "workspace" -> R.string.storage_usage_workspace
+    "engine_home" -> R.string.storage_usage_engine_home
+    "logs" -> R.string.storage_usage_logs
+    "shots" -> R.string.storage_usage_shots
+    "cache" -> R.string.storage_usage_cache
+    else -> R.string.storage_usage_database
 }
 
 /**

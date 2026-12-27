@@ -272,6 +272,13 @@ class SessionStore @Inject constructor(
 
     suspend fun state(sessionId: String): StateFlow<SessionLive> = flowOf(sessionId)
 
+    /** Markdown export of one session from its durable log (see [SessionMarkdown]). */
+    suspend fun exportMarkdown(sessionId: String): String? {
+        val entity = dao.get(sessionId) ?: return null
+        val events = dao.events(sessionId).let { rows -> withContext(Dispatchers.Default) { rows.map { it.toLogged() } } }
+        return SessionMarkdown.render(entity.title, Projector.conversation(events, running = false))
+    }
+
     private suspend fun flowOf(sessionId: String): MutableStateFlow<SessionLive> = states[sessionId] ?: loadLock.withLock {
         states[sessionId]?.let { return it }
         val entity = dao.get(sessionId)
@@ -281,14 +288,17 @@ class SessionStore @Inject constructor(
         val preset = entity?.preset?.let { PermissionPreset.of(it) } ?: settings.current().defaultPreset
         android.util.Log.i(TAG, "session $sessionId loaded: preset ${preset.id} (${if (entity?.preset != null) "session row" else "settings default"})")
         MutableStateFlow(SessionLive(sessionId, entity?.title ?: "", events, running = false, preset = preset, modeId = entity?.modeId,
-            model = SessionModels.of(entity), exists = entity != null, hostId = entity?.hostId))
+            model = SessionModels.of(entity), exists = entity != null, hostId = entity?.hostId,
+            queue = QueuePersistence.load(context, sessionId)))
             .also { states[sessionId] = it }
     }
 
     private suspend fun mutate(sessionId: String, f: (SessionLive) -> SessionLive) {
         val flow = flowOf(sessionId)
+        val oldQueue = flow.value.queue
         flow.update(f)
         val s = flow.value
+        if (s.queue != oldQueue) QueuePersistence.save(context, sessionId, s.queue)
         val st = when {
             s.approvals.isNotEmpty() || s.permissions.isNotEmpty() || s.takeovers.isNotEmpty() -> RowStatus.Approval
             s.questions.isNotEmpty() -> RowStatus.Question
@@ -676,11 +686,13 @@ class SessionStore @Inject constructor(
                 else {
                     val snapshotText = MemoryLogic.snapshot(entries, text, now = now)
                     // One local audit record of exactly which memories entered the prompt prefix.
+                    val active = entries.filterNot { MemoryLogic.isExpired(it, now) }
                     appendLocal(sessionId, "app/memory", buildJsonObject {
                         putJsonArray("keys") { chosen.forEach { add(it.key) } }
-                        put("count", entries.size)
+                        put("count", active.size)
                         put("injected", chosen.size)
-                        put("omitted", (entries.size - chosen.size).coerceAtLeast(0))
+                        put("omitted", (active.size - chosen.size).coerceAtLeast(0))
+                        put("expired", (entries.size - active.size).coerceAtLeast(0))
                         put("tokens", MemoryLogic.estimateTokens(snapshotText))
                     })
                     snapshotText
@@ -1169,6 +1181,7 @@ class SessionStore @Inject constructor(
             bindings.forgetSession(id)
             if (id == sessionId) _grantsRevision.update { it + 1 }
             dao.delete(id); dao.deleteEvents(id); dao.deleteSearch(id); states.remove(id); clearDraft(id)
+            QueuePersistence.clear(context, id)
             resumedIn.remove(id); logSeqs.forget(id)
         }
         ShotStore.deleteSession(context, sessionId)
@@ -1307,7 +1320,7 @@ class SessionStore @Inject constructor(
         deletedIds += child
         dao.delete(child); dao.deleteEvents(child); dao.deleteSearch(child)
         ShotStore.deleteSession(context, child)
-        states.remove(child); clearDraft(child); ownedRoots -= child
+        states.remove(child); clearDraft(child); QueuePersistence.clear(context, child); ownedRoots -= child
         _status.update { it - child }
     }
 

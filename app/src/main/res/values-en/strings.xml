@@ -57,6 +57,8 @@
     <string name="delete_session">Delete session</string>
     <string name="delete_session_title">Delete this session?</string>
     <string name="delete_session_body">The conversation, its trajectory and screenshots are removed from this phone. This cannot be undone.</string>
+    <string name="export_session">Export as Markdown</string>
+    <string name="export_session_failed">Could not export this conversation</string>
     <string name="rel_now">now</string>
     <string name="rel_min">%1$dmin</string>
     <string name="rel_hour">%1$dh</string>
@@ -653,6 +655,8 @@
     <string name="open_session">Open session</string>
     <string name="delete_rule">Delete automation</string>
     <string name="delete_rule_body">It will stop triggering and its run history is removed.</string>
+    <string name="rule_test_run">Dry run (no execution)</string>
+    <string name="rule_test_run_desc">Records one dry-run entry in history only. No tool runs, no session starts, and no notification is sent.</string>
     <string name="set_general">General</string>
     <string name="set_model">Model services</string>
     <string name="set_agent">Capabilities</string>
@@ -954,6 +958,17 @@
     <string name="engine_idle">Idle (starts on demand)</string>
     <string name="restart_engine">Restart</string>
     <string name="engine_log">Engine log</string>
+    <string name="storage_usage_title">Storage usage</string>
+    <string name="storage_usage_measuring">Measuring…</string>
+    <string name="storage_usage_total">Measured total</string>
+    <string name="storage_usage_engine">Engine &amp; tools</string>
+    <string name="storage_usage_workspace">Workspace &amp; attachments</string>
+    <string name="storage_usage_engine_home">Engine home</string>
+    <string name="storage_usage_logs">Run logs</string>
+    <string name="storage_usage_shots">Screenshots</string>
+    <string name="storage_usage_cache">Cache &amp; temp files</string>
+    <string name="storage_usage_database">Session database</string>
+    <string name="storage_usage_desc">Read-only accounting of app-owned folders. Shared storage is not scanned and nothing is deleted.</string>
     <string name="about_disclaimer">A community project built on DeepSeek Harness; not affiliated with DeepSeek.</string>
     <string name="doctor">Doctor</string>
     <string name="doctor_rerun">Run again</string>
@@ -1048,6 +1063,7 @@
     <string name="run_outcome_started">Started</string>
     <string name="run_outcome_skipped_paused">Skipped: automation paused</string>
     <string name="run_outcome_skipped_daily_limit">Skipped: daily limit reached</string>
+    <string name="run_outcome_dry_run">Dry run (not executed)</string>
     <string name="run_outcome_skipped">Skipped: %1$s</string>
     <string name="run_outcome_failed">Failed: %1$s</string>
     <string name="api_key_label">API Key</string>
@@ -1630,6 +1646,8 @@
     <string name="memory_receipt_line">%1$s · %2$d injected · %3$d omitted · ~%4$d tokens</string>
     <string name="memory_receipt_keys">Keys: %1$s</string>
     <string name="memory_receipt_session">Session …%1$s</string>
+    <string name="memory_receipt_expired">%1$d expired entries were excluded</string>
+    <string name="macro_fill">Fill composer</string>
     <string name="memory_macros">Task macros</string>
     <string name="memory_macros_desc">Turn paths or URLs in a frequent instruction into {{slot}} placeholders to fill in later</string>
     <string name="memory_macro_title">Macro name</string>

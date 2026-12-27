@@ -1,6 +1,7 @@
 package io.github.jackwener.dsh.feature.conversation
 
 import android.content.Context
+import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -29,6 +30,9 @@ import io.github.jackwener.dsh.core.session.RowStatus
 import io.github.jackwener.dsh.core.session.SessionLive
 import io.github.jackwener.dsh.core.session.SessionCost
 import io.github.jackwener.dsh.core.session.SessionStore
+import io.github.jackwener.dsh.core.session.SessionMarkdown
+import io.github.jackwener.dsh.R
+import java.io.File
 import io.github.jackwener.dsh.core.session.UsageMeter
 import io.github.jackwener.dsh.core.session.TakeoverAnswer
 import io.github.jackwener.dsh.core.session.Trajectory
@@ -309,7 +313,11 @@ class HomeViewModel @Inject constructor(
     remoteHosts: RemoteHostStore,
     remotes: RemoteEngines,
     extensions: io.github.jackwener.dsh.core.extensions.ExtensionsRepository,
+    memory: io.github.jackwener.dsh.core.data.MemoryStore,
 ) : ConversationController(store, engine, settings, remoteHosts, remotes) {
+    /** User-created task macros, offered as quick-fill chips on the new-session hero. */
+    val macros: StateFlow<List<io.github.jackwener.dsh.core.data.TaskMacro>> = memory.macros
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     /** Plugin panels offered in the drawer (#103: entry `sidebar`). */
     val panelPages: StateFlow<List<io.github.jackwener.dsh.core.extensions.PanelPage>> = extensions.panels.pages
         .map { pages -> pages.filter { it.entry == io.github.jackwener.dsh.core.extensions.PanelPage.ENTRY_SIDEBAR } }
@@ -410,6 +418,28 @@ class HomeViewModel @Inject constructor(
     fun delete(id: String) = viewModelScope.launch {
         store.delete(id)
         if (id == this@HomeViewModel.id) newSession()
+    }
+
+    /** Exports one session as Markdown and opens the system share sheet (M6). */
+    fun exportSession(id: String, context: Context) = viewModelScope.launch {
+        val markdown = store.exportMarkdown(id) ?: return@launch
+        val title = sessions.value.firstOrNull { it.id == id }?.title?.takeIf { it.isNotBlank() } ?: "session"
+        val file = withContext(Dispatchers.IO) {
+            val dir = File(context.cacheDir, "session-exports").apply { mkdirs() }
+            File(dir, SessionMarkdown.fileName(title)).apply { writeText(markdown) }
+        }
+        runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/markdown"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(send, context.getString(R.string.export_session)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            android.widget.Toast.makeText(context, R.string.export_session_failed, android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 }
 

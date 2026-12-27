@@ -70,6 +70,19 @@ class AppExperienceTest {
         assertNull("too many steps", r.route("s1"))
     }
 
+    @Test fun `screen read identifies the app and switching apps resets the route`() {
+        val r = RouteTracker()
+        r.newTurn("s1", "")
+        r.launch(); r.tap("我的")
+        r.observe("s1", "screen_read", args(), true, "App: com.shop · read #2 · agent screen", ActionOutcome.ReadUnchanged, null)
+        r.tap("全部订单")
+        assertEquals("com.shop" to listOf("我的", "全部订单"), r.route("s1"))
+        r.observe("s1", "screen_read", args(), true, "App: com.other · read #3 · agent screen", ActionOutcome.ReadChanged, null)
+        assertNull(r.route("s1"))
+        val end = r.finish("s1", ok = true)
+        assertEquals("com.other", end.pkg)
+    }
+
     @Test fun `only successful turns teach`() {
         val r = RouteTracker()
         r.newTurn("s1", ""); r.launch(); r.tap("我的"); r.tap("全部订单")
@@ -161,5 +174,37 @@ class AppExperienceTest {
         x.noteUsed("s1", "com.shop")
         assertEquals(listOf("到「设置」：我的 → 设置"), notes.all.value.map { it.text })
         assertEquals(0, notes.all.value.single().uses)
+    }
+
+    @Test fun `confirmation works with labels outside any vocabulary but not task-specific labels`() {
+        val notes = AppNotes(File(tmp.root, AppNotes.FILE), { "1 (1)" })
+        val x = AppExperience(notes, { true }) { it }
+        x.newTurn("s1", "")
+        x.tracker.launch(); x.tracker.tap("我的"); x.tracker.tap("团购")
+        x.noteUsed("s1", "com.shop")
+        assertEquals(listOf("到「团购」：我的 → 团购"), notes.all.value.map { it.text })
+        val other = AppNotes(File(tmp.root, "other.json"), { "1 (1)" })
+        val y = AppExperience(other, { true }) { it }
+        y.newTurn("s1", "打开团购")
+        y.tracker.launch(); y.tracker.tap("我的"); y.tracker.tap("团购")
+        y.noteUsed("s1", "com.shop")
+        assertTrue(other.all.value.isEmpty())
+    }
+
+    @Test fun `only canonical labels persist automatically and other labels wait for confirmation`() = runBlocking {
+        val notes = AppNotes(File(tmp.root, AppNotes.FILE), { "1 (1)" })
+        val x = AppExperience(notes, { true }) { it }
+        x.newTurn("s1", "")
+        x.tracker.launch(); x.tracker.tap("我的"); x.tracker.tap("团购")
+        x.turnEnded(buildJsonObject { put("sessionId", "s1"); put("ok", true) })
+        assertTrue("unconfirmed non-canonical label", notes.all.value.isEmpty())
+        x.newTurn("s1", "")
+        x.tracker.launch(); x.tracker.tap("我的"); x.tracker.tap("团购")
+        x.noteUsed("s1", "com.shop")
+        assertEquals(listOf("到「团购」：我的 → 团购"), notes.all.value.map { it.text })
+        x.newTurn("s1", "")
+        x.tracker.launch(); x.tracker.tap("我的"); x.tracker.tap("李四的订单")
+        x.turnEnded(buildJsonObject { put("sessionId", "s1"); put("ok", true) })
+        assertEquals("exact match, not substring", 1, notes.all.value.size)
     }
 }

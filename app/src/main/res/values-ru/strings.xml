@@ -57,6 +57,8 @@
     <string name="delete_session">Удалить сессию</string>
     <string name="delete_session_title">Удалить эту сессию?</string>
     <string name="delete_session_body">История сессии, хронология и снимки экрана будут удалены с этого телефона безвозвратно.</string>
+    <string name="export_session">Экспорт в Markdown</string>
+    <string name="export_session_failed">Не удалось экспортировать диалог</string>
     <string name="rel_now">только что</string>
     <string name="rel_min">%1$d мин</string>
     <string name="rel_hour">%1$d ч</string>
@@ -650,6 +652,8 @@
     <string name="open_session">Открыть сессию</string>
     <string name="delete_rule">Удалить автоматизацию</string>
     <string name="delete_rule_body">После удаления она больше не сработает, история запусков тоже удалится.</string>
+    <string name="rule_test_run">Пробный запуск (без выполнения)</string>
+    <string name="rule_test_run_desc">Записывает только одну пробную строку в историю. Инструменты не запускаются, сессия не создаётся, уведомление не отправляется.</string>
     <string name="set_general">Общие</string>
     <string name="set_model">Модели</string>
     <string name="set_agent">Возможности</string>
@@ -951,6 +955,17 @@
     <string name="engine_idle">Простаивает (запуск по необходимости)</string>
     <string name="restart_engine">Перезапустить</string>
     <string name="engine_log">Журнал движка</string>
+    <string name="storage_usage_title">Использование хранилища</string>
+    <string name="storage_usage_measuring">Подсчёт…</string>
+    <string name="storage_usage_total">Подсчитано</string>
+    <string name="storage_usage_engine">Движок и инструменты</string>
+    <string name="storage_usage_workspace">Рабочая область и вложения</string>
+    <string name="storage_usage_engine_home">Домашний каталог движка</string>
+    <string name="storage_usage_logs">Журналы запусков</string>
+    <string name="storage_usage_shots">Снимки экрана</string>
+    <string name="storage_usage_cache">Кэш и временные файлы</string>
+    <string name="storage_usage_database">База сессий</string>
+    <string name="storage_usage_desc">Только чтение размеров каталогов приложения. Общее хранилище не сканируется, файлы не удаляются.</string>
     <string name="about_disclaimer">Неофициальный проект сообщества на основе DeepSeek Harness, не связан с DeepSeek.</string>
     <string name="doctor">Самопроверка</string>
     <string name="doctor_rerun">Проверить снова</string>
@@ -1045,6 +1060,7 @@
     <string name="run_outcome_started">Запущено</string>
     <string name="run_outcome_skipped_paused">Пропущено: автоматизация на паузе</string>
     <string name="run_outcome_skipped_daily_limit">Пропущено: дневной лимит</string>
+    <string name="run_outcome_dry_run">Пробный запуск (не выполнен)</string>
     <string name="run_outcome_skipped">Пропущено: %1$s</string>
     <string name="run_outcome_failed">Ошибка: %1$s</string>
     <string name="api_key_label">API Key</string>
@@ -1628,6 +1644,8 @@
     <string name="memory_receipt_line">%1$s · внедрено %2$d · пропущено %3$d · ~%4$d токенов</string>
     <string name="memory_receipt_keys">Ключи: %1$s</string>
     <string name="memory_receipt_session">Сессия …%1$s</string>
+    <string name="memory_receipt_expired">%1$d просроченных записей исключено</string>
+    <string name="macro_fill">Вставить в поле</string>
     <string name="memory_macros">Макросы задач</string>
     <string name="memory_macros_desc">Превратите пути или ссылки в часто используемой инструкции в {{slot}} для повторного использования</string>
     <string name="memory_macro_title">Название макроса</string>

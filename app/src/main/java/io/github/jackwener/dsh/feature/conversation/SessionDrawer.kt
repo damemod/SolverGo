@@ -87,6 +87,7 @@ fun SessionDrawer(
     onMute: (String, Boolean) -> Unit,
     onArchive: (String, Boolean) -> Unit,
     onDelete: (String) -> Unit,
+    onExport: (String) -> Unit = {},
     /** Remote mode (#51): the workspace switcher (this phone or a computer), shown above the entries. */
     workspace: @Composable () -> Unit = {},
     /** Existing working-directory picker, shown as 工作区 in the sidebar (null while a remote workspace is selected). */
@@ -166,7 +167,7 @@ fun SessionDrawer(
                     if (depth > 0) Text("↳ ${io.github.jackwener.dsh.core.session.ForkKind.of(s.forkKind)?.id ?: "fork"}",
                         style = DshType.xs13, color = c.labelCaption, modifier = Modifier.padding(end = 2.dp, top = 10.dp))
                     SessionRow(s, status[s.id] ?: RowStatus.Idle, s.id == currentId, now,
-                        { onOpen(s.id, hits?.firstOrNull()?.seq) }, onRename, onPin, onMute, archive, onDelete,
+                        { onOpen(s.id, hits?.firstOrNull()?.seq) }, onRename, onPin, onMute, archive, onDelete, onExport,
                         snippet = hits?.firstOrNull()?.snippet?.takeIf { query.isNotBlank() && !s.title.contains(query, ignoreCase = true) })
                 }
             }
@@ -202,7 +203,7 @@ private fun PanelEntry(@DrawableRes icon: Int, label: String, onClick: () -> Uni
 private fun SessionRow(
     s: SessionEntity, st: RowStatus, selected: Boolean, now: Long, onClick: () -> Unit,
     onRename: (String, String) -> Unit, onPin: (String, Boolean) -> Unit, onMute: (String, Boolean) -> Unit,
-    onArchive: (String, Boolean) -> Unit, onDelete: (String) -> Unit,
+    onArchive: (String, Boolean) -> Unit, onDelete: (String) -> Unit, onExport: (String) -> Unit,
     snippet: String? = null,
 ) {
     val c = Dsh.colors
@@ -253,6 +254,7 @@ private fun SessionRow(
             MenuItem(stringResource(R.string.rename), { menu = false; renaming = true }, R.drawable.dsw_edit_outline)
             MenuItem(stringResource(if (s.archived) R.string.unarchive_session else R.string.archive_session), { menu = false; onArchive(s.id, !s.archived) },
                 if (s.archived) R.drawable.dsw_unarchive_outline else R.drawable.dsw_archive_outline)
+            MenuItem(stringResource(R.string.export_session), { menu = false; onExport(s.id) }, R.drawable.dsw_share_outline)
             MenuDivider()
             MenuItem(stringResource(R.string.delete_session), { menu = false; deleting = true }, R.drawable.dsw_trash_outline, danger = true)
         }

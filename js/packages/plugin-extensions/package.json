@@ -10,6 +10,7 @@
     "package.json",
     "index.js",
     "boot.js",
+    "inventory.js",
     "errors.js",
     "sources.js",
     "plugin-sources.js",
@@ -28,6 +29,7 @@
   ],
   "exports": {
     ".": "./index.js",
+    "./inventory.js": "./inventory.js",
     "./boot.js": "./boot.js",
     "./errors.js": "./errors.js",
     "./sources.js": "./sources.js",

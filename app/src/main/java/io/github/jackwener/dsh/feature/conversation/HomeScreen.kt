@@ -20,12 +20,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +64,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.data.Settings
 import io.github.jackwener.dsh.core.designsystem.Dsh
+import io.github.jackwener.dsh.core.designsystem.DButton
+import io.github.jackwener.dsh.core.designsystem.DDialog
+import io.github.jackwener.dsh.core.designsystem.DInput
+import io.github.jackwener.dsh.core.designsystem.BtnSize
+import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.ConversationMetrics
 import io.github.jackwener.dsh.core.designsystem.DshHeroArt
 import io.github.jackwener.dsh.core.designsystem.DMenu
@@ -74,6 +82,7 @@ import io.github.jackwener.dsh.core.designsystem.Tone
 import io.github.jackwener.dsh.core.designsystem.Whale
 import io.github.jackwener.dsh.core.session.Conversation
 import io.github.jackwener.dsh.core.session.SessionLive
+import io.github.jackwener.dsh.core.data.TaskMacro
 import io.github.jackwener.dsh.feature.trajectory.TrajectoryView
 
 /**
@@ -138,6 +147,7 @@ fun HomeScreen(
                 onSettings = { section -> onClose(); onSettings(section) },
                 onClose = onClose,
                 onRename = vm::rename, onPin = vm::pin, onMute = vm::mute, onArchive = vm::archive, onDelete = vm::delete,
+                onExport = { id -> vm.exportSession(id, context) },
                 searchHits = searchHits, onSearchQuery = vm::onSearchQuery,
                 workspace = {
                     val ws by vm.workspace.collectAsStateWithLifecycle()
@@ -330,6 +340,16 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
 private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Settings, live: SessionLive, conv: Conversation, onAutomation: () -> Unit, onSettings: (String?) -> Unit,
                      focused: Boolean, onFocusChange: (Boolean) -> Unit, onComposerBounds: (Rect) -> Unit) {
     val c = Dsh.colors
+    val macros by vm.macros.collectAsStateWithLifecycle()
+    var slotMacro by remember { mutableStateOf<TaskMacro?>(null) }
+    var slots by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    fun fill(macro: TaskMacro, values: Map<String, String>) {
+        val rendered = macro.render(values) ?: return
+        composer.text = rendered
+        composer.focusRequest++
+        onFocusChange(true)
+        slotMacro = null
+    }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         val metrics = remember(maxWidth) { ConversationMetrics.of(maxWidth) }
         Column(Modifier.fillMaxSize().imePadding().navigationBarsPadding().padding(horizontal = metrics.gutter).padding(bottom = 32.dp),
@@ -353,6 +373,33 @@ private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Sett
                     ComposerSlot(vm, composer, settings, live, conv, hero = true, onAutomation = onAutomation,
                         onManageModes = { onSettings("Modes") }, onFocusChange = onFocusChange, expanded = heroExpanded,
                         onBounds = onComposerBounds)
+                }
+            }
+            // User-created task macros: quick-fill the composer (never auto-send), with a small slot form.
+            if (macros.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    macros.take(6).forEach { m ->
+                        DButton(m.title, {
+                            val required = m.requiredSlots
+                            if (required.isEmpty()) fill(m, emptyMap())
+                            else { slots = required.associateWith { "" }; slotMacro = m }
+                        }, variant = BtnVariant.Outline, size = BtnSize.Sm)
+                    }
+                }
+            }
+            slotMacro?.let { m ->
+                val required = m.requiredSlots
+                DDialog(onDismiss = { slotMacro = null }, title = m.title, buttons = {
+                    DButton(stringResource(R.string.cancel), { slotMacro = null }, variant = BtnVariant.Outline)
+                    DButton(stringResource(R.string.macro_fill), { fill(m, slots) }, enabled = required.all { !slots[it].isNullOrBlank() })
+                }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        required.forEach { key ->
+                            DInput(slots[key].orEmpty(), { slots = slots + (key to it) },
+                                Modifier.fillMaxWidth().heightIn(min = 44.dp), placeholder = key)
+                        }
+                    }
                 }
             }
         }

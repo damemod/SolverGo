@@ -13,9 +13,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Learning for the App 经验库 without asking the model: tap routes from a turn's own successful
- * steps ([RouteTracker]), and the notes the engine's post-turn reflection sends back. Only turns that
- * ended normally, without a loop-guard stop, teach anything.
+ * Learning for the App 经验库: short UI notes from the engine's post-turn reflection and explicit
+ * `app_note` entries. A route from a turn's own successful steps is persisted when every step is a
+ * canonical navigation label ([RouteTracker.NAV_WORDS]), or when the model explicitly records or
+ * confirms an entry. Only turns that ended normally, without a loop-guard stop, teach anything.
  */
 @Singleton
 class AppExperience internal constructor(
@@ -40,12 +41,14 @@ class AppExperience internal constructor(
         if (p == pkg && notes.addRoute(pkg, steps) is AppNotes.Outcome.Saved) tracker.recorded(sessionId, steps)
     }
 
-    /** `experience/turn {sessionId, ok}`: records the route and tells the engine whether to reflect on the turn. */
+    /** `experience/turn {sessionId, ok}`: persists canonical routes and tells the engine whether to reflect. */
     suspend fun turnEnded(params: JsonObject): JsonObject {
         val sessionId = params["sessionId"]?.jsonPrimitive?.contentOrNull.orEmpty()
         val ok = params["ok"]?.jsonPrimitive?.contentOrNull == "true"
         val end = tracker.finish(sessionId, ok)
-        end.route?.let { (pkg, steps) -> notes.addRoute(pkg, steps) }
+        if (end.success) end.route?.let { (pkg, steps) ->
+            if (steps.all(RouteTracker::autoPersistable)) notes.addRoute(pkg, steps)
+        }
         val pkg = end.pkg
         val reflect = end.success && pkg != null && reflectOn()
         return buildJsonObject {
@@ -71,8 +74,12 @@ class AppExperience internal constructor(
 
 /**
  * Per conversation: the labelled taps since the last `app_launch` in this turn, as a route from the
- * app's start page. Conservative: typing, coordinate-only or long taps, other keys, leaving the app,
- * a label that is long, has digits or names something from the user's request end the route. Pure.
+ * app's start page. Canonical navigation labels ([NAV_WORDS]) are persisted automatically after a
+ * successful turn; any other safe label stays ephemeral until the model explicitly records or
+ * confirms an entry ([AppExperience.noteUsed]), so no vocabulary can be exhaustive and arbitrary UI
+ * labels still work. Conservative: typing, coordinate-only or long taps, other keys, leaving the
+ * app, a label that is long, has digits, looks like personal data or names something from the user's
+ * request end the route. Pure.
  */
 class RouteTracker {
     class End(val pkg: String?, val success: Boolean, val route: Pair<String, List<String>>?)
@@ -99,6 +106,7 @@ class RouteTracker {
         if (errorCode == "loop_guard" || text.contains(LOOP_STOP)) { t.failed = true; t.steps = null; return }
         if (errorCode == "user_took_over") { t.steps = null; return }
         SWITCHED.find(text)?.groupValues?.get(1)?.let { p -> if (p != t.pkg) { t.pkg = p; t.steps = null } }
+        SCREEN_APP.find(text)?.groupValues?.get(1)?.let { p -> if (p != t.pkg) { t.pkg = p; t.steps = null } }
         val steps = t.steps
         when (tool) {
             "app_launch" -> if (ok) {
@@ -146,14 +154,34 @@ class RouteTracker {
         private const val LOOP_STOP = "[Loop guard] Stopped"
         private val TAPPED = Regex("Tapped(?: at -?\\d+,-?\\d+)? \\[([^\\]\\n]+)]")
         private val SWITCHED = Regex("Effect: switched to .* \\(([\\w.]+)\\)\\.")
+        private val SCREEN_APP = Regex("^App: ([\\w.]+) ·", RegexOption.MULTILINE)
         private val BACK = setOf("返回", "Back", "back", "Navigate up", "向上导航")
-        /** Navigation labels that may appear in a request without making the route task-specific. */
-        private val COMMON = setOf("我", "我的", "首页", "消息", "发现", "通讯录", "设置", "搜索", "更多", "订单", "全部订单", "购物车",
-            "收藏", "关注", "推荐", "钱包", "服务", "个人中心", "通用", "隐私", "账号与安全", "历史记录", "浏览记录")
+        /**
+         * Preset canonical navigation destinations, exact match only (never substring). Safe to
+         * persist automatically because they are app/system sections, not names or content items.
+         * Everything outside this set is learned only on explicit model confirmation.
+         */
+        private val NAV_WORDS = setOf(
+            "我", "设置", "首页", "消息", "通知", "发现", "我的", "个人中心", "账号", "账号与安全", "账户", "通用", "隐私", "安全",
+            "蓝牙", "移动网络", "显示", "亮度", "声音", "振动", "电池", "存储", "应用", "权限",
+            "位置", "语言", "时间", "日期和时间", "字体", "主题", "无障碍", "系统", "关于", "关于手机", "帮助", "反馈", "客服",
+            "搜索", "历史记录", "浏览记录", "下载", "管理", "全部", "更多", "分类", "筛选", "排序", "分享",
+            "收藏", "关注", "粉丝", "推荐", "钱包", "支付", "账单", "余额", "购物车", "会员", "积分",
+            "优惠券", "订单", "全部订单", "物流", "退款", "售后", "评价", "地址", "资料", "头像", "密码",
+            "登录", "退出", "缓存", "更新", "版本", "通讯录", "联系人", "聊天", "会话", "服务", "设备", "连接",
+            "Settings", "Home", "Messages", "Notifications", "Discover", "Profile", "Account", "Privacy", "Security",
+            "General", "About", "Help", "Support", "Storage", "Apps", "Permissions", "Network", "Display", "Sound",
+            "Battery", "Language", "System", "Search", "History", "Downloads", "Manage", "More", "Share",
+            "Orders", "Cart", "Wallet", "Payment", "Billing", "Products", "Shop", "Member", "Points", "Logistics",
+            "Refund", "Address", "Login", "Logout",
+        )
 
-        /** A UI label fit for a route: short, no digits, no personal data, not named in the user's request. */
+        /** Whether a step is a canonical destination safe to persist without explicit confirmation. */
+        fun autoPersistable(label: String): Boolean = label in NAV_WORDS
+
+        /** A UI label fit for an ephemeral route: short, no digits/personal-data patterns, not named in the user's request. */
         fun usable(label: String, prompt: String): Boolean =
-            label.isNotEmpty() && label.length <= MAX_LABEL && label != "element" && label.none { it.isDigit() } && AppNotes.problem(label) == null &&
-                (label in COMMON || !prompt.contains(label, ignoreCase = true))
+            label.isNotEmpty() && label.length <= MAX_LABEL && label != "element" && label.none { it.isDigit() || it == '→' || it == '\n' } &&
+                AppNotes.problem(label) == null && (label in NAV_WORDS || !prompt.contains(label, ignoreCase = true))
     }
 }

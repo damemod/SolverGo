@@ -78,6 +78,7 @@ import io.github.jackwener.dsh.core.model.RuleSpec
 import io.github.jackwener.dsh.core.model.Trigger
 import io.github.jackwener.dsh.core.trigger.TriggerHub
 import io.github.jackwener.dsh.core.trigger.RuleImpact
+import io.github.jackwener.dsh.core.trigger.RuleOutcome
 import io.github.jackwener.dsh.core.trigger.RuleSpecException
 import io.github.jackwener.dsh.feature.settings.isZh
 import kotlinx.coroutines.flow.Flow
@@ -115,6 +116,8 @@ class AutomationViewModel @Inject constructor(
     /** Saves an edited spec (the editor only offers values validation accepts). */
     fun save(id: Long, spec: RuleSpec) = viewModelScope.launch { runCatching { hub.update(id, spec, null) } }
     fun create(spec: RuleSpec) = viewModelScope.launch { runCatching { hub.create(spec) } }
+    /** Records a safe observe history entry; no tool, session or notification runs. */
+    fun dryRun(id: Long) = viewModelScope.launch { hub.dryRun(id) }
     /** Pure validation + prerequisite/caveat preview: no rule is stored and no tool runs. */
     fun validate(spec: RuleSpec): Result<RuleSpec> = runCatching { hub.validate(spec) }
     fun preview(spec: RuleSpec): RulePreview {
@@ -271,6 +274,9 @@ fun RuleDetailScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit, onEdit
                 }
             }
             if (s != null) RuleLimits(s) { vm.save(r.entity.id, it) }
+            Spacer(Modifier.height(12.dp))
+            DButton(stringResource(R.string.rule_test_run), { vm.dryRun(r.entity.id) }, variant = BtnVariant.Outline, modifier = Modifier.fillMaxWidth())
+            Text(stringResource(R.string.rule_test_run_desc), Modifier.padding(top = 6.dp), style = DshType.xs13, color = c.labelTertiary)
             SettingsGroupTitle(stringResource(R.string.rule_recent_runs))
             SettingsCard {
                 if (runs.isEmpty()) SettingsRow(stringResource(R.string.rule_no_runs), divider = false)
@@ -280,6 +286,7 @@ fun RuleDetailScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit, onEdit
                         run.outcome == "started" -> stringResource(R.string.run_outcome_started)
                         run.outcome == "skipped:paused" -> stringResource(R.string.run_outcome_skipped_paused)
                         run.outcome == "skipped:daily_limit" -> stringResource(R.string.run_outcome_skipped_daily_limit)
+                        run.outcome == RuleOutcome.SKIPPED_DRY_RUN -> stringResource(R.string.run_outcome_dry_run)
                         run.outcome.startsWith("skipped:") ->
                             stringResource(R.string.run_outcome_skipped, run.outcome.substringAfter(':', "").trim().ifEmpty { run.outcome })
                         run.outcome.startsWith("fail") || run.outcome.startsWith("error") ->

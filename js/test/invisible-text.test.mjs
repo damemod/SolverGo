@@ -36,7 +36,7 @@ test('the plugin-device tool result path applies the strip before the text reach
 })
 
 test('patch 26 strips the same set from engine tool results and the app side shares the set', () => {
-  const patch = readFileSync(join(here, '../patches/26-llm-lite-invisible-text.patch'), 'utf8')
+  const patch = readFileSync(join(here, '../patches/28-llm-lite-invisible-text.patch'), 'utf8')
   assert.match(patch, /stripInvisibleText/)
   assert.match(patch, /function toolResultPart/)
   // The Kotlin side and the JS side must name the same boundary code points.

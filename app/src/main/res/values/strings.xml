@@ -57,6 +57,8 @@
     <string name="delete_session">删除会话</string>
     <string name="delete_session_title">删除此会话？</string>
     <string name="delete_session_body">会话记录、轨迹和截图都会从这台手机上删除，无法恢复。</string>
+    <string name="export_session">导出为 Markdown</string>
+    <string name="export_session_failed">无法导出会话</string>
     <string name="rel_now">刚刚</string>
     <string name="rel_min">%1$d分钟</string>
     <string name="rel_hour">%1$d小时</string>
@@ -653,6 +655,8 @@
     <string name="open_session">打开会话</string>
     <string name="delete_rule">删除自动化任务</string>
     <string name="delete_rule_body">删除后不会再触发，运行记录也会一并删除。</string>
+    <string name="rule_test_run">试运行（不执行）</string>
+    <string name="rule_test_run_desc">只在运行记录里写入一条试运行结果，不执行工具、不启动会话，也不发送通知。</string>
     <string name="set_general">通用</string>
     <string name="set_model">模型服务</string>
     <string name="set_agent">能力</string>
@@ -954,6 +958,17 @@
     <string name="engine_idle">空闲（按需启动）</string>
     <string name="restart_engine">重启</string>
     <string name="engine_log">引擎日志</string>
+    <string name="storage_usage_title">存储用量</string>
+    <string name="storage_usage_measuring">正在统计…</string>
+    <string name="storage_usage_total">已统计占用</string>
+    <string name="storage_usage_engine">引擎与工具</string>
+    <string name="storage_usage_workspace">工作区与附件</string>
+    <string name="storage_usage_engine_home">引擎主目录</string>
+    <string name="storage_usage_logs">运行日志</string>
+    <string name="storage_usage_shots">截图</string>
+    <string name="storage_usage_cache">缓存与临时文件</string>
+    <string name="storage_usage_database">会话数据库</string>
+    <string name="storage_usage_desc">只读统计应用自有目录的占用，不会读取共享存储，也不会删除任何文件。</string>
     <string name="about_disclaimer">基于 DeepSeek Harness 的社区项目，与 DeepSeek 官方无关。</string>
     <string name="doctor">自检</string>
     <string name="doctor_rerun">重新检查</string>
@@ -1048,6 +1063,7 @@
     <string name="run_outcome_started">已开始</string>
     <string name="run_outcome_skipped_paused">已跳过：自动化已暂停</string>
     <string name="run_outcome_skipped_daily_limit">已跳过：达到每日上限</string>
+    <string name="run_outcome_dry_run">试运行（未执行）</string>
     <string name="run_outcome_skipped">已跳过：%1$s</string>
     <string name="run_outcome_failed">失败：%1$s</string>
     <string name="api_key_label">API Key</string>
@@ -1631,6 +1647,8 @@
     <string name="memory_receipt_line">%1$s · 注入 %2$d 条 · 省略 %3$d 条 · 约 %4$d tokens</string>
     <string name="memory_receipt_keys">摘要键：%1$s</string>
     <string name="memory_receipt_session">会话 …%1$s</string>
+    <string name="memory_receipt_expired">另有 %1$d 条已过期未参与注入</string>
+    <string name="macro_fill">填入输入框</string>
     <string name="memory_macros">任务宏</string>
     <string name="memory_macros_desc">把常用指令里的路径或网址变成 {{slot}} 占位符，之后可填槽复用</string>
     <string name="memory_macro_title">宏名称</string>
