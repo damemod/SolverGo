@@ -1,21 +1,21 @@
 {
   "format": 1,
   "packageName": "io.github.jackwener.dsh",
-  "versionCode": 34,
-  "versionName": "0.4.4",
+  "versionCode": 40,
+  "versionName": "0.5.1",
   "minSdk": 29,
   "apk": {
     "name": "app-release.apk",
-    "size": 117278560,
-    "sha256": "35497b54dd5557c4026e250a29add68fb6ec64510b85b351212ad49985cefbe8",
+    "size": 118810659,
+    "sha256": "065a263401575e6d29620d3150a1c772f91e60437a31b9c2b54acc765fd2e5c3",
     "urls": [
-      "https://github.com/damemod/SolverGo/releases/download/v0.4.4/app-release.apk"
+      "https://github.com/damemod/SolverGo/releases/download/v0.5.1/app-release.apk"
     ]
   },
   "signerSha256": "5ac4d5d3c3564247cf8ee0a93eee14ca033e6f8eb368f816e7bf751ef73a927e",
   "notes": {
-    "zh": "- 修复侧栏展开崩溃与全屏拖动；优化输入框、胶囊层次、模式菜单与导轨样式",
-    "en": "- Fix the drawer crash and full-screen drag; refine the composer, capsule hierarchy, mode menus and turn rail"
+    "zh": "- 新增 IM 通知会话摘要与主动建议卡；运行中发送支持插话 / 队列 / 立即三种模式；审计链可跳转轮次、预设预演支持当前会话范围；折叠显示一句话结论，主题对比度可一键校正",
+    "en": "- Add IM conversation notification digest and proactive overview suggestions; choose steer / queue / stop-then-send while busy; jump from audit to turns, session-scoped preset preview; folded one-line conclusions and one-tap theme contrast fix"
   },
-  "publishedAt": "2026-12-25T11:19:18Z"
+  "publishedAt": "2026-12-27T13:36:45Z"
 }
