@@ -9,14 +9,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import io.github.jackwener.dsh.core.designsystem.ChatImage
 import io.github.jackwener.dsh.core.designsystem.Dsh
@@ -60,7 +63,15 @@ fun AssistantText(b: Block.Text, selectable: Boolean) {
  */
 @Composable
 fun LiveAssistantPreview(draftFlow: StateFlow<LiveDraft?>) {
-    val draft by draftFlow.collectAsStateWithLifecycle()
+    // Deltas can arrive many times per frame; layout/recompose at a steady cadence (~20 fps) and
+    // always take the newest draft, so the preview stays line-stable instead of shaking per chunk.
+    var draft by remember(draftFlow) { mutableStateOf(draftFlow.value) }
+    LaunchedEffect(draftFlow) {
+        draftFlow.collect {
+            draft = it
+            delay(48)
+        }
+    }
     val reasoning = remember(draft?.reasoning) {
         draft?.reasoning?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() } ?: ""
     }

@@ -483,11 +483,13 @@ fun Composer(
             Spacer(Modifier.height(10.dp))
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // dsh control-row layout: below 400 dp the permission chip drops its label.
-        val narrow = maxWidth < 400.dp
+        // dsh control-row layout: labels only appear when the expanded composer is wide enough to
+        // hold them without squeezing the model chip or the trailing actions.
+        val narrow = maxWidth < 500.dp
         val compactRing = maxWidth < 360.dp
+        val compactModel = maxWidth < 420.dp
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 8.dp, end = 8.dp, bottom = if (expanded) 8.dp else 0.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (narrow) 4.dp else 6.dp)) {
             Box {
                 Box(Modifier.size(32.dp).clip(CircleShape).background(c.hoverSolid)
                     .border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, CircleShape)
@@ -520,7 +522,9 @@ fun Composer(
                 }
             }
             if (!expanded) {
-                Text(placeholder, Modifier.weight(1f).padding(horizontal = 4.dp)
+                // The thin capsule keeps the draft visible; an overlong draft is ellipsized on one
+                // line and expands to the full editor when tapped.
+                Text(state.editor.text.toString().ifBlank { placeholder }, Modifier.weight(1f).padding(horizontal = 4.dp)
                     .pressable({ focusPending = true; onFocusChange(true) }),
                     style = DshType.base16, color = c.labelCaption, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -564,9 +568,9 @@ fun Composer(
                 // A DeepSeek model shows its dsh name; anything else the name the engine or the provider gives it.
                 val chipLabel = if (model.isDeepSeek) modelLabel(model.model) else model.label
                 val modelDesc = stringResource(R.string.model_chip_desc, chipLabel, effortLabel)
-                if (!expanded) {
+                if (!expanded || compactModel) {
                     // At rest the model control converges to a single icon; the long model/effort
-                    // label appears only once the user is preparing input.
+                    // label appears only when the expanded composer has room for it.
                     Box(Modifier.size(32.dp).clip(CircleShape).background(c.hoverSolid)
                         .border(io.github.jackwener.dsh.core.designsystem.Hairline, c.borderL1, CircleShape)
                         .pressable({ if (settled()) modelOpen = true }, CircleShape)
@@ -580,6 +584,8 @@ fun Composer(
                         .pressable({ if (settled()) modelOpen = true }, CircleShape)
                         .semantics(mergeDescendants = true) { contentDescription = modelDesc }.padding(start = 10.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
+                        DIcon(R.drawable.dsw_data_outline, size = 14.dp, tint = c.labelSecondary)
+                        Spacer(Modifier.width(4.dp))
                         Text(chipLabel.removePrefix("DeepSeek-"), Modifier.weight(1f, fill = false), style = DshType.xs13m, color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (effortLabel.isNotEmpty()) {
                             Spacer(Modifier.width(4.dp))

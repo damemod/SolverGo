@@ -24,8 +24,10 @@ class DrawerGestureTest {
     @Test fun `stopping at rail position selects rail`() {
         assertEquals(DrawerStop.Rail, m.snap(r.dp, 0f, DrawerStop.Closed))
         assertEquals(DrawerStop.Rail, m.snap(r.dp, 0f, DrawerStop.Rail))
-        // From Full a drag to the rail collapses completely (Back remains the Full→Rail path).
+        // From Full, dragging back into the rail band collapses in the same gesture.
         assertEquals(DrawerStop.Closed, m.snap(r.dp, 0f, DrawerStop.Full))
+        assertEquals(DrawerStop.Closed, m.snap((r - 5f).dp, 0f, DrawerStop.Full))
+        assertEquals(DrawerStop.Closed, m.snap((r * 0.4f).dp, 0f, DrawerStop.Full))
     }
 
     @Test fun `preview band returns to origin and tiny pull stays closed`() {

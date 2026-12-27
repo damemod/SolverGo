@@ -41,6 +41,8 @@ import io.github.jackwener.dsh.core.designsystem.DshMarkdown
 import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.DshFoldRow
 import io.github.jackwener.dsh.core.designsystem.DshFoldBody
+import io.github.jackwener.dsh.core.designsystem.DshCollapseHint
+import io.github.jackwener.dsh.core.designsystem.tapToCollapse
 import io.github.jackwener.dsh.core.designsystem.ExpandBody
 import io.github.jackwener.dsh.core.designsystem.Hairline
 import io.github.jackwener.dsh.core.designsystem.InOutCard
@@ -86,7 +88,7 @@ fun ReasoningRow(b: Block.Reasoning, live: Boolean) {
     Column {
         DshFoldRow(R.drawable.dsw_think_outline, preview.ifBlank { stringResource(R.string.think) }, open, { open = !open }, live = live, think = true)
         ExpandBody(open) {
-            DshFoldBody {
+            DshFoldBody(onCollapse = { open = false }, guide = false) {
                 DshMarkdown(display, compact = true)
                 ReasoningTranslation(b.key, b.text, live = live, onTranslated = { translated = it })
             }
@@ -129,7 +131,7 @@ fun ToolRow(t: Block.Tool, sessionId: String, onInspect: (String) -> Unit, showC
                 else if (shots.isNotEmpty() && !open) DIcon(R.drawable.dsw_fullscreen_outline, size = 12.dp, tint = c.labelCaption)
             })
         ExpandBody(open) {
-            Column(Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            DshFoldBody(onCollapse = { open = false }, guide = false) {
                 ToolBody(t, info.body)
                 shots.forEach { Screenshot(it) }
                 InspectPill { onInspect(t.callId) }
@@ -184,7 +186,7 @@ fun AutoFoldRun(
         if (done.isNotEmpty()) {
             DshFoldRow(R.drawable.dsw_flat_list_outline, foldTitle(context, done, false), doneOpen, { doneOpen = !doneOpen })
             ExpandBody(doneOpen) {
-                DshFoldBody {
+                DshFoldBody(onCollapse = { doneOpen = false }) {
                     done.forEach { StepBlock(it, false, sessionId, onInspect, cards, turnEnd) }
                 }
             }
@@ -195,7 +197,7 @@ fun AutoFoldRun(
             DshFoldRow(R.drawable.dsw_sparkle, foldTitle(context, active, true), activeOpen, { activeOpen = !activeOpen },
                 live = true, think = active.any { it is Block.Reasoning })
             ExpandBody(activeOpen) {
-                DshFoldBody {
+                DshFoldBody(onCollapse = { activeOpen = false }) {
                     active.forEach { StepBlock(it, true, sessionId, onInspect, cards, turnEnd) }
                 }
             }
@@ -288,7 +290,6 @@ fun StepGroup(key: String, blocks: List<Block>, live: Boolean, sessionId: String
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { blocks.forEach { StepBlock(it, live, sessionId, onInspect, cards, turnEnd) } }
         return
     }
-    val c = Dsh.colors
     val groupLive = live && (tools.any { it.state == ToolState.Running } || blocks.last() !is Block.Tool || blocks.last() == tools.last())
     var open by rememberSaveable(key) { mutableStateOf(false) }
     /** While live the group is forced open; the header can still fold it (until the group finishes). */
@@ -297,26 +298,27 @@ fun StepGroup(key: String, blocks: List<Block>, live: Boolean, sessionId: String
     val expanded = if (isLive) !liveFolded else open
     val first = remember(tools.first().name) { ToolPresentation.info(tools.first().name) }
     val progress = BatchProgress.of(tools)
+    val toggle = { if (isLive) liveFolded = !liveFolded else open = !open }
     Column {
-        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).pressable({ if (isLive) liveFolded = !liveFolded else open = !open }, Radius.sm).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-                if (expanded) Chevron(open = false) else DIcon(first.icon, size = 14.dp, tint = c.labelTertiary)
-            }
-            Spacer(Modifier.width(6.dp))
-            ShimmerText(ToolPresentation.groupTitle(context, tools, groupLive && live), DshType.row13.copy(fontSize = DshType.s14.fontSize), c.labelTertiary, groupLive && live,
-                modifier = Modifier.weight(1f))
-            if (progress.total > 1) {
+        DshFoldRow(
+            icon = first.icon,
+            title = ToolPresentation.groupTitle(context, tools, groupLive && live),
+            expanded = expanded,
+            onToggle = toggle,
+            live = groupLive && live,
+            think = blocks.any { it is Block.Reasoning },
+            trailing = if (progress.total > 1) ({
                 Tag(stringResource(R.string.batch_progress_n, progress.settled, progress.total),
                     if (progress.complete) Tone.Success else Tone.Neutral)
                 if (progress.alerts > 0) {
                     Spacer(Modifier.width(4.dp))
                     Tag(stringResource(R.string.process_alerts_n, progress.alerts), Tone.Error)
                 }
-            }
-        }
+            }) else null,
+        )
         ExpandBody(expanded) {
             // No inner scroller: the chat list scrolls, so the newest (live) step stays in view while following.
-            Column(Modifier.padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            DshFoldBody(onCollapse = toggle) {
                 blocks.forEach { StepBlock(it, live, sessionId, onInspect, cards, turnEnd) }
             }
         }

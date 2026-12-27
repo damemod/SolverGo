@@ -77,6 +77,9 @@ import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.DIcon
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshMarkdown
+import io.github.jackwener.dsh.core.designsystem.DshCollapseHint
+import io.github.jackwener.dsh.core.designsystem.ExpandBody
+import io.github.jackwener.dsh.core.designsystem.tapToCollapse
 import io.github.jackwener.dsh.core.designsystem.LocalImageScope
 import io.github.jackwener.dsh.core.session.ImageScope
 import androidx.compose.runtime.CompositionLocalProvider
@@ -303,7 +306,9 @@ private fun TurnView(
         WorkDetails.Standard -> isLast
         WorkDetails.Detailed -> true
     }
-    var open by rememberSaveable(turn.key) { mutableStateOf(defaultOpen) }
+    var open by rememberSaveable(turn.key) { mutableStateOf(running || defaultOpen) }
+    var userToggled by rememberSaveable("${turn.key}/process-touched") { mutableStateOf(false) }
+    LaunchedEffect(running) { if (!running && !userToggled) open = defaultOpen }
     var infoOpen by rememberSaveable("${turn.key}/info") { mutableStateOf(false) }
     turn.command?.let { cmd ->
         Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).onSizeChanged { onContentGrowth() }) {
@@ -321,10 +326,13 @@ private fun TurnView(
         turn.user?.let { if (DshNotice.isNotice(it.text)) DshNoticeRow(it.text) else UserMessage(it, compact, actions?.takeIf { _ -> it.messageId != null }) }
         if (process.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
-            if (!running) TurnHeader(turn, ProcessDigest.of(turn, outcomes), open) { open = !open }
-            if (autoFoldProcess || open) {
+            TurnHeader(turn, ProcessDigest.of(turn, outcomes), open) { userToggled = true; open = !open }
+            ExpandBody(open) {
                 Spacer(Modifier.height(if (running) 0.dp else 12.dp))
-                ProcessBlocks(turn.key, process, running, live.sessionId, onInspect, inlineCards, turnEnd, autoFoldProcess)
+                Column(Modifier.tapToCollapse({ userToggled = true; open = false })) {
+                    ProcessBlocks(turn.key, process, running, live.sessionId, onInspect, inlineCards, turnEnd, autoFoldProcess)
+                    DshCollapseHint({ userToggled = true; open = false })
+                }
             }
         }
         turn.reply?.let { reply ->
@@ -442,10 +450,10 @@ private fun TurnHeader(turn: Turn, digest: ProcessDigest, open: Boolean, onToggl
         TurnStatus.Failed -> stringResource(R.string.turn_failed)
         TurnStatus.Stopped -> stringResource(R.string.turn_stopped)
         TurnStatus.Steered -> stringResource(R.string.turn_steered)
-        TurnStatus.Running -> ""
+        TurnStatus.Running -> stringResource(R.string.turn_running)
     }
-    Column(Modifier.fillMaxWidth().pressable(onToggle, Radius.sm)) {
-        Row(Modifier.fillMaxWidth().height(33.dp).padding(bottom = 8.dp), verticalAlignment = Alignment.Bottom,
+    Column(Modifier.fillMaxWidth().heightIn(min = 36.dp).pressable(onToggle, Radius.sm)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(text, style = DshType.s14, color = if (digest.risky) c.error else c.labelTertiary)
             if (digest.steps > 0) Tag(stringResource(R.string.process_steps_n, digest.steps), Tone.Neutral)

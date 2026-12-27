@@ -3,7 +3,8 @@ package io.github.jackwener.dsh.feature.conversation
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -50,6 +52,7 @@ import io.github.jackwener.dsh.core.session.Turn
 import io.github.jackwener.dsh.core.session.TurnStatus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /** Pure position math for the turn scrubber (unit-tested without Compose). */
 internal object TurnScrubberMath {
@@ -121,15 +124,33 @@ fun TurnScrubber(
     }
 
     BoxWithConstraints(modifier.fillMaxSize().semantics { contentDescription = label }) {
-        val topPad = 72.dp // below status bar + top bar so the line never crosses ≡
-        val bottomPad = 52.dp
+        // The rail sits a little below the top bar's sidebar button and runs to the bottom of the
+        // conversation viewport (it used to stop halfway down because of a large bottom pad).
+        val topPad = 4.dp
+        val bottomPad = 0.dp
         val trackHeight = (maxHeight - topPad - bottomPad).coerceAtLeast(120.dp)
         val trackWidth = 28.dp
         val inset = 8.dp
         val innerPx = with(density) { (trackHeight - inset * 2).coerceAtLeast(1.dp).toPx() }
         val insetPx = with(density) { inset.toPx() }
+        val topPadPx = with(density) { topPad.toPx() }
+        val bubbleCenterPx = with(density) { 20.dp.toPx() }
 
         fun fractionAt(yPx: Float): Float = ((yPx - insetPx) / innerPx).coerceIn(0f, 1f)
+        // Dots are attached to the user message of each turn, so a dot's y follows that item.
+        fun visibleDots(): List<Pair<Int, Float>> = listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
+            val i = item.index - turnOffset
+            if (i in turns.indices && turns[i].user != null) {
+                i to (item.offset + bubbleCenterPx - topPadPx)
+            } else null
+        }
+        fun turnAt(yPx: Float): Int {
+            val hit = visibleDots()
+                .filter { it.second in 0f..with(density) { trackHeight.toPx() } }
+                .minByOrNull { abs(it.second - yPx) }
+            if (hit != null && abs(hit.second - yPx) <= with(density) { 18.dp.toPx() }) return hit.first
+            return TurnScrubberMath.indexAt(fractionAt(yPx), turns.size)
+        }
         fun jump(index: Int) {
             selfScrollAt = System.currentTimeMillis()
             scope.launch {
@@ -137,19 +158,16 @@ fun TurnScrubber(
                 listState.scrollToItem((turnOffset + index).coerceIn(0, max))
             }
         }
-        fun select(fraction: Float, move: Boolean) {
+        fun select(index: Int, move: Boolean) {
             if (turns.size < 2) return
-            val index = TurnScrubberMath.indexAt(fraction, turns.size)
             preview = index
-            dragging = fraction
+            dragging = TurnScrubberMath.fractionOf(index, turns.size)
             onScrubStart()
             if (move) jump(index)
         }
 
         val shownFraction = if (dragging >= 0f) dragging else currentFraction
         val align = if (leftEdge) Alignment.CenterStart else Alignment.CenterEnd
-        // Keep the gesture alive through the Normal→Preview transition on long-press: keying
-        // pointerInput on `mode` would restart detection mid-touch and drop the first preview drag.
         val modeNow by rememberUpdatedState(mode)
 
         // Preview mode: a tap anywhere outside the rail returns to Normal mode.
@@ -165,43 +183,68 @@ fun TurnScrubber(
         Box(
             Modifier.align(align).offset(y = topPad).width(trackWidth).height(trackHeight)
                 .pointerInput(turns.size, turnOffset) {
-                    detectVerticalDragGestures(
-                        onDragStart = { p -> select(fractionAt(p.y), move = modeNow == RailMode.Normal) },
-                        onDragEnd = { dragging = -1f },
-                        onDragCancel = { dragging = -1f },
-                    ) { change, dy ->
-                        change.consume()
-                        val next = (dragging + dy / innerPx).coerceIn(0f, 1f)
-                        select(next, move = modeNow == RailMode.Normal)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val downPos = down.position
+                        var isPreview = modeNow == RailMode.Preview
+                        var moved = false
+                        var longPressed = false
+                        var released = false
+                        val timer = if (!isPreview && turns.size >= 2) scope.launch {
+                            delay(viewConfiguration.longPressTimeoutMillis)
+                            if (!released && !moved && !longPressed) {
+                                longPressed = true
+                                mode = RailMode.Preview
+                                isPreview = true
+                                select(turnAt(downPos.y), move = false)
+                            }
+                        } else null
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    released = true
+                                    timer?.cancel()
+                                    if (isPreview) {
+                                        // In Preview mode a plain tap on the rail exits; a long-press
+                                        // that turned into Preview stays until a tap elsewhere.
+                                        if (!moved && !longPressed) exitPreview()
+                                    } else if (!moved) {
+                                        select(turnAt(downPos.y), move = true)
+                                    }
+                                    break
+                                }
+                                if ((change.position - downPos).getDistance() > viewConfiguration.touchSlop) {
+                                    moved = true
+                                    if (!longPressed) timer?.cancel()
+                                    if (isPreview) {
+                                        select(turnAt(change.position.y), move = false)
+                                    } else {
+                                        select(turnAt(change.position.y), move = true)
+                                    }
+                                    change.consume()
+                                }
+                            }
+                        } finally {
+                            timer?.cancel()
+                        }
+                        if (!isPreview) dragging = -1f
                     }
-                }
-                .pointerInput(turns.size, turnOffset) {
-                    detectTapGestures(
-                        onTap = { p ->
-                            if (modeNow == RailMode.Preview) exitPreview()
-                            else { dragging = -1f; select(fractionAt(p.y), move = true) }
-                        },
-                        onLongPress = { p ->
-                            if (turns.size < 2) return@detectTapGestures
-                            mode = RailMode.Preview
-                            dragging = fractionAt(p.y)
-                            select(dragging, move = false)
-                        },
-                    )
                 },
         ) {
             Canvas(Modifier.fillMaxSize()) {
                 val cx = size.width / 2f
-                val top = insetPx
-                val bottom = top + innerPx
+                // 1dp-ish faded line from just below the top bar to the viewport bottom.
+                drawLine(c.railLine.copy(alpha = 0.26f), Offset(cx, 0f), Offset(cx, size.height),
+                    0.8.dp.toPx(), cap = StrokeCap.Round)
                 // One neutral light per turn: the rail stays a faithful turn map even in long
                 // conversations. Status colours appear only while actively scrubbing/previewing.
-                drawLine(c.railLine.copy(alpha = 0.26f), Offset(cx, top), Offset(cx, bottom),
-                    0.8.dp.toPx(), cap = StrokeCap.Round)
                 if (turns.isNotEmpty()) {
                     val active = mode == RailMode.Preview || dragging >= 0f
-                    for (i in turns.indices) {
-                        val y = top + TurnScrubberMath.fractionOf(i, turns.size) * innerPx
+                    val current = if (preview in turns.indices) preview else TurnScrubberMath.indexAt(shownFraction, turns.size)
+                    for ((i, y) in visibleDots()) {
+                        if (y !in 0f..size.height) continue
                         val node = Offset(cx, y)
                         val status = turns[i].status
                         val statusColor = if (!active) null else when (status) {
@@ -212,15 +255,14 @@ fun TurnScrubber(
                             TurnStatus.Steered -> c.info
                             TurnStatus.Completed -> null
                         }
-                        val current = i == TurnScrubberMath.indexAt(shownFraction, turns.size)
-                        if (!active && current) drawCircle(c.business.copy(alpha = 0.06f), 5.5.dp.toPx(), node)
+                        val isCurrent = i == current
                         drawCircle(
-                            (statusColor ?: c.railDot).copy(alpha = if (active) 0.42f else if (current) 0.72f else 0.28f),
-                            (if (active || current) 2.6f else 1.8f).dp.toPx(), node,
+                            (statusColor ?: c.railDot).copy(alpha = if (active) 0.46f else if (isCurrent) 0.72f else 0.30f),
+                            (if (active || isCurrent) 2.4f else 1.9f).dp.toPx(), node,
                         )
                         drawCircle(
-                            (statusColor ?: c.railDot).copy(alpha = if (active) 0.72f else if (current) 0.9f else 0.42f),
-                            (if (active || current) 1.1f else 0.8f).dp.toPx(), node,
+                            (statusColor ?: c.railDot).copy(alpha = if (active) 0.74f else if (isCurrent) 0.9f else 0.45f),
+                            (if (active || isCurrent) 1.1f else 0.9f).dp.toPx(), node,
                         )
                     }
                 }

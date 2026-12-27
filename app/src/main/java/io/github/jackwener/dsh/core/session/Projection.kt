@@ -422,6 +422,16 @@ data class AuditEntry(
     val rejectReason: String? = null,
     /** Approval/execution pairing digest (metadata only, never arguments). */
     val argsDigest: String? = null,
+    /** Semantic intent digest the approval card actually showed (metadata only). */
+    val displayedIntentDigest: String? = null,
+    val bindingMethod: String? = null,
+    val finalitySink: Boolean? = null,
+    val channel: String? = null,
+    val effectCode: String? = null,
+    val untrusted: Boolean? = null,
+    val unrestricted: Boolean? = null,
+    val fullCapability: Boolean? = null,
+    val contentSource: String? = null,
 )
 
 object Projector {
@@ -442,6 +452,15 @@ object Projector {
         ruleId = d.s("ruleId"),
         rejectReason = d.s("rejectReason"),
         argsDigest = d.s("argsDigest"),
+        displayedIntentDigest = d.s("displayedIntentDigest"),
+        bindingMethod = d.s("bindingMethod"),
+        finalitySink = d.b("finalitySink"),
+        channel = d.s("channel"),
+        effectCode = d.s("effectCode"),
+        untrusted = d.b("untrusted"),
+        unrestricted = d.b("unrestricted"),
+        fullCapability = d.b("fullCapability"),
+        contentSource = d.s("contentSource"),
     )
 
     private class TurnB(val key: String, var number: Int?, var start: Long) {

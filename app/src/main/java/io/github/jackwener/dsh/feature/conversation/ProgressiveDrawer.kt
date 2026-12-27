@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -91,7 +93,8 @@ data class DrawerMetrics(val rail: Dp, val full: Dp) {
                 else -> DrawerStop.Rail
             }
             DrawerStop.Full -> when {
-                // One easy leftward gesture collapses to Closed; returning to Full needs no extra stop.
+                // Collapsing is one gesture: a leftward drag past the rail band closes outright
+                // instead of parking at the rail (a quick leftward flick closes above too).
                 w < r + COMMIT_DP.value -> DrawerStop.Closed
                 else -> DrawerStop.Full
             }
@@ -136,6 +139,11 @@ fun ProgressiveDrawer(
         var dragging by remember { mutableStateOf(false) }
         val c = Dsh.colors
         val reduced = LocalReducedMotion.current
+        // The overlay layer is only composed once the drawer actually passes the rail. At the rail
+        // stop the full sidebar (alpha 0) used to stay in the tree and intercept every tap.
+        val hasOverlay by remember(metrics, width) {
+            derivedStateOf { width.floatValue > metrics.rail.value + 0.01f }
+        }
 
         LaunchedEffect(stop, dragging, metrics, reduced) {
             if (!dragging) {
@@ -171,40 +179,52 @@ fun ProgressiveDrawer(
             // Composition is driven only by stable state (dragging / stop); every per-frame width
             // read happens inside layout/graphicsLayer lambdas so dragging never recomposes content.
             if (dragging || stop != DrawerStop.Closed) {
-                val scrimSource = remember { MutableInteractionSource() }
-                val close by rememberUpdatedState(onStopChange)
-                Box(
-                    Modifier.fillMaxSize()
-                        .graphicsLayer { alpha = overlayFractionOf(width.floatValue, metrics.rail.value, metrics.full.value) }
-                        .background(c.scrim)
-                        .clickable(interactionSource = scrimSource, indication = null, enabled = stop == DrawerStop.Full && !dragging) {
-                            close(DrawerStop.Closed)
-                        },
-                )
-                Box(
-                    Modifier.fillMaxHeight().layout { measurable, constraints ->
-                        val w = width.floatValue.roundToInt().coerceAtLeast(0)
-                        val max = metrics.full.value.dp.roundToPx()
-                        val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = max))
-                        layout(w, constraints.maxHeight) { placeable.place(0, 0) }
-                    },
-                ) {
-                    // Rail uses the exact page background (README Rail: no slab, no seam); it fades
-                    // out as the full sidebar fades in on top.
+                // 0→1: compact rail grows from the left edge and fades as the full overlay covers it.
+                if (!hasOverlay) {
                     Box(
-                        Modifier.requiredWidth(metrics.rail).fillMaxHeight()
-                            .graphicsLayer { alpha = 1f - overlayFractionOf(width.floatValue, metrics.rail.value, metrics.full.value) },
+                        Modifier.fillMaxHeight().layout { measurable, constraints ->
+                            val railPx = metrics.rail.value.dp.roundToPx()
+                            val w = min(width.floatValue, metrics.rail.value).dp.roundToPx().coerceIn(0, railPx)
+                            val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = railPx))
+                            layout(w, constraints.maxHeight) { placeable.place(0, 0) }
+                        }.clipToBounds(),
                     ) {
-                        Box(Modifier.fillMaxSize().background(c.bgBase))
-                        railContent { onStopChange(DrawerStop.Full) }
+                        Box(
+                            Modifier.requiredWidth(metrics.rail).fillMaxHeight()
+                                .graphicsLayer { alpha = 1f - overlayFractionOf(width.floatValue, metrics.rail.value, metrics.full.value) },
+                        ) {
+                            Box(Modifier.fillMaxSize().background(c.bgBase))
+                            railContent { onStopChange(DrawerStop.Full) }
+                        }
                     }
+                }
+                if (hasOverlay) {
+                    val scrimSource = remember { MutableInteractionSource() }
+                    val close by rememberUpdatedState(onStopChange)
                     Box(
-                        Modifier.requiredWidth(metrics.full).fillMaxHeight()
-                            .clip(Radius.xl.copy(topStart = CornerSize(0.dp), bottomStart = CornerSize(0.dp)))
-                            .graphicsLayer { alpha = overlayFractionOf(width.floatValue, metrics.rail.value, metrics.full.value) },
+                        Modifier.fillMaxSize()
+                            .graphicsLayer { alpha = overlayFractionOf(width.floatValue, metrics.rail.value, metrics.full.value) }
+                            .background(c.scrim)
+                            .clickable(interactionSource = scrimSource, indication = null, enabled = stop == DrawerStop.Full && !dragging) {
+                                close(DrawerStop.Closed)
+                            },
+                    )
+                    Box(
+                        Modifier.fillMaxHeight().layout { measurable, constraints ->
+                            val fullPx = metrics.full.value.dp.roundToPx()
+                            val w = width.floatValue.dp.roundToPx().coerceIn(0, fullPx)
+                            val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = fullPx))
+                            layout(w, constraints.maxHeight) { placeable.place(0, 0) }
+                        }.clipToBounds(),
                     ) {
-                        Box(Modifier.fillMaxSize().background(c.sidebar))
-                        drawerContent { onStopChange(DrawerStop.Closed) }
+                        Box(
+                            Modifier.requiredWidth(metrics.full).fillMaxHeight()
+                                .clip(Radius.xl.copy(topStart = CornerSize(0.dp), bottomStart = CornerSize(0.dp)))
+                                .graphicsLayer { alpha = overlayFractionOf(width.floatValue, metrics.rail.value, metrics.full.value) },
+                        ) {
+                            Box(Modifier.fillMaxSize().background(c.sidebar))
+                            drawerContent { onStopChange(DrawerStop.Closed) }
+                        }
                     }
                 }
             }

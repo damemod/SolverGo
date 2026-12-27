@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,9 +42,13 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -174,6 +180,15 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     var auditOpen by remember { mutableStateOf(false) }
     var grantsOpen by remember { mutableStateOf(false) }
     val composer = rememberComposerState(live.sessionId)
+    // Focus state lives here so tapping outside the composer can collapse it back to the thin
+    // capsule. The composer's window bounds decide whether a tap belongs to it.
+    var composerFocused by remember { mutableStateOf(false) }
+    var composerBounds by remember { mutableStateOf(Rect.Zero) }
+    var paneCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    LaunchedEffect(live.sessionId, view) {
+        composerFocused = false
+        focusManager.clearFocus()
+    }
     // 编辑 / 重试 / 从这里分叉 (#2): each makes a new conversation (dsh's fork), shown right away.
     val actions = remember(vm, composer) {
         MessageActions(
@@ -193,8 +208,35 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     // accessibility services and UI automation read the card's buttons.
     val waitingOnUser = live.approval != null || live.question != null || live.permission != null || live.takeover != null
     CompositionLocalProvider(LocalReducedMotion provides (LocalReducedMotion.current || waitingOnUser)) {
-    Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding()) {
-        if (auditOpen) AuditSheet(conv.audit, onDismiss = { auditOpen = false })
+    Column(
+        Modifier.fillMaxSize().dshBackground().statusBarsPadding()
+            .onGloballyPositioned { paneCoordinates = it }
+            .pointerInput(Unit) {
+                // Observe taps in the Initial pass without consuming: every child button/gesture
+                // still runs, and a tap outside the composer clears focus.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var up = down.position
+                    var moved = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                        if (!change.pressed) { up = change.position; break }
+                    }
+                    if (!moved) {
+                        val window = paneCoordinates?.localToWindow(up) ?: up
+                        if (!composerBounds.contains(window)) {
+                            composerFocused = false
+                            focusManager.clearFocus()
+                        }
+                    }
+                }
+            },
+    ) {
+        if (auditOpen) AuditSheet(conv.audit,
+            onInspect = { callId -> auditOpen = false; vm.inspect(callId) },
+            onDismiss = { auditOpen = false })
         if (grantsOpen) GrantsSheet(grants, onRevoke = vm::revokeGrant, onRevokeAll = vm::revokeAllGrants, onDismiss = { grantsOpen = false },
             approvedCalls = approvedCalls, onRevokeApproved = vm::revokeApprovedCall,
             experienceEnabled = vm.settings.value.experienceEnabled, onExperienceEnabled = vm::setExperienceEnabled)
@@ -240,11 +282,12 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
         agentDisplay?.let { (sid, displayId) -> AgentPreview(vm, displayId, sid, sid == vm.id) }
         // Each conversation's list position and tail-following outlive 轨迹 and switching away (#76).
         val streams = rememberSaveableStateHolder()
-            Box(Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(Triple(view, empty, live.sessionId), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "pane") { (v, isEmpty, sid) ->
                 when {
                     v == SessionView.Trajectory -> TrajectoryView(vm)
-                    isEmpty -> EmptyHero(vm, composer, settings, live, conv, onAutomation, onSettings)
+                    isEmpty -> EmptyHero(vm, composer, settings, live, conv, onAutomation, onSettings,
+                        focused = composerFocused, onFocusChange = { composerFocused = it }, onComposerBounds = { composerBounds = it })
                     // One list state per session, so positions never leak across sessions.
                     else -> streams.SaveableStateProvider("chat/$sid") {
                         // Freeze outgoing pane's snapshot during crossfade so switching sessions never overwrites its saved scroll state (#76).
@@ -266,7 +309,8 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                 }
             }
         }
-        if (!empty && view == SessionView.Chat) BottomDock(vm, composer, settings, live, conv, onAutomation, onSettings)
+        if (!empty && view == SessionView.Chat) BottomDock(vm, composer, settings, live, conv, onAutomation, onSettings,
+            focused = composerFocused, onFocusChange = { composerFocused = it }, onComposerBounds = { composerBounds = it })
         else if (view == SessionView.Trajectory) {
             // Trajectory has no composer: keep the run stoppable from here.
             if (live.running) Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp), contentAlignment = Alignment.Center) {
@@ -280,7 +324,8 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
 
 /** dsh EmptyHero: original whale in a soft circular anchor + 探索未至之境 + composer below. No suggestion chips. */
 @Composable
-private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Settings, live: SessionLive, conv: Conversation, onAutomation: () -> Unit, onSettings: (String?) -> Unit) {
+private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Settings, live: SessionLive, conv: Conversation, onAutomation: () -> Unit, onSettings: (String?) -> Unit,
+                     focused: Boolean, onFocusChange: (Boolean) -> Unit, onComposerBounds: (Rect) -> Unit) {
     val c = Dsh.colors
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         val metrics = remember(maxWidth) { ConversationMetrics.of(maxWidth) }
@@ -295,14 +340,16 @@ private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Sett
                 Text(stringResource(R.string.remote_hero, h.name), Modifier.padding(top = 8.dp), style = DshType.xs13, color = c.labelTertiary)
             }
             Spacer(Modifier.height(28.dp))
-            var heroFocused by remember { mutableStateOf(false) }
-            val heroExpanded = heroFocused || !composer.isEmpty
+            // Tapping outside the composer clears focus and returns it to the thin capsule even
+            // when a draft is still held; tapping the capsule expands it again with the draft.
+            val heroExpanded = focused
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 // New-session composer spans almost the full width (horizontal length, not height):
                 // no unused side margins and no width jump when focus expands the editor.
                 Box(Modifier.width((maxWidth - 12.dp).coerceAtLeast(200.dp))) {
                     ComposerSlot(vm, composer, settings, live, conv, hero = true, onAutomation = onAutomation,
-                        onManageModes = { onSettings("Modes") }, onFocusChange = { heroFocused = it }, expanded = heroExpanded)
+                        onManageModes = { onSettings("Modes") }, onFocusChange = onFocusChange, expanded = heroExpanded,
+                        onBounds = onComposerBounds)
                 }
             }
         }
@@ -317,11 +364,11 @@ private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Sett
 
 /** Bottom dock: [todo dock | queue dock] above the composer slot (approval ▸ permission ▸ question ▸ composer). */
 @Composable
-private fun BottomDock(vm: HomeViewModel, composer: ComposerState, settings: Settings, live: SessionLive, conv: Conversation, onAutomation: () -> Unit, onSettings: (String?) -> Unit) {
-    var focused by remember { mutableStateOf(false) }
+private fun BottomDock(vm: HomeViewModel, composer: ComposerState, settings: Settings, live: SessionLive, conv: Conversation, onAutomation: () -> Unit, onSettings: (String?) -> Unit,
+                      focused: Boolean, onFocusChange: (Boolean) -> Unit, onComposerBounds: (Rect) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(bottom = 4.dp)) {
         // Narrow by default like the product design; expands smoothly when focused or carrying content.
-        val expanded = focused || !composer.isEmpty
+        val expanded = focused
         val metrics = remember(maxWidth) { io.github.jackwener.dsh.core.designsystem.ConversationMetrics.of(maxWidth) }
         val width by animateDpAsState(
             metrics.composerWidth(maxWidth, expanded, restFraction = 0.92f),
@@ -332,8 +379,8 @@ private fun BottomDock(vm: HomeViewModel, composer: ComposerState, settings: Set
             QueueDock(live.queue, onEdit = { q -> vm.removeQueued(q.id); composer.text = q.text }, onDelete = { vm.removeQueued(it.id) }, onSendNow = { vm.sendQueuedNow(it.id) })
             Box(Modifier.align(Alignment.CenterHorizontally).width(width)) {
                 ComposerSlot(vm, composer, settings, live, conv, hero = false, onAutomation = onAutomation, onManageModes = { onSettings("Modes") },
-                    onPrices = { onSettings("Model") }, onFocusChange = { focused = it },
-                    expanded = expanded)
+                    onPrices = { onSettings("Model") }, onFocusChange = onFocusChange,
+                    expanded = expanded, onBounds = onComposerBounds)
             }
         }
     }
@@ -388,6 +435,7 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
                  /** 用量 → 设置价格 (#91): opens 设置 → 模型服务; null = not offered. */
                  onPrices: (() -> Unit)? = null,
                  onFocusChange: (Boolean) -> Unit = {},
+                 onBounds: (Rect) -> Unit = {},
                  /** More settings appear only while the editor is active or holds a draft. */
                  expanded: Boolean = true) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -459,6 +507,7 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
         composer.text = listOf(draft, composer.text).filter { it.isNotBlank() }.joinToString("\n\n")
         vm.consumeRestoredDraft()
     }
+    Box(Modifier.fillMaxWidth().onGloballyPositioned { onBounds(it.boundsInWindow()) }) {
     when {
         live.takeover != null -> TakeoverCard(live.takeover) { vm.answerTakeover(live.takeover.requestKey, it) }
         live.permission != null -> PermissionCard(live.permission,
@@ -508,5 +557,6 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             voice = voice,
             remoteLabel = remote?.label,
         )
+    }
     }
 }
