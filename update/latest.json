@@ -1,21 +1,21 @@
 {
   "format": 1,
   "packageName": "io.github.jackwener.dsh",
-  "versionCode": 40,
-  "versionName": "0.5.1",
+  "versionCode": 41,
+  "versionName": "0.5.2",
   "minSdk": 29,
   "apk": {
     "name": "app-release.apk",
-    "size": 118810659,
-    "sha256": "065a263401575e6d29620d3150a1c772f91e60437a31b9c2b54acc765fd2e5c3",
+    "size": 118928800,
+    "sha256": "72c208a8bd49f98bb6ddb5261fa74ee8f28bfac0ddbd5b8f0e0a2166246384fd",
     "urls": [
-      "https://github.com/damemod/SolverGo/releases/download/v0.5.1/app-release.apk"
+      "https://github.com/damemod/SolverGo/releases/download/v0.5.2/app-release.apk"
     ]
   },
   "signerSha256": "5ac4d5d3c3564247cf8ee0a93eee14ca033e6f8eb368f816e7bf751ef73a927e",
   "notes": {
-    "zh": "- 新增 IM 通知会话摘要与主动建议卡；运行中发送支持插话 / 队列 / 立即三种模式；审计链可跳转轮次、预设预演支持当前会话范围；折叠显示一句话结论，主题对比度可一键校正",
-    "en": "- Add IM conversation notification digest and proactive overview suggestions; choose steer / queue / stop-then-send while busy; jump from audit to turns, session-scoped preset preview; folded one-line conclusions and one-tap theme contrast fix"
+    "zh": "- 降低审批摩擦且不放宽安全边界：只读调用不再因缺前置探针而逐次弹卡，通知快答绑定前台与 10 分钟时效、输入时不打断，审批通知正文脱敏，危险调用保持逐次确认\n- 悬浮球与后台屏小窗重构：单击展开纯图标快捷菜单，双击截图改走 Shizuku/ADB/无障碍统一通道并过屏幕隐私检查；小窗抓手可放大/关闭、拖动脱离、双击贴回，状态胶囊不再重叠，可独立开关",
+    "en": "- Lower approval friction without relaxing security: read-only calls no longer trigger per-call cards for lacking a preflight probe, notification quick answers bind to the foreground app and a 10-minute TTL, typing is not interrupted, dangerous calls still require confirmation\n- Rework the floating ball and background screen window: single tap opens an icon-only action menu, double-tap capture now follows the unified Shizuku/ADB/accessibility channel with privacy checks; the mini window has a grip for expand/close, detachable drag, double-tap re-dock, no capsule overlap, and its own switch"
   },
-  "publishedAt": "2026-12-27T13:36:45Z"
+  "publishedAt": "2026-12-28T11:27:46Z"
 }
