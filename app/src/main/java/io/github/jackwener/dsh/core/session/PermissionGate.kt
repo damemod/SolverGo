@@ -22,7 +22,7 @@ import io.github.jackwener.dsh.core.model.Risk
  * may never mint new unattended authority.
  */
 object PermissionGate {
-    enum class Source { PRESET, SESSION_GRANT, APPROVED_CALL }
+    enum class Source { PRESET, SESSION_GRANT, APPROVED_CALL, TRUSTED_SCREEN_TARGET }
 
     data class Query(
         val preset: PermissionPreset,
@@ -34,6 +34,7 @@ object PermissionGate {
         val canDelegate: Boolean,
         val sessionGranted: Boolean,
         val approvedCallMatched: Boolean,
+        val screenTargetTrusted: Boolean = false,
     )
 
     sealed interface Decision {
@@ -48,6 +49,12 @@ object PermissionGate {
         )
         if (presetAllows) return Decision.Allow(Source.PRESET)
         if (q.preset == PermissionPreset.ReadOnly) return Decision.Reject
+        // User-explicit, session-scoped, revocable trust in one structural screen target.
+        // Never applies to dangerous/outward/unrestricted calls or to bare coordinates.
+        if (q.screenTargetTrusted && tool == "screen_tap" && !q.outward && !q.unrestricted &&
+            q.risk != Risk.dangerous && !ApprovalPolicy.needsExplicitCard(tool)) {
+            return Decision.Allow(Source.TRUSTED_SCREEN_TARGET)
+        }
         if (q.canDelegate && !q.outward && !ApprovalPolicy.needsExplicitCard(tool) && q.sessionGranted) {
             return Decision.Allow(Source.SESSION_GRANT)
         }

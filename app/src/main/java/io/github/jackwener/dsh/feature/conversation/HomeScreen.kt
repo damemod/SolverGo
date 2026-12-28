@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import io.github.jackwener.dsh.core.designsystem.dshBackground
 import io.github.jackwener.dsh.core.designsystem.LocalReducedMotion
@@ -42,6 +43,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,8 +100,13 @@ fun HomeScreen(
     onEngine: () -> Unit = {},
     onPanel: (String) -> Unit = {},
 ) {
-    var drawerStop by remember { mutableStateOf(DrawerStop.Closed) }
-    val closeDrawer = { drawerStop = DrawerStop.Closed }
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    var drawerStop by rememberSaveable { mutableStateOf(DrawerStop.entries.getOrElse(settings.drawerStop) { DrawerStop.Closed }) }
+    LaunchedEffect(settings.drawerStop) {
+        drawerStop = DrawerStop.entries.getOrElse(settings.drawerStop) { DrawerStop.Closed }
+    }
+    // 1档 (Rail) is a persistent workspace state: navigation, rotation and process recreation keep it.
+    val changeStop: (DrawerStop) -> Unit = { next -> drawerStop = next; vm.setDrawerStop(next.ordinal) }
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val searchHits by vm.searchHits.collectAsStateWithLifecycle()
     val status by vm.rowStatus.collectAsStateWithLifecycle()
@@ -130,10 +137,9 @@ fun HomeScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
         io.github.jackwener.dsh.core.session.PanelSession.leftApp(context, vm.id.takeIf { !vm.conversation.value.isEmpty })
     }
-    val settings by vm.settings.collectAsStateWithLifecycle()
     ProgressiveDrawer(
         stop = drawerStop,
-        onStopChange = { drawerStop = it },
+        onStopChange = changeStop,
         drawerContent = { onClose ->
             SessionDrawer(
                 sessions, status, currentId,
@@ -163,16 +169,16 @@ fun HomeScreen(
         },
         railContent = { onExpand ->
             DrawerRail(
-                onNew = { vm.newSession(null); closeDrawer() },
+                onNew = { vm.newSession(null) },
                 onSessions = onExpand,
-                onAutomation = { closeDrawer(); onAutomation() },
-                onOverview = { closeDrawer(); onOverview() },
-                onEngine = { closeDrawer(); onEngine() },
-                onSettings = { closeDrawer(); onSettings("Phone") },
+                onAutomation = onAutomation,
+                onOverview = onOverview,
+                onEngine = onEngine,
+                onSettings = { onSettings("Phone") },
             )
         },
     ) {
-        ConversationPane(vm, onMenu = { drawerStop = DrawerStop.Full }, onSettings = onSettings, onAutomation = onAutomation)
+        ConversationPane(vm, onMenu = { changeStop(DrawerStop.Full) }, onSettings = onSettings, onAutomation = onAutomation)
     }
 }
 
@@ -252,7 +258,9 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
             onDismiss = { auditOpen = false })
         if (grantsOpen) GrantsSheet(grants, onRevoke = vm::revokeGrant, onRevokeAll = vm::revokeAllGrants, onDismiss = { grantsOpen = false },
             approvedCalls = approvedCalls, onRevokeApproved = vm::revokeApprovedCall,
-            experienceEnabled = vm.settings.value.experienceEnabled, onExperienceEnabled = vm::setExperienceEnabled)
+            experienceEnabled = vm.settings.value.experienceEnabled, onExperienceEnabled = vm::setExperienceEnabled,
+            screenTrusted = vm.trustedScreenTargets(live.sessionId),
+            onRevokeScreenTarget = { vm.revokeScreenTarget(live.sessionId, it) })
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(R.drawable.dsw_panel_left_outline, onMenu, size = 40.dp, iconSize = 18.dp, tint = c.labelPrimary, capsule = true,
                 contentDescription = stringResource(R.string.open_sidebar))
@@ -475,7 +483,11 @@ private fun rememberWorkingDirPicker(
     }
 }
 
-/** First non-null wins: permission card, approval card, question card, composer. */
+/**
+ * Cards are an inline header above the composer, never a replacement for it: unmounting the
+ * BasicTextField on an incoming approval drops focus, caret and IME mid-typing. First non-null
+ * still decides which card is shown (permission > approval > question > takeover).
+ */
 @Composable
 fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: Settings, live: SessionLive, conv: Conversation, hero: Boolean,
                  onAutomation: (() -> Unit)? = null, showChips: Boolean = true, canSendEmpty: Boolean = false,
@@ -543,6 +555,10 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             frequency = sessionFrequency, onPrices = onPrices, onDismiss = { usageOpen = false })
     }
     val cardShown = live.takeover != null || live.permission != null || live.approval != null || live.question != null
+    var composerFocused by remember { mutableStateOf(false) }
+    // A card arriving mid-draft must not collapse the editor or dismiss the IME.
+    val editorExpanded = expanded || composerFocused || !composer.isEmpty || cardShown
+    DisposableEffect(Unit) { onDispose { io.github.jackwener.dsh.core.platform.DshUi.setUserTyping(false) } }
     // A summon can land just before the panel switches to its recent session (a new composer, so a new
     // VoiceInput): a request taken in the last moment is replayed on the new one.
     var handled by remember { mutableIntStateOf(0) }
@@ -559,14 +575,18 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
         vm.consumeRestoredDraft()
     }
     Box(Modifier.fillMaxWidth().onGloballyPositioned { onBounds(it.boundsInWindow()) }) {
-    when {
-        live.takeover != null -> TakeoverCard(live.takeover) { vm.answerTakeover(live.takeover.requestKey, it) }
-        live.permission != null -> PermissionCard(live.permission,
-            onAnswer = { vm.answerPermission(live.permission.requestKey, it) },
-            onStorageGrant = { key, scope, uri -> vm.answerStorageGrant(key, scope, uri) })
-        live.approval != null -> ApprovalCard(live.approval, { vm.approve(live.approval, it) }, plain = settings.plainApprovals)
-        live.question != null -> QuestionCard(live.question, onSubmit = { vm.answer(live.question, it) }, onSkip = { vm.skipQuestion(live.question) })
-        else -> Composer(
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            when {
+                live.takeover != null -> TakeoverCard(live.takeover) { vm.answerTakeover(live.takeover.requestKey, it) }
+                live.permission != null -> PermissionCard(live.permission,
+                    onAnswer = { vm.answerPermission(live.permission.requestKey, it) },
+                    onStorageGrant = { key, scope, uri -> vm.answerStorageGrant(key, scope, uri) })
+                live.approval != null -> ApprovalCard(live.approval, { vm.approve(live.approval, it) }, plain = settings.plainApprovals,
+                    onTrustTurn = { vm.clearUntrusted(live.approval.sessionId) },
+                    onTrustScreenTarget = { vm.trustScreenTarget(live.approval.sessionId, it) })
+                live.question != null -> QuestionCard(live.question, onSubmit = { vm.answer(live.question, it) }, onSkip = { vm.skipQuestion(live.question) })
+            }
+            Composer(
             composer, live.running, live.preset, vm::setPreset, model.choice, settings.providers,
             fullCapability = live.fullCapabilityOverride, defaultFullCapability = settings.defaultFullCapability,
             onFullCapability = vm::setFullCapability,
@@ -576,8 +596,12 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             onStop = { vm.stop() },
             busySend = settings.busySend,
             onSendWith = { voice.cancel(); send(it) },
-            onFocusChange = onFocusChange,
-            expanded = expanded,
+            onFocusChange = { focused ->
+                composerFocused = focused
+                io.github.jackwener.dsh.core.platform.DshUi.setUserTyping(focused)
+                onFocusChange(focused)
+            },
+            expanded = editorExpanded,
             reasoning = model.reasoning(settings.reasoningCatalog), reasoningChoice = model.reasoningChoice, onReasoning = vm::setReasoning,
             // #53: this conversation's own model is gone; the next message runs on the default.
             modelNotice = live.model?.takeIf { model.fellBack }?.let { stringResource(R.string.session_model_gone, modelLabel(it.model), model.choice.label) },
@@ -610,6 +634,6 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             voice = voice,
             remoteLabel = remote?.label,
         )
-    }
+        }
     }
 }

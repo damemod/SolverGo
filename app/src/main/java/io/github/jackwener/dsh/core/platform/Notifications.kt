@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import io.github.jackwener.dsh.MainActivity
 import io.github.jackwener.dsh.R
+import io.github.jackwener.dsh.feature.quick.QuickActivity
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -53,12 +54,13 @@ object Notifications {
     }
 
     /**
-     * Opens [sessionId]'s conversation (MainActivity → home showing it, home as the root). The data URI
-     * keeps each session's PendingIntent its own: extras do not count, and request codes can collide.
+     * Opens [sessionId]'s conversation in the compact quick panel, never bringing MainActivity to
+     * the front over the app the user was reading. The data URI keeps each session's PendingIntent
+     * its own: extras do not count, and request codes can collide.
      */
     fun openSession(context: Context, sessionId: String): PendingIntent =
         PendingIntent.getActivity(context, sessionId.hashCode(),
-            Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_SESSION, sessionId)
+            Intent(context, QuickActivity::class.java).putExtra(QuickActivity.EXTRA_SESSION, sessionId)
                 .setData(Uri.fromParts(SESSION_SCHEME, sessionId, null))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -66,14 +68,15 @@ object Notifications {
     private const val SESSION_SCHEME = "dsh-session"
 
     /**
-     * The ongoing notifications (engine running, floating ball): tapping one brings the app to the front on the
-     * conversation that needs the user or is running (MainActivity resolves it at tap time, so the
-     * PendingIntent can be built once, even in the `:engine` process); nothing running = the app as it was.
+     * The ongoing notifications (engine running, floating ball): tapping one opens the compact quick
+     * panel on the conversation that needs the user or is running (QuickActivity resolves it at tap
+     * time, so the PendingIntent can be built once, even in the `:engine` process); nothing running =
+     * the plain summon.
      * A notification tap is a user interaction, so this start is allowed from the background (HyperOS included).
      */
     fun openRunning(context: Context): PendingIntent =
         PendingIntent.getActivity(context, "running".hashCode(),
-            Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_RUNNING, true)
+            Intent(context, QuickActivity::class.java).putExtra(QuickActivity.EXTRA_OPEN_RUNNING, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 

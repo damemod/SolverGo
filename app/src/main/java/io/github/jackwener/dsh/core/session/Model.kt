@@ -44,6 +44,17 @@ data class PendingApproval(
     val crossAppRatified: Boolean = false,
     /** Prior denial reason from memory, displayed as context for the live decision. */
     val hint: String? = null,
+    /** Provenance tier of this call's own source (local_structured / local_notes / external_text / external_media). */
+    val contentSource: String = "external_text",
+    /** Concrete tools whose results entered this turn as untrusted external content. */
+    val untrustedSources: Set<String> = emptySet(),
+    /** In-memory-only bounded call summaries by tool name; never persisted, audited or used in decisions. */
+    val untrustedSummaries: Map<String, String> = emptyMap(),
+    /** Target semantic of a node-resolved screen tap, when known. */
+    val target: ScreenTargetPolicy.Assessment? = null,
+    /** Explicitly trusted structural screen target key, offered for session-scoped revocable trust. */
+    val screenTrustKey: String? = null,
+    val canTrustScreenTarget: Boolean = false,
 )
 
 data class PendingQuestion(
@@ -194,6 +205,14 @@ data class SessionLive(
     val hostId: String? = null,
     /** Q-27: untrusted external/tool content was read since the last user message in this conversation. */
     val untrustedSinceUser: Boolean = false,
+    /** Concrete tool sources behind [untrustedSinceUser], for provenance on approval cards. */
+    val untrustedSources: Set<String> = emptySet(),
+    /** In-memory-only bounded call summaries by tool name; never persisted, audited or used in decisions. */
+    val untrustedSummaries: Map<String, String> = emptyMap(),
+    /** Bumped whenever new external content enters this turn; invalidates session screen-target trust. */
+    val untrustedEpoch: Long = 0L,
+    /** Node fingerprints explicitly trusted by the user in this session → epoch when trusted. */
+    val screenTrusted: Map<String, Long> = emptyMap(),
 ) {
     /** The mode can be picked only before the conversation's first message (see [modeChangeable]). */
     val modeChangeable: Boolean get() = io.github.jackwener.dsh.core.model.modeChangeable(exists, running, events.any { it.seq >= 0 })

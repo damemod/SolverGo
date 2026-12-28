@@ -5,6 +5,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -130,7 +131,8 @@ fun ResultCard(card: Card, callId: String, undone: Boolean, turnEnd: Long?, modi
     val context = LocalContext.current
     val description = remember(card, undone) { CardText.describe(context, card, undone) }
     var viewer by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth().widthIn(max = 520.dp).clip(Radius.lg).background(c.bgLayer1).border(Hairline, c.borderL2, Radius.lg)
+    Box(Modifier.fillMaxWidth().widthIn(max = 520.dp)) {
+    Column(Modifier.fillMaxWidth().clip(Radius.lg).background(c.bgLayer1).border(Hairline, c.borderL2, Radius.lg)
         .padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // The body reads as one description; the actions below stay separate buttons. A list keeps its rows
         // (each can be tapped) and gets the description on top.
@@ -150,10 +152,10 @@ fun ResultCard(card: Card, callId: String, undone: Boolean, turnEnd: Long?, modi
             }
         }
         CardActionRow(card, callId, undone, turnEnd, undo) { viewer = true }
-        if (collapsible && onCollapse != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
-            Text(stringResource(R.string.card_collapse), Modifier.clip(Radius.sm).pressable(onCollapse, Radius.sm).padding(horizontal = 8.dp, vertical = 2.dp),
-                style = DshType.xxs12, color = c.labelTertiary)
-        }
+    }
+    if (collapsible && onCollapse != null) Chevron(open = true, size = 12.dp, tint = c.labelTertiary,
+        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).clip(Radius.sm)
+            .pressable(onCollapse, Radius.sm).padding(4.dp))
     }
 }
 

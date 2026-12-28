@@ -5,17 +5,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ToolSourcesTest {
-    @Test fun `external-content tools are treated as untrusted and pure device tools are not`() {
-        assertTrue(ToolSources.isUntrusted("file_read"))
-        assertFalse(ToolSources.isUntrusted("file_write"))
-        assertTrue(ToolSources.isUntrusted("screen_read"))
-        assertTrue(ToolSources.isUntrusted("screen_tap"))
-        assertTrue(ToolSources.isUntrusted("browser_read"))
-        assertTrue(ToolSources.isUntrusted("notification_list"))
-        assertFalse(ToolSources.isUntrusted("notification_dismiss"))
-        assertTrue(ToolSources.isUntrusted("app_list"))
-        assertFalse(ToolSources.isUntrusted("device_status"))
-        assertFalse(ToolSources.isUntrusted("setting_put"))
-        assertFalse(ToolSources.isUntrusted("rule_create"))
+    private fun result(text: String) = ToolResult(true, listOf(Content.Text(text)))
+
+    @Test
+    fun localStructuredAndNotesDoNotTaint() {
+        assertFalse(ToolSources.carriesUntrusted("location_get", result("""{"lat":1.0}""")))
+        assertFalse(ToolSources.carriesUntrusted("app_note", result("""{"action":"list"}""")))
+        assertFalse(ToolSources.carriesUntrusted("app_guide", result("ok")))
+    }
+
+    @Test
+    fun adbOpWithTextOutputIsUntrusted() {
+        assertTrue(ToolSources.carriesUntrusted("adb_op", result("com.example")))
+        assertFalse(ToolSources.carriesUntrusted("adb_op", result("(no readable elements; try screen_capture, or screen_read with ocr: true)")))
+    }
+
+    @Test
+    fun screenTapsNodeOnlyDoNotTaintButReadsDo() {
+        assertFalse(ToolSources.carriesUntrusted("screen_tap", result("Tapped at 120,340")))
+        assertTrue(ToolSources.carriesUntrusted("screen_read", result("com.example")))
+        assertTrue(ToolSources.carriesUntrusted("screen_ocr", result("hello")))
+        assertTrue(ToolSources.carriesUntrusted("screen_tap", result("Element e3[10,20] class=android.widget.Button text=Pay")))
+    }
+
+    @Test
+    fun shellRemainsUntrusted() {
+        assertTrue(ToolSources.carriesUntrusted("adb_shell", result("dumpsys activity top")))
+        assertTrue(ToolSources.carriesUntrusted("termux_run", result("ls")))
     }
 }

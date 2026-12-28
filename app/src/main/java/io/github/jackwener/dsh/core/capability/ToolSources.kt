@@ -13,7 +13,7 @@ object ToolSources {
     private val UNTRUSTED_TOOLS = setOf(
         "file_read", "file_search", "file_list", "file_stat",
         "notification_list", "contacts_search", "sms_read", "call_log_read", "calendar_read",
-        "clipboard_get", "app_info", "app_list", "app_note", "app_guide", "location_get", "read_untrusted",
+        "clipboard_get", "app_info", "app_list", "read_untrusted",
         // All three device-shell/phone-control paths can return arbitrary external text (including
         // screen dumps and file contents), so they share the same provenance boundary as screen_*.
         "adb_op", "adb_shell", "termux_run",
@@ -41,6 +41,8 @@ object ToolSources {
      */
     fun carriesUntrusted(tool: String, result: io.github.jackwener.dsh.core.capability.ToolResult): Boolean {
         if (!result.ok) return false
+        // Structured local facts and the user's own notes cannot carry external instructions.
+        if (sourceOf(tool) == "local_structured" || sourceOf(tool) == "local_notes") return false
         if (result.content.any { it is io.github.jackwener.dsh.core.capability.Content.Image }) return true
         val text = result.content.filterIsInstance<io.github.jackwener.dsh.core.capability.Content.Text>()
             .joinToString("\n") { it.text }.trim()
@@ -48,7 +50,10 @@ object ToolSources {
         // Screen reads always return external app/OCR content; an action tool only becomes untrusted
         // when its own status embeds such content (after() snapshots, element dumps, OCR text).
         if (tool == "screen_read" || tool == "screen_capture" || tool == "screen_ocr") return text !in EMPTY_RESULT_MARKERS
-        if (tool.startsWith("screen_") || tool == "adb_op") return SCREEN_TEXT.containsMatchIn(text)
+        // adb_op can return arbitrary external text (dumpsys, logcat, getprop, pm list), not only
+        // screen dumps: any non-empty structured output is untrusted.
+        if (tool == "adb_op") return text !in EMPTY_RESULT_MARKERS
+        if (tool.startsWith("screen_")) return SCREEN_TEXT.containsMatchIn(text)
         if (!isUntrusted(tool)) return false
         return text !in EMPTY_RESULT_MARKERS
     }

@@ -55,7 +55,6 @@ import io.github.jackwener.dsh.nav.dshGraph
 import io.github.jackwener.dsh.nav.onboardingOnStack
 import io.github.jackwener.dsh.nav.startOnboarding
 import io.github.jackwener.dsh.nav.toHome
-import io.github.jackwener.dsh.service.TapTargets
 import io.github.jackwener.dsh.nav.openSettings
 import androidx.navigation.NavHostController
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -170,9 +169,8 @@ class MainActivity : ComponentActivity() {
         handleExtensionShare(intent)
     }
 
-    /** The conversation to show: EXTRA_SESSION, or for EXTRA_OPEN_RUNNING the one running / waiting now (null: leave the page as it is). */
-    private fun sessionOf(intent: Intent): String? =
-        intent.getStringExtra(EXTRA_SESSION) ?: if (intent.getBooleanExtra(EXTRA_OPEN_RUNNING, false)) TapTargets.running(sessions.status.value) else null
+    /** The conversation to show: EXTRA_SESSION, or null to leave the current page as it is. */
+    private fun sessionOf(intent: Intent): String? = intent.getStringExtra(EXTRA_SESSION)
 
     /**
      * 分享 → 安装为 DSH 扩展 (the `.ExtensionInstall` alias): copy a shared file into the app (the
@@ -260,8 +258,6 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_SESSION = "session"
         /** A SettingsSection name to open on arrival. */
         const val EXTRA_SECTION = "settings_section"
-        /** The ongoing notifications' tap (Notifications.openRunning): the conversation running at tap time. */
-        const val EXTRA_OPEN_RUNNING = "open_running"
         /** Open home on a new conversation (the 新会话 app shortcut). */
         const val EXTRA_NEW_SESSION = "new_session"
     }

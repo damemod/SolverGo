@@ -46,13 +46,14 @@ import io.github.jackwener.dsh.core.session.ApprovedCall
 @Composable
 fun GrantsSheet(grants: List<ScopeGrants.Grant>, onRevoke: (ScopeKey) -> Unit, onRevokeAll: () -> Unit, onDismiss: () -> Unit,
                 approvedCalls: List<ApprovedCall> = emptyList(), onRevokeApproved: (ApprovedCall) -> Unit = {},
-                experienceEnabled: Boolean = true, onExperienceEnabled: (Boolean) -> Unit = {}) {
+                experienceEnabled: Boolean = true, onExperienceEnabled: (Boolean) -> Unit = {},
+                screenTrusted: Map<String, Long> = emptyMap(), onRevokeScreenTarget: (String) -> Unit = {}) {
     val c = Dsh.colors
     DshSheet(onDismiss, title = stringResource(R.string.grants_sheet_title), trailing = {
         if (grants.isNotEmpty()) DButton(stringResource(R.string.grants_revoke_all), onRevokeAll,
             variant = BtnVariant.Ghost, size = BtnSize.Sm)
     }) {
-        if (grants.isEmpty() && approvedCalls.isEmpty() && !experienceEnabled) {
+        if (grants.isEmpty() && approvedCalls.isEmpty() && screenTrusted.isEmpty() && !experienceEnabled) {
             Text(stringResource(R.string.grants_empty), style = DshType.xs13, color = io.github.jackwener.dsh.core.designsystem.Dsh.colors.labelTertiary)
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -86,6 +87,21 @@ fun GrantsSheet(grants: List<ScopeGrants.Grant>, onRevoke: (ScopeKey) -> Unit, o
                     }
                 }
                 items(grants, key = { it.scope.tool + "\u0000" + it.scope.resource }) { g -> GrantRow(g, onRevoke) }
+                if (screenTrusted.isNotEmpty()) {
+                    item { Text(stringResource(R.string.grants_screen_targets), style = DshType.xs13m, color = c.labelSecondary) }
+                    items(screenTrusted.keys.toList(), key = { it }) { key ->
+                        SettingsCard {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Tag("screen_tap", mono = true)
+                                Text(stringResource(R.string.grants_screen_target_note), Modifier.weight(1f),
+                                    style = DshType.xs13, color = c.labelTertiary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                DButton(stringResource(R.string.grants_revoke), { onRevokeScreenTarget(key) },
+                                    variant = BtnVariant.Outline, size = BtnSize.Sm)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

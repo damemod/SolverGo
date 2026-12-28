@@ -132,7 +132,7 @@
     <string name="full_confirm_check">I understand the risk and want to continue</string>
     <string name="full_confirm_ok">Enable full access</string>
     <string name="full_capability">Full capability for this chat (Shell / ADB)</string>
-    <string name="full_capability_desc">Applies to this conversation only and can be switched anytime; when on, bash / adb_shell / termux_run follow the current permission preset. "Always allow" stays disabled, dangerous and outward actions still confirm, and it returns to the global default after an app restart.</string>
+    <string name="full_capability_desc">Applies to this conversation only and can be switched anytime; when on under the Full preset, bash / adb_shell / termux_run (including commands that may reach the network) follow the preset without a card each time. "Always allow" stays disabled, dangerous commands still confirm, and it returns to the global default after an app restart.</string>
     <string name="full_capability_inherit">Follow default (now: %1$s)</string>
     <string name="full_capability_on">On</string>
     <string name="full_capability_off">Off</string>
@@ -204,7 +204,6 @@
     <string name="turn_done_in">Completed in %1$s</string>
     <string name="turn_done">Completed</string>
     <string name="turn_running">Running</string>
-    <string name="fold_collapse">Collapse</string>
     <!-- A plugin's "/" command in the conversation (#100) -->
     <string name="command_running">Running</string>
     <string name="command_done">Done</string>
@@ -590,10 +589,20 @@
     <string name="overview_untitled">Untitled session</string>
     <string name="why_ask">Why am I being asked?</string>
     <string name="why_risk">Risk %1$s: consequence tier requires per-call confirmation</string>
-    <string name="why_outward">Sends or publishes content externally (External); requires per-call confirmation</string>
+    <string name="why_outward">Reaches the outside: sends content to another app, the network or an external service; requires per-call confirmation</string>
+    <string name="why_unrestricted_shell">Free-form shell channel: can run arbitrary commands, reach the network or protected paths, and cannot be pre-verified per call</string>
     <string name="why_no_finality">Free-form commands cannot back a session grant; per-call confirmation only</string>
     <string name="why_unrestricted">Unrestricted tool can bypass screen privacy and protected paths; per-call only</string>
-    <string name="why_untrusted">External or tool content was read this turn; arguments may be influenced</string>
+    <string name="why_untrusted">External sources touched this turn (%1$s, tool names; not per-call reference tracking); arguments may be influenced</string>
+    <string name="why_shell_outward">The full-capability switch only relaxes internal checks on this channel; outward sends still require per-call confirmation</string>
+    <string name="why_source_local_structured">Source: local structured state, no external instructions</string>
+    <string name="why_source_local_notes">Source: local notes, no external instructions</string>
+    <string name="why_source_external_media">Source: screen/image content, treated as external</string>
+    <string name="why_target">Structured target: %1$s</string>
+    <string name="approval_trust_turn">Checked, restore delegation for this turn</string>
+    <string name="approval_trust_turn_desc">Only lifts the external-content delegation limit for this turn; this decision and later risk grading stay unchanged</string>
+    <string name="approval_trust_target">Trust this target (this session)</string>
+    <string name="approval_trust_target_desc">Applies only to the same target on the same page; expires when external content changes or on revoke</string>
     <string name="why_unverifiable">No deterministic read interface can check the premise before running</string>
     <string name="why_rule">Triggered by unattended rule #%1$s; only whitelisted tools run automatically</string>
     <string name="why_no_scope">Arguments do not identify a narrow scope; no scoped grant is offered</string>
@@ -601,7 +610,8 @@
     <string name="privacy_flow_local">Structured on-device read: raw content stays local, audit keeps no plaintext</string>
     <string name="privacy_flow_media">Screen content is redacted locally; only a visual summary reaches the model, no screenshots kept</string>
     <string name="privacy_flow_text">Read results may pass through the model; audit keeps summaries and digests, not plaintext arguments</string>
-    <string name="privacy_flow_outward">Content will be sent to the target app or externally; confirm each time</string>
+    <string name="privacy_flow_outward">Content goes to the target app or externally; approval logs keep only a summary and its digest, never plaintext</string>
+    <string name="privacy_flow_shell">Commands run on-device; results may be processed by the model, and approval logs keep only a summary and its digest</string>
     <string name="rule_shadow_mode">Shadow mode</string>
     <string name="rule_shadow_desc">Rules still fire and are logged, but no tools or model turns run</string>
     <string name="rule_shadow_note">Shadow trigger: no tools ran</string>
@@ -1576,6 +1586,8 @@
     <string name="grants_experience_toggle">Experience auto-allow</string>
     <string name="grants_experience_desc">Turning off suspends all exact rules immediately; history stays</string>
     <string name="grants_approved_calls">Ratified exact calls</string>
+    <string name="grants_screen_targets">Trusted screen targets</string>
+    <string name="grants_screen_target_note">This session only; revoke at any time</string>
     <string name="grants_approved_call_note">Identical arguments skip the card</string>
     <string name="grants_empty">No scope grants yet.</string>
     <string name="grants_revoke">Revoke</string>

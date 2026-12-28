@@ -51,6 +51,8 @@ class ApprovalContextTest {
         assertEquals("local_notes", ToolSources.sourceOf("app_note"))
         assertEquals("external_media", ToolSources.sourceOf("screen_capture"))
         assertEquals("external_text", ToolSources.sourceOf("file_read"))
-        assertTrue("app notes keep the untrusted flag", ToolSources.isUntrusted("app_note"))
+        assertFalse("local notes are not an untrusted source", ToolSources.isUntrusted("app_note"))
+        assertFalse("local structured facts do not taint", ToolSources.carriesUntrusted("location_get",
+            io.github.jackwener.dsh.core.capability.ToolResult(true, listOf(io.github.jackwener.dsh.core.capability.Content.Text("lat=1")))))
     }
 }

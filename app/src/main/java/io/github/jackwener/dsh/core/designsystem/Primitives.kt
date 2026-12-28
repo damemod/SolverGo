@@ -336,9 +336,13 @@ fun DisclosureRow(
 
 @Composable
 fun ExpandBody(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    AnimatedVisibility(visible, enter = fadeIn(tween(160)) + androidx.compose.animation.expandVertically(tween(160)),
-        exit = fadeOut(tween(100)) + androidx.compose.animation.shrinkVertically(tween(160))) {
-        Column(content = content)
+    if (LocalReducedMotion.current) {
+        if (visible) Column(content = content)
+    } else {
+        AnimatedVisibility(visible, enter = fadeIn(tween(140)) + androidx.compose.animation.expandVertically(tween(140)),
+            exit = fadeOut(tween(100)) + androidx.compose.animation.shrinkVertically(tween(140))) {
+            Column(content = content)
+        }
     }
 }
 

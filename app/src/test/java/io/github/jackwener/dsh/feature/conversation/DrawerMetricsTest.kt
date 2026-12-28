@@ -54,7 +54,8 @@ class DrawerMetricsTest {
         assertEquals(DrawerStop.Rail, m.snap(64.dp, from = DrawerStop.Closed))
         assertEquals(DrawerStop.Full, m.snap(89.dp, from = DrawerStop.Closed))
         assertEquals(DrawerStop.Full, m.snap(272.dp, from = DrawerStop.Full))
-        assertEquals(DrawerStop.Closed, m.snap(80.dp, from = DrawerStop.Full))
+        assertEquals(DrawerStop.Rail, m.snap(80.dp, from = DrawerStop.Full))
+        assertEquals(DrawerStop.Closed, m.snap(30.dp, from = DrawerStop.Full))
     }
 
     @Test fun `a leftward flick closes completely and a fast rightward flick opens fully`() {

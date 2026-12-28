@@ -1,5 +1,9 @@
 package io.github.jackwener.dsh.core.session
 
+import io.github.jackwener.dsh.core.model.PermissionPreset
+import io.github.jackwener.dsh.core.model.Risk
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -19,7 +23,8 @@ class UnrestrictedToolsTest {
         assertTrue("preset auto-allow must respect informed opt-in",
             policy.contains("(!unrestricted || unrestrictedOptIn)"))
         assertTrue("Full preset must not auto-allow onceOnly calls",
-            policy.contains("!outward && !presetOnce && risk != Risk.dangerous && (!unrestricted || unrestrictedOptIn)"))
+            policy.contains("!presetOnce && risk != Risk.dangerous &&") &&
+                policy.contains("(!outward || (unrestricted && unrestrictedOptIn))"))
         assertTrue("session grants must go through the delegation predicate",
             src.contains("sessionGranted = sessionGrants.allows(sessionId, ctx.scope) != null") &&
                 File("src/main/java/io/github/jackwener/dsh/core/session/PermissionGate.kt").readText()
@@ -46,6 +51,28 @@ class UnrestrictedToolsTest {
         assertTrue("ReadOnly must clear the full-capability switch",
             store.contains("fullCapabilityOverride = if (preset == PermissionPreset.ReadOnly) false else it.fullCapabilityOverride"))
         val card = File("src/main/java/io/github/jackwener/dsh/feature/conversation/Slots.kt").readText()
-        assertTrue("approval card must show the warning", card.contains("R.string.approval_unrestricted_note"))
+        assertTrue("approval card must explain the unrestricted shell policy in one reason block",
+            card.contains("ApprovalExplanation.Reason") && card.contains("why_unrestricted_shell"))
+    }
+
+    @Test fun `full capability opt-in makes shell follow the Full preset without other outward grants`() {
+        val shell = "adb_shell"
+        val outward = true
+        assertFalse(ApprovalPolicy.presetAutoAllows(shell, PermissionPreset.Full, Risk.write, outward, false, true, false))
+        assertTrue(ApprovalPolicy.presetAutoAllows(shell, PermissionPreset.Full, Risk.write, outward, false, true, true))
+        assertFalse("dangerous shell calls still confirm",
+            ApprovalPolicy.presetAutoAllows(shell, PermissionPreset.Full, Risk.dangerous, outward, false, true, true))
+        assertFalse("other outward tools never inherit the shell opt-in",
+            ApprovalPolicy.presetAutoAllows("sms_send", PermissionPreset.Full, Risk.dangerous, outward, false, false, true))
+        assertFalse("Ask preset stays read/sensitive only",
+            ApprovalPolicy.presetAutoAllows(shell, PermissionPreset.Ask, Risk.write, false, false, true, true))
+        assertFalse("ReadOnly never auto-allows outward shell",
+            ApprovalPolicy.presetAutoAllows(shell, PermissionPreset.ReadOnly, Risk.read, outward, false, true, true))
+        val decision = PermissionGate.decide(shell, PermissionGate.Query(
+            preset = PermissionPreset.Full, risk = Risk.write, outward = outward,
+            presetOnce = false, unrestricted = true, unrestrictedOptIn = true,
+            canDelegate = false, sessionGranted = false, approvedCallMatched = false,
+        ))
+        assertEquals(PermissionGate.Decision.Allow(PermissionGate.Source.PRESET), decision)
     }
 }

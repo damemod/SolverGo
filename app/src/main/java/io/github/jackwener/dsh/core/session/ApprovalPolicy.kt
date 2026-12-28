@@ -9,6 +9,11 @@ import io.github.jackwener.dsh.core.model.Risk
  * Automation writes create, replace or delete unattended authority (a rule can later run while the
  * phone is locked). They therefore always need their own explicit approval card: Full / Ask,
  * session grants and automation whitelists must not silently mint or revoke that authority.
+ *
+ * Under Full the informed full-capability opt-in (`unrestricted && unrestrictedOptIn`) makes the
+ * free-form shell channels follow the preset — including their egress capability, which cannot be
+ * statically distinguished from local commands at the app boundary. It never extends to other
+ * outward tools, never overrides [PermissionPreset.ReadOnly], and never auto-allows dangerous calls.
  */
 object ApprovalPolicy {
     val AUTOMATION_WRITE_TOOLS = setOf("rule_create", "rule_update", "rule_delete")
@@ -27,7 +32,9 @@ object ApprovalPolicy {
         if (needsExplicitCard(tool)) return false
         return when (preset) {
             PermissionPreset.ReadOnly -> risk == Risk.read && !outward
-            PermissionPreset.Full -> !outward && !presetOnce && risk != Risk.dangerous && (!unrestricted || unrestrictedOptIn)
+            PermissionPreset.Full -> !presetOnce && risk != Risk.dangerous &&
+                (!unrestricted || unrestrictedOptIn) &&
+                (!outward || (unrestricted && unrestrictedOptIn))
             PermissionPreset.Ask -> !outward && !presetOnce && (risk == Risk.sensitive || risk == Risk.read) && (!unrestricted || unrestrictedOptIn)
         }
     }

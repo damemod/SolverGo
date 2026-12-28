@@ -184,9 +184,10 @@ fun CodeCard(text: String, modifier: Modifier = Modifier, label: String? = null,
             IconBtn(R.drawable.dsw_copy_outline, { copyText(context, text) }, size = 32.dp, iconSize = 14.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.copy))
         }
         if (header != null) Text(header, Modifier.padding(horizontal = 14.dp, vertical = 2.dp), style = DshType.mono11, color = c.labelPrimary)
-        SelectionContainer {
-            Text(text, Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())
-                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp), style = DshType.mono11, color = c.labelSecondary)
+        // Scrolling on the container rather than the selectable Text keeps long-press selection drags working.
+        SelectionContainer(Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())) {
+            Text(text, Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp),
+                style = DshType.mono11, color = c.labelSecondary)
         }
     }
 }

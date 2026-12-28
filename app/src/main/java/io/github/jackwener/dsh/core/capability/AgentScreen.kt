@@ -99,6 +99,8 @@ class AgentScreen @Inject constructor(
     private val _displays = MutableStateFlow<Map<String, Int>>(emptyMap())
     /** Conversation (root session id) → its agent display, for the live preview. */
     val displays: StateFlow<Map<String, Int>> = _displays.asStateFlow()
+    /** Last known virtual display for this conversation, or null when it runs on the main screen. */
+    fun displayOf(sessionId: String): Int? = _displays.value[key(sessionId)]
     /** Set while some app may be muted, so a DSH killed meanwhile gives the sound back on its next start. */
     private val prefs by lazy { context.getSharedPreferences("agent_screen", Context.MODE_PRIVATE) }
 

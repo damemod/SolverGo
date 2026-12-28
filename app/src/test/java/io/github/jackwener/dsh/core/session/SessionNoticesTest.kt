@@ -102,14 +102,15 @@ class SessionNoticesTest {
         assertEquals(listOf("s2"), active().map { it.tag })
     }
 
-    @Test fun `tapping opens exactly that conversation in MainActivity`() {
+    @Test fun `tapping opens exactly that conversation in the compact quick panel`() {
         SessionNotices.turnFinished(app, "s1", row("s1"), "", turn("好了"))
         SessionNotices.turnFinished(app, "s2", row("s2"), "", turn("好了"))
         for (id in listOf("s1", "s2")) {
             val n = sessionNotifications().first { it.tag == id }
             val intent = shadowOf(n.notification.contentIntent).savedIntent
-            assertEquals(MainActivity::class.java.name, intent.component?.className)
-            assertEquals(id, intent.getStringExtra(MainActivity.EXTRA_SESSION))
+            // A session notification must not pull MainActivity over the app the user is reading.
+            assertEquals(io.github.jackwener.dsh.feature.quick.QuickActivity::class.java.name, intent.component?.className)
+            assertEquals(id, intent.getStringExtra(io.github.jackwener.dsh.feature.quick.QuickActivity.EXTRA_SESSION))
         }
         // Opening it (SessionStore.setViewing) removes it.
         Notifications.cancelSession(app, "s1")

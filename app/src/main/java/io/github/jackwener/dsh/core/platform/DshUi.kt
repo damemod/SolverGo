@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -20,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object DshUi {
     private val resumed = AtomicReference<WeakReference<Activity>?>(null)
+    private val userTyping = AtomicBoolean(false)
 
     /** Called once from the main process; records resumed activities without holding them strongly. */
     fun install(app: Application) {
@@ -44,6 +46,16 @@ object DshUi {
 
     /** True while some DSH activity has focus (and can therefore own the next tap). */
     fun isForeground(): Boolean = resumed.get()?.get()?.let { !it.isFinishing && !it.isDestroyed } == true
+
+    /**
+     * True while the user's composer has focus. Screen tools must not background DSH in that state:
+     * `moveTaskToBack` pauses the Activity and dismisses the IME, destroying an in-progress draft
+     * session. Instead the existing `self_window` refusal tells the model to wait or use the
+     * agent display, so DSH's own screen never silently occludes the target app.
+     */
+    val isUserTyping: Boolean get() = userTyping.get()
+
+    fun setUserTyping(on: Boolean) { userTyping.set(on) }
 
     /**
      * Moves every DSH activity that comes to the front to the back of its task, until the app

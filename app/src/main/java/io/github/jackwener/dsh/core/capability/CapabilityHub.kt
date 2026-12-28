@@ -81,7 +81,7 @@ class CapabilityHub @Inject constructor(
     private val rules: RuleDao,
     private val lock: LockState,
     private val sessions: Lazy<SessionStore>,
-    private val files: FileTools, apps: AppTools, screen: ScreenTools, system: SystemTools, notifications: NotificationTools,
+    private val files: FileTools, apps: AppTools, private val screen: ScreenTools, system: SystemTools, notifications: NotificationTools,
     comms: CommsTools, media: MediaTools, clipboard: ClipboardTools, browser: BrowserTools, ruleTools: RuleTools,
     knowledge: KnowledgeTools,
     private val shellGate: ShellGate,
@@ -95,6 +95,31 @@ class CapabilityHub @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val allTools: Map<String, Tool> = listOf(files, apps, screen, system, notifications, comms, media, clipboard, browser, ruleTools, knowledge)
         .flatMap { it.tools }.plus(readUntrustedTool()).associateBy { it.name }
+    /** Resolution of the current `[eN]` target for approval-time screen-tap classification. */
+    fun screenTarget(sessionId: String, displayId: Int, node: String) = screen.targetOf(sessionId, displayId, node)
+    fun displayOf(sessionId: String): Int? = agentScreen.displayOf(sessionId)
+    /**
+     * Bounded, display-only provenance summary for an external read. Kept in memory on SessionLive,
+     * never persisted, audited or read by any gate. Strips query/fragment and raw prose.
+     */
+    private fun untrustedSummary(params: Map<String, kotlinx.serialization.json.JsonElement>): String? {
+        val raw = listOf("url", "uri", "path", "file", "query")
+            .firstNotNullOfOrNull { key -> (params[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }
+            ?: params.values.firstNotNullOfOrNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }
+            ?: return null
+        val s = raw.trim()
+        if (s.isEmpty() || s.length > 512) return null
+        val brief = when {
+            s.startsWith("http://") || s.startsWith("https://") ->
+                runCatching {
+                    java.net.URI(s).let { u ->
+                        listOfNotNull(u.host, u.path.split('/').filter { it.isNotEmpty() }.firstOrNull()).joinToString("/")
+                    }
+                }.getOrNull()
+            else -> s.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() }
+        } ?: return null
+        return brief.take(64).replace(Regex("[\\r\\n\\t]"), " ")
+    }
     /** Raw untrusted text behind session-scoped handles + structured-extraction cache. */
     private val rawStore = UntrustedRawStore()
     @Volatile private var bridge: JsonRpcPeer? = null
@@ -220,7 +245,7 @@ class CapabilityHub @Inject constructor(
         // C3：每次真实调用恰好写一条执行点记录，与审批记录共享 callId。工具名未解析出来
         // （缺 tool / 未知工具）不算一次调用，不记。
         if (sessionId.isNotEmpty()) {
-            if (untrusted) runCatching { sessions.get().noteUntrustedContent(sessionId) }
+            if (untrusted) runCatching { sessions.get().noteUntrustedContent(sessionId, name, untrustedSummary(params)) }
                 .onFailure { if (it is CancellationException) throw it }
             val callId = params["callId"]?.jsonPrimitive?.contentOrNull
             val ruleId = ruleIdOfSession(sessionId)

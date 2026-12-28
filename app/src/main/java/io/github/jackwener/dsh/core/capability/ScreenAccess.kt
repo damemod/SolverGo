@@ -51,9 +51,12 @@ class ScreenAccess @Inject constructor(
         ControlMode.Auto -> null
     }
 
-    /** Moves DSH's own approval/quick panel Activity out of the way before a screen call. */
+    /**
+     * Moves DSH's own approval/quick panel Activity out of the way before a screen call — never while
+     * the user is typing, where backgrounding would dismiss the IME and pull them out of the app.
+     */
     suspend fun hideSelf() {
-        if (DshUi.isForeground()) {
+        if (!DshUi.isUserTyping && DshUi.isForeground()) {
             DshUi.hideForScreenAction()
             delay(150)
         }
@@ -87,7 +90,7 @@ class ScreenAccess @Inject constructor(
         while (true) {
             val a11y = DshAccessibilityService.instance
             val a11ySnap = if (mode.a11yScreen) a11y?.let { runCatching { it.snapshot(displayId) }.getOrNull() } else null
-            if (a11ySnap != null && a11ySnap.packageName == context.packageName && !hiddenSelf) {
+            if (a11ySnap != null && a11ySnap.packageName == context.packageName && !hiddenSelf && !DshUi.isUserTyping) {
                 hiddenSelf = true
                 DshUi.hideForScreenAction()
                 delay(200)
@@ -101,7 +104,7 @@ class ScreenAccess @Inject constructor(
                 val out = shellUi.read(displayId, forceFresh)
                 val parsed = out.dump
                 if (parsed != null) {
-                    if (parsed.packageName == context.packageName && !hiddenSelf) {
+                    if (parsed.packageName == context.packageName && !hiddenSelf && !DshUi.isUserTyping) {
                         hiddenSelf = true
                         shellUi.invalidate(displayId)
                         forceFresh = true

@@ -19,8 +19,9 @@ class PermissionGateTest {
         presetOnce: Boolean = false,
         unrestricted: Boolean = false,
         unrestrictedOptIn: Boolean = false,
+        screenTargetTrusted: Boolean = false,
     ) = PermissionGate.Query(preset, risk, outward, presetOnce, unrestricted, unrestrictedOptIn,
-        canDelegate, sessionGranted, approvedCallMatched)
+        canDelegate, sessionGranted, approvedCallMatched, screenTargetTrusted)
 
     @Test fun `preset allow wins before every other layer`() {
         val d = PermissionGate.decide("file_read", q(
@@ -60,6 +61,21 @@ class PermissionGateTest {
             PermissionGate.Decision.Allow(PermissionGate.Source.SESSION_GRANT),
             PermissionGate.decide("file_write", q(sessionGranted = true, approvedCallMatched = true)),
         )
+    }
+
+    @Test fun `explicitly trusted screen target bypasses only its own card`() {
+        assertEquals(
+            PermissionGate.Decision.Allow(PermissionGate.Source.TRUSTED_SCREEN_TARGET),
+            PermissionGate.decide("screen_tap", q(screenTargetTrusted = true)),
+        )
+        // Without trust, or on a different tool, the card remains.
+        assertEquals(PermissionGate.Decision.Card, PermissionGate.decide("screen_tap", q()))
+        assertEquals(PermissionGate.Decision.Card, PermissionGate.decide("screen_swipe", q(screenTargetTrusted = true)))
+        // Dangerous, outward, unrestricted and read-only never inherit target trust.
+        assertEquals(PermissionGate.Decision.Card, PermissionGate.decide("screen_tap", q(screenTargetTrusted = true, risk = Risk.dangerous)))
+        assertEquals(PermissionGate.Decision.Card, PermissionGate.decide("screen_tap", q(screenTargetTrusted = true, outward = true)))
+        assertEquals(PermissionGate.Decision.Card, PermissionGate.decide("screen_tap", q(screenTargetTrusted = true, unrestricted = true, unrestrictedOptIn = true)))
+        assertEquals(PermissionGate.Decision.Reject, PermissionGate.decide("screen_tap", q(screenTargetTrusted = true, preset = PermissionPreset.ReadOnly)))
     }
 
     @Test fun `outward calls never use a session grant or ratified call`() {

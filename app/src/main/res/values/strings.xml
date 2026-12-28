@@ -132,7 +132,7 @@
     <string name="full_confirm_check">我已了解风险，并愿意继续</string>
     <string name="full_confirm_ok">启用完全权限</string>
     <string name="full_capability">本会话全能力（Shell / ADB）</string>
-    <string name="full_capability_desc">仅对本对话生效，可随时切换；开启后 bash / adb_shell / termux_run 按当前权限档执行。仍禁止「始终允许」，危险与外发操作仍会确认，重启后回到全局默认。</string>
+    <string name="full_capability_desc">仅对本对话生效，可随时切换；开启且权限档为「全量」时，bash / adb_shell / termux_run（含可能外发的命令）按权限档执行，不再逐次弹卡。「始终允许」仍禁用，危险命令仍需确认，重启后回到全局默认。</string>
     <string name="full_capability_inherit">跟随默认（当前：%1$s）</string>
     <string name="full_capability_on">开启</string>
     <string name="full_capability_off">关闭</string>
@@ -204,7 +204,6 @@
     <string name="turn_done_in">已完成，用时 %1$s</string>
     <string name="turn_done">已完成</string>
     <string name="turn_running">运行中</string>
-    <string name="fold_collapse">收起</string>
     <!-- A plugin's "/" command in the conversation (#100) -->
     <string name="command_running">正在执行</string>
     <string name="command_done">已执行</string>
@@ -590,10 +589,20 @@
     <string name="overview_untitled">未命名会话</string>
     <string name="why_ask">为什么问我</string>
     <string name="why_risk">风险等级 %1$s：按后果分级需逐次确认</string>
-    <string name="why_outward">会向外发送或发布内容，属于 External，必须逐次确认</string>
+    <string name="why_outward">会接触外界：向其他应用、网络或外部服务发送内容，必须逐次确认</string>
+    <string name="why_unrestricted_shell">自由命令通道：可执行任意命令，可能访问网络或受保护路径，无法逐条预验证</string>
     <string name="why_no_finality">自由命令不能作为会话授权终点，必须逐次确认</string>
     <string name="why_unrestricted">不受限工具可绕过屏幕隐私与受保护目录，仅逐次确认</string>
-    <string name="why_untrusted">本轮读取了外部或工具内容，参数可能受影响</string>
+    <string name="why_untrusted">本轮接触过外部来源（%1$s，工具名集合，非本次调用引用追踪），参数可能受影响</string>
+    <string name="why_shell_outward">全能力开关只放宽该通道的内部检查；外发仍须逐次确认</string>
+    <string name="why_source_local_structured">数据来源：本机结构化状态，不含外部指令</string>
+    <string name="why_source_local_notes">数据来源：本机笔记，不含外部指令</string>
+    <string name="why_source_external_media">数据来源：屏幕/图像内容，按外部内容处理</string>
+    <string name="why_target">结构化目标：%1$s</string>
+    <string name="approval_trust_turn">核对无误，恢复本轮委托</string>
+    <string name="approval_trust_turn_desc">仅解除本轮外部内容带来的委托限制，不改变本次审批与后续风险分级</string>
+    <string name="approval_trust_target">信任此目标（本会话）</string>
+    <string name="approval_trust_target_desc">仅对当前页面同一目标生效，外部内容变化或撤销后失效</string>
     <string name="why_unverifiable">没有可用的只读接口核对前提，无法预验证</string>
     <string name="why_rule">由无人值守规则 #%1$s 触发，仅白名单工具可自动执行</string>
     <string name="why_no_scope">参数不足以推导作用域，不能提供范围授权</string>
@@ -601,7 +610,8 @@
     <string name="privacy_flow_local">本机结构化读取：原始内容不上传，审计不记明文</string>
     <string name="privacy_flow_media">屏幕内容在本机脱敏后仅向模型发送视觉摘要，不保留截图</string>
     <string name="privacy_flow_text">只读结果可能经模型处理；审批记录仅留摘要与摘要指纹，不记明文参数</string>
-    <string name="privacy_flow_outward">内容将发送至目标应用或外部，外发前需逐次确认</string>
+    <string name="privacy_flow_outward">内容发往目标应用或外部；审批记录仅留摘要与指纹，不记明文</string>
+    <string name="privacy_flow_shell">命令在本机执行；结果可能经模型处理，审批记录仅留摘要与指纹</string>
     <string name="rule_shadow_mode">影子模式</string>
     <string name="rule_shadow_desc">开启后规则仍会触发并留痕，但不执行任何工具或模型调用</string>
     <string name="rule_shadow_note">影子触发：未执行任何工具</string>
@@ -1577,6 +1587,8 @@
     <string name="grants_experience_toggle">经验免审</string>
     <string name="grants_experience_desc">关闭后所有精确许可立即暂停，历史保留</string>
     <string name="grants_approved_calls">已固化的固定调用</string>
+    <string name="grants_screen_targets">已信任的屏幕目标</string>
+    <string name="grants_screen_target_note">本会话内对该页面目标免卡，可随时撤销</string>
     <string name="grants_approved_call_note">相同参数不再询问</string>
     <string name="grants_empty">还没有范围授权。</string>
     <string name="grants_revoke">撤销</string>

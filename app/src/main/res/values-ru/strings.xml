@@ -129,7 +129,7 @@
     <string name="full_confirm_check">Я понимаю риск и хочу продолжить</string>
     <string name="full_confirm_ok">Включить полный доступ</string>
     <string name="full_capability">Полные возможности для беседы (Shell / ADB)</string>
-    <string name="full_capability_desc">Действует только в этой беседе и переключается в любой момент; при включении bash / adb_shell / termux_run следуют текущему режиму прав. «Разрешить всегда» остаётся недоступным, опасные и внешние действия всё равно подтверждаются, после перезапуска приложения возвращается глобальное значение по умолчанию.</string>
+    <string name="full_capability_desc">Действует только в этой беседе и переключается в любой момент; при включении в режиме «Полный» bash / adb_shell / termux_run (включая команды с возможным выходом в сеть) следуют режиму прав без карточки на каждый вызов. «Разрешить всегда» остаётся недоступным, опасные команды всё равно подтверждаются, после перезапуска приложения возвращается глобальное значение по умолчанию.</string>
     <string name="full_capability_inherit">Как по умолчанию (сейчас: %1$s)</string>
     <string name="full_capability_on">Включено</string>
     <string name="full_capability_off">Выключено</string>
@@ -201,7 +201,6 @@
     <string name="turn_done_in">Готово за %1$s</string>
     <string name="turn_done">Готово</string>
     <string name="turn_running">Выполняется</string>
-    <string name="fold_collapse">Свернуть</string>
     <!-- A plugin's "/" command in the conversation (#100) -->
     <string name="command_running">Выполняется</string>
     <string name="command_done">Выполнено</string>
@@ -587,10 +586,20 @@
     <string name="overview_untitled">Сессия без названия</string>
     <string name="why_ask">Почему требуется подтверждение</string>
     <string name="why_risk">Риск %1$s: по уровню последствий нужно подтверждать каждый вызов</string>
-    <string name="why_outward">Отправка или публикация вовне (External); требуется подтверждение каждого вызова</string>
+    <string name="why_outward">Выход вовне: отправка содержимого другому приложению, в сеть или внешнему сервису; требуется подтверждение каждого вызова</string>
+    <string name="why_unrestricted_shell">Свободный командный канал: произвольные команды, доступ к сети и защищённым путям; невозможна предварительная проверка каждого вызова</string>
     <string name="why_no_finality">Произвольные команды не могут служить основой разрешения на сессию</string>
     <string name="why_unrestricted">Неограниченный инструмент может обойти приватность экрана и защищённые пути</string>
-    <string name="why_untrusted">В этом ходе читались внешние данные; аргументы могли быть подменены</string>
+    <string name="why_untrusted">В этом ходе были внешние источники (%1$s, имена инструментов, не отслеживание ссылок для этого вызова); аргументы могли быть подменены</string>
+    <string name="why_shell_outward">Переключатель полных возможностей снимает лишь внутренние ограничения канала; исходящие действия всё равно требуют подтверждения</string>
+    <string name="why_source_local_structured">Источник: локальные структурированные данные, без внешних инструкций</string>
+    <string name="why_source_local_notes">Источник: локальные заметки, без внешних инструкций</string>
+    <string name="why_source_external_media">Источник: экран/изображение, считается внешним содержимым</string>
+    <string name="why_target">Структурная цель: %1$s</string>
+    <string name="approval_trust_turn">Проверено, восстановить делегирование в этом ходе</string>
+    <string name="approval_trust_turn_desc">Снимает только ограничение делегирования из-за внешних данных; текущее подтверждение и дальнейшая оценка риска не меняются</string>
+    <string name="approval_trust_target">Доверить этой цели (этот сеанс)</string>
+    <string name="approval_trust_target_desc">Действует только для той же цели на той же странице; сбрасывается при смене внешних данных или отзыве</string>
     <string name="why_unverifiable">Нет детерминированного чтения для проверки условия перед запуском</string>
     <string name="why_rule">Запущено автоматическим правилом #%1$s; без присмотра работают только инструменты из белого списка</string>
     <string name="why_no_scope">По аргументам нельзя выделить узкую область; разрешение на область не предлагается</string>
@@ -598,7 +607,8 @@
     <string name="privacy_flow_local">Структурированное чтение на устройстве: исходные данные не уходят наружу, журнал без открытого текста</string>
     <string name="privacy_flow_media">Экран маскируется локально; модели передаётся только визуальная сводка, снимки не сохраняются</string>
     <string name="privacy_flow_text">Результаты чтения могут обрабатываться моделью; журнал хранит сводки и отпечатки, не аргументы</string>
-    <string name="privacy_flow_outward">Содержимое будет отправлено в приложение или вовне; требуется подтверждение</string>
+    <string name="privacy_flow_outward">Содержимое уходит в целевое приложение или вовне; журнал сохраняет только сводку и её отпечаток, без открытого текста</string>
+    <string name="privacy_flow_shell">Команды выполняются на устройстве; результаты могут обрабатываться моделью, журнал сохраняет только сводку и отпечаток</string>
     <string name="rule_shadow_mode">Теневой режим</string>
     <string name="rule_shadow_desc">Правила срабатывают и фиксируются, но инструменты и модель не запускаются</string>
     <string name="rule_shadow_note">Теневой запуск: инструменты не выполнялись</string>
@@ -1574,6 +1584,8 @@
     <string name="grants_experience_toggle">Автодопуск по опыту</string>
     <string name="grants_experience_desc">Отключение сразу приостанавливает все точные правила; история сохраняется</string>
     <string name="grants_approved_calls">Подтверждённые вызовы</string>
+    <string name="grants_screen_targets">Доверенные цели на экране</string>
+    <string name="grants_screen_target_note">Только для этого сеанса; отзыв в любой момент</string>
     <string name="grants_approved_call_note">При тех же аргументах без запроса</string>
     <string name="grants_empty">Разрешений пока нет.</string>
     <string name="grants_revoke">Отменить</string>

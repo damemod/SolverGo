@@ -8,29 +8,44 @@ import org.junit.Test
 /**
  * 通知栏快捷批准的门槛（`NotificationApproval`）。
  *
- * 这条门槛是安全边界，不是便利开关：通知上的按钮看不到命令、路径、金额和外发对象，
- * 所以只有「后果可逆、判错的代价低」的读类审批才允许一键放行。
+ * 这条门槛是安全边界，不是便利开关：通知正文只给出完整、可信、可预验证的语义预览，
+ * 且不可逆（dangerous）与外发（outward）仍必须打开卡片核对原文。
  */
 class NotificationApprovalTest {
+    private fun allows(risk: Risk, tool: String = "file_write", outward: Boolean = false, verifiable: Boolean = true,
+                       confident: Boolean = true, truncated: Boolean = false) =
+        NotificationApproval.allowsQuickAnswer(tool, risk, outward, verifiable, confident, truncated)
 
     @Test fun `read and sensitive can be answered from the notification`() {
-        assertTrue(NotificationApproval.allowsQuickAnswer(Risk.read, outward = false))
-        assertTrue(NotificationApproval.allowsQuickAnswer(Risk.sensitive, outward = false))
+        assertTrue(allows(Risk.read))
+        assertTrue(allows(Risk.sensitive))
     }
 
-    @Test fun `write and dangerous always need the card`() {
-        // A write changes a file or a setting; a dangerous tool is irreversible (delete, send a
-        // message, change a system setting). Neither may be allowed with one tap on a notification
-        // that shows only a tool name.
-        assertFalse(NotificationApproval.allowsQuickAnswer(Risk.write, outward = false))
-        assertFalse(NotificationApproval.allowsQuickAnswer(Risk.dangerous, outward = false))
+    @Test fun `verifiable non-outward writes can be answered from the notification`() {
+        // The notification preview carries the same semantic summary (path, value, amount) as the
+        // card, so a reversible write needs no screen-occluding activity just to press Allow once.
+        assertTrue(allows(Risk.write))
+    }
+
+    @Test fun `dangerous and unverifiable calls always need the card`() {
+        assertFalse(allows(Risk.dangerous))
+        assertFalse(allows(Risk.write, verifiable = false))
+        assertFalse(allows(Risk.read, confident = false))
+        assertFalse(allows(Risk.write, truncated = true))
     }
 
     @Test fun `outward is excluded whatever its risk`() {
         // Egress is its own axis: data leaving the phone or going to another app must be seen in
         // full, even when the tool itself reads. This is the case a risk-only check would miss.
         for (risk in Risk.entries) {
-            assertFalse("$risk outward", NotificationApproval.allowsQuickAnswer(risk, outward = true))
+            assertFalse("$risk outward", allows(risk, outward = true))
+        }
+    }
+
+    @Test fun `screen operations never get a notification quick answer`() {
+        // A notification cannot carry node identity, target semantics or the approval snapshot.
+        for (tool in listOf("screen_tap", "screen_swipe", "screen_type", "screen_key")) {
+            assertFalse("$tool quick answer", allows(Risk.write, tool = tool))
         }
     }
 

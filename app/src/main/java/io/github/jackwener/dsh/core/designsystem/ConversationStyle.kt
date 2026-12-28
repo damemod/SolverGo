@@ -8,25 +8,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.jackwener.dsh.R
@@ -119,48 +113,23 @@ fun DshFoldRow(
     }
 }
 
-/** Expanded fold content: a quiet 1dp guide line with step rows. */
+/**
+ * Expanded fold content: one quiet surface with consistent padding. The fold row's chevron is the
+ * collapse control — an expanded body never collapses on a stray tap, so thinking/tool output stays
+ * selectable and readable (no nested 1dp guide lines or repeated 30dp collapse hints).
+ */
 @Composable
 fun DshFoldBody(
     modifier: Modifier = Modifier,
-    onCollapse: (() -> Unit)? = null,
-    guide: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = Dsh.colors
-    Row(
-        modifier.fillMaxWidth()
-            .then(if (onCollapse != null) Modifier.tapToCollapse(onCollapse) else Modifier)
-            .padding(start = if (guide) 12.dp else 4.dp, top = 2.dp, bottom = 4.dp),
-    ) {
-        if (guide) {
-            Box(Modifier.width(1.dp).fillMaxHeight().background(c.borderL2))
-            Spacer(Modifier.width(10.dp))
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            content()
-            if (onCollapse != null) DshCollapseHint(onCollapse)
-        }
-    }
-}
-
-/** A tap anywhere in an expanded fold collapses its owner; nested controls consume their taps first. */
-fun Modifier.tapToCollapse(onCollapse: () -> Unit): Modifier =
-    pointerInput(onCollapse) { detectTapGestures(onTap = { onCollapse() }) }
-
-/** One-tap collapse affordance for expanded folds: large target, unobtrusive at the bottom edge. */
-@Composable
-fun DshCollapseHint(onCollapse: () -> Unit, modifier: Modifier = Modifier) {
-    val c = Dsh.colors
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 30.dp).pressable(onCollapse, Radius.sm).padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.End,
-    ) {
-        Text(stringResource(R.string.fold_collapse), style = DshType.xxs12, color = c.labelCaption)
-        Spacer(Modifier.width(3.dp))
-        Chevron(open = true, size = 11.dp, tint = c.labelCaption)
-    }
+    Column(
+        modifier.fillMaxWidth().clip(Radius.md).border(Hairline, c.borderL1, Radius.md)
+            .background(c.bgModule).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+    )
 }
 
 /** 5dp status dot for expanded fold steps (done / running / waiting). */

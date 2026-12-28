@@ -79,7 +79,7 @@ object ApprovalIntent {
     private fun JsonObject.arr(k: String): List<String> = (this[k] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
     private fun String.cut(max: Int = 160) = if (length <= max) this else take(max) + "…"
 
-    fun project(tool: String, argsJson: String?): Data {
+    fun project(tool: String, argsJson: String?, target: ScreenTargetPolicy.Assessment? = null): Data {
         if (argsJson.isNullOrBlank()) return Data(emptyList(), confidence = false)
         val a = runCatching { RpcJson.parseToJsonElement(argsJson) as? JsonObject }.getOrNull()
             ?: return Data(emptyList(), confidence = false)
@@ -200,7 +200,7 @@ object ApprovalIntent {
                 add(FieldKey.TARGET, listOfNotNull(a.s("node"), a.s("text")?.let { "“" + it + "”" },
                     if (a.s("x") != null && a.s("y") != null) "(" + a.s("x") + ", " + a.s("y") + ")" else null).joinToString(" · "))
                 add(FieldKey.MODE, a.s("kind"))
-                add(FieldKey.SCOPE, a.s("screen"))
+                add(FieldKey.SCOPE, listOfNotNull(a.s("screen"), target?.display?.let { "$it (${target.level.name.lowercase()})" }).joinToString(" · "))
             }
             tool == "screen_type" || tool == "browser_type" -> {
                 add(FieldKey.TEXT, a.s("text"))

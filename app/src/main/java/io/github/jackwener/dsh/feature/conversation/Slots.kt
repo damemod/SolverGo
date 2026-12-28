@@ -179,7 +179,13 @@ private fun io.github.jackwener.dsh.core.session.ApprovalIntent.FieldKey.labelRe
 
 /** dsh ApprovalCard — replaces the composer: 拒绝 / 允许一次 / 始终允许. */
 @Composable
-fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain: Boolean = false) {
+fun ApprovalCard(
+    a: PendingApproval,
+    onAnswer: (ApprovalOutcome) -> Unit,
+    plain: Boolean = false,
+    onTrustTurn: () -> Unit = {},
+    onTrustScreenTarget: (String) -> Unit = {},
+) {
     val c = Dsh.colors
     val context = LocalContext.current
     var answered by remember(a.requestKey) { mutableStateOf(false) }
@@ -214,22 +220,6 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
             Tag(a.toolName, mono = true)
             if (a.risk == Risk.dangerous) Tag(stringResource(R.string.risk_dangerous), Tone.Error)
             else if (a.risk == Risk.sensitive) Tag(stringResource(R.string.risk_sensitive), Tone.Warn)
-        }
-        val notes = mutableListOf<String>()
-        if (plain && a.outward) notes += stringResource(R.string.approval_plain_outward)
-        if (plain && a.risk == Risk.sensitive) notes += stringResource(R.string.approval_plain_sensitive)
-        if (!a.preflightVerifiable) notes += stringResource(R.string.approval_unverifiable_note)
-        if (a.unrestricted) notes += stringResource(R.string.approval_unrestricted_note)
-        if (a.untrusted) notes += stringResource(R.string.approval_untrusted_note)
-        if (a.risk == Risk.dangerous) notes += stringResource(R.string.approval_dangerous_note)
-        when (ApprovalExplanation.undoHint(a)) {
-            ApprovalExplanation.UndoHint.UNDOABLE -> notes += stringResource(R.string.approval_undoable_note)
-            ApprovalExplanation.UndoHint.IRREVERSIBLE -> notes += stringResource(R.string.approval_irreversible_note)
-            ApprovalExplanation.UndoHint.NONE -> Unit
-        }
-        if (notes.isNotEmpty()) Column(Modifier.fillMaxWidth().clip(Radius.md).background(c.warnTertiary).padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            notes.forEach { note -> Text(note, style = DshType.xs13, color = c.warnLabel) }
         }
         // Both modes share one structure: semantic summary first, raw arguments behind one disclosure.
         if (intent.confidence) ApprovalIntentRows(intent, clickable = false, onToggle = null)
@@ -287,6 +277,12 @@ fun ApprovalCard(a: PendingApproval, onAnswer: (ApprovalOutcome) -> Unit, plain:
         // Exact-call ratification (tool + both digests + foreground app) skips identical cards.
         if (a.canRatify) DButton(stringResource(R.string.approval_ratify),
             { answered = true; onAnswer(ApprovalOutcome.RatifyAndAllowOnce) },
+            variant = BtnVariant.Ghost, size = BtnSize.Sm, enabled = !answered)
+        if (a.untrustedSources.isNotEmpty()) DButton(stringResource(R.string.approval_trust_turn),
+            { answered = true; onTrustTurn(); onAnswer(ApprovalOutcome.Reject) },
+            variant = BtnVariant.Ghost, size = BtnSize.Sm, enabled = !answered)
+        if (a.canTrustScreenTarget && a.screenTrustKey != null) DButton(stringResource(R.string.approval_trust_target),
+            { answered = true; onTrustScreenTarget(a.screenTrustKey); onAnswer(ApprovalOutcome.AllowOnce) },
             variant = BtnVariant.Ghost, size = BtnSize.Sm, enabled = !answered)
     }
 }
@@ -574,13 +570,24 @@ private fun ReenableAfter(answered: Boolean, ms: Long = 15_000, reset: () -> Uni
 private fun whyReason(r: ApprovalExplanation.Reason): String = when (r.key) {
     "risk" -> stringResource(R.string.why_risk, r.arg.orEmpty())
     "outward" -> stringResource(R.string.why_outward)
+    "unrestricted_shell" -> stringResource(R.string.why_unrestricted_shell)
     "no_finality" -> stringResource(R.string.why_no_finality)
     "unrestricted" -> stringResource(R.string.why_unrestricted)
-    "untrusted" -> stringResource(R.string.why_untrusted)
+    "untrusted" -> stringResource(R.string.why_untrusted, r.arg.orEmpty())
+    "shell_outward" -> stringResource(R.string.why_shell_outward)
+    "source" -> when (r.arg) {
+        "local_structured" -> stringResource(R.string.why_source_local_structured)
+        "local_notes" -> stringResource(R.string.why_source_local_notes)
+        "external_media" -> stringResource(R.string.why_source_external_media)
+        else -> r.key
+    }
+    "target" -> stringResource(R.string.why_target, r.arg.orEmpty())
     "unverifiable" -> stringResource(R.string.why_unverifiable)
     "rule" -> stringResource(R.string.why_rule, r.arg.orEmpty())
     "no_scope" -> stringResource(R.string.why_no_scope)
     "whole_tool" -> stringResource(R.string.why_whole_tool)
+    "undoable" -> stringResource(R.string.approval_undoable_note)
+    "irreversible" -> stringResource(R.string.approval_irreversible_note)
     else -> r.key
 }
 
@@ -588,6 +595,7 @@ private fun whyReason(r: ApprovalExplanation.Reason): String = when (r.key) {
 private fun privacyFlow(context: android.content.Context, tool: String, outward: Boolean): String =
     when (ApprovalExplanation.privacyFlow(tool, outward)) {
         "outward" -> context.getString(R.string.privacy_flow_outward)
+        "shell" -> context.getString(R.string.privacy_flow_shell)
         "local" -> context.getString(R.string.privacy_flow_local)
         "media" -> context.getString(R.string.privacy_flow_media)
         else -> context.getString(R.string.privacy_flow_text)

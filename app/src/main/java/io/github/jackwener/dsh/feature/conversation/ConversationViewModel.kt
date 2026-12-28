@@ -250,6 +250,11 @@ open class ConversationController(
         undo = { callId -> store.undoCard(sessionId, callId) },
     )
     fun approve(a: PendingApproval, outcome: ApprovalOutcome) = store.answerApproval(a.requestKey, outcome)
+    /** Explicitly trusts the external content read this turn, restoring delegation without changing the gate. */
+    fun clearUntrusted(sessionId: String) = store.clearUntrusted(sessionId)
+    fun trustScreenTarget(sessionId: String, key: String) = store.trustScreenTarget(sessionId, key)
+    fun revokeScreenTarget(sessionId: String, key: String) = store.revokeScreenTarget(sessionId, key)
+    fun trustedScreenTargets(sessionId: String): Map<String, Long> = store.trustedScreenTargets(sessionId)
     fun answer(q: PendingQuestion, answers: Map<String, Pair<List<String>, String?>>) = store.answerQuestion(q.requestKey, answers)
     fun skipQuestion(q: PendingQuestion) = store.answerQuestion(q.requestKey, q.questions.associate { it.id to (emptyList<String>() to null) })
     fun answerPermission(requestKey: String, granted: Boolean) = store.answerPermission(requestKey, granted)
@@ -257,6 +262,7 @@ open class ConversationController(
     val approvedCalls get() = store.approvedCalls
     fun revokeApprovedCall(call: io.github.jackwener.dsh.core.session.ApprovedCall) = store.revokeApprovedCall(call)
     fun setExperienceEnabled(on: Boolean) = viewModelScope.launch { settingsRepo.setExperienceEnabled(on) }
+    fun setDrawerStop(ordinal: Int) = viewModelScope.launch { settingsRepo.setDrawerStop(ordinal) }
     /** SAF 三档授权卡：用户选中的 scope + 系统目录选择器返回的 uri（null=拒绝/取消）。 */
     fun answerStorageGrant(requestKey: String, scope: io.github.jackwener.dsh.core.capability.tools.SafScope?, uri: android.net.Uri?) =
         store.answerStorageGrant(requestKey, scope, uri)

@@ -5,33 +5,27 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** #39: a ball / capsule / ongoing-notification tap during a background run opens that run, never a new conversation. */
+/** #39: a ball / capsule / ongoing-notification tap during a background run opens that run in the compact panel, never a new conversation or the full app. */
 class TapTargetTest {
-    @Test fun `ball tap while a task runs opens the running conversation`() {
+    @Test fun `ball tap while a task runs opens the running conversation in the quick panel`() {
         val st = mapOf("old" to RowStatus.Idle, "run" to RowStatus.Running)
-        assertEquals(TapTarget.Conversation("run"), TapTargets.ball(st, focused = "run", panelSession = "other"))
+        assertEquals(TapTarget("run"), TapTargets.ball(st, focused = "run"))
         // The capsule may not have caught up yet: the running one is found anyway.
-        assertEquals(TapTarget.Conversation("run"), TapTargets.ball(st, focused = null, panelSession = null))
+        assertEquals(TapTarget("run"), TapTargets.ball(st, focused = null))
     }
 
     @Test fun `waiting for the user beats running and a subagent counts for its root`() {
         val st = mapOf("a" to RowStatus.Running, "b" to RowStatus.Idle, "b/sub" to RowStatus.Approval)
-        assertEquals(TapTarget.Conversation("b"), TapTargets.ball(st, focused = "a", panelSession = null))
-    }
-
-    @Test fun `a run started in the quick panel reopens there`() {
-        val st = mapOf("p" to RowStatus.Running)
-        assertEquals(TapTarget.Panel("p"), TapTargets.ball(st, focused = "p", panelSession = "p"))
-        assertEquals(TapTarget.Panel("p"), TapTargets.capsule("p", panelSession = "p"))
+        assertEquals(TapTarget("b"), TapTargets.ball(st, focused = "a"))
     }
 
     @Test fun `nothing running keeps the plain summon`() {
-        assertEquals(TapTarget.Panel(), TapTargets.ball(emptyMap(), null, "p"))
-        assertEquals(TapTarget.Panel(), TapTargets.ball(mapOf("a" to RowStatus.Idle), "a", null))
+        assertEquals(TapTarget(null), TapTargets.ball(emptyMap(), null))
+        assertEquals(TapTarget(null), TapTargets.ball(mapOf("a" to RowStatus.Idle), "a"))
     }
 
-    @Test fun `capsule opens the conversation it speaks for, even just ended`() {
-        assertEquals(TapTarget.Conversation("done"), TapTargets.capsule("done", panelSession = "p"))
+    @Test fun `capsule opens the conversation it speaks for in the panel, even just ended`() {
+        assertEquals(TapTarget("done"), TapTargets.capsule("done"))
     }
 
     @Test fun `ongoing notification resolves the running conversation at tap time`() {

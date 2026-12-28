@@ -72,7 +72,8 @@ import javax.inject.Inject
 /**
  * The summon-anywhere panel (floating ball, QS tile, assistant gesture, share sheet, RUN_TASK):
  * a compact dsh card with the current run's progress and the same composer slot (approval /
- * permission / question cards replace the composer exactly as on the home screen).
+ * permission / question cards appear as an inline header above the composer, exactly as on the
+ * home screen, so incoming cards never drop focus, caret or IME mid-typing).
  *
  * singleInstance: a summon while the panel is alive arrives in [onNewIntent]. A plain summon
  * keeps (or, after a dismiss, reopens) the recent panel session, so the run started here stays
@@ -128,7 +129,7 @@ class QuickActivity : ComponentActivity() {
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             // A continued conversation is one tap from a fresh one (not while it runs: #39).
                             if (!conv.isEmpty && !live.running) IconBtn(R.drawable.dsw_new_chat_outline, { vm.newSession() }, size = 40.dp, contentDescription = stringResource(R.string.new_session))
-                            if (live.running) IconBtn(R.drawable.dsw_stop_fill, { holdRunning() }, size = 40.dp, contentDescription = stringResource(R.string.ball_stop))
+                            if (live.running) IconBtn(R.drawable.dsw_stop_fill, { vm.stop() }, size = 40.dp, contentDescription = stringResource(R.string.ball_stop))
                             IconBtn(R.drawable.dsw_right_up_outline, { open(vm.id) }, size = 40.dp, contentDescription = stringResource(R.string.open_in_app))
                             IconBtn(R.drawable.dsw_close_outline, { finish() }, size = 40.dp, contentDescription = stringResource(R.string.close))
                         }
@@ -157,7 +158,7 @@ class QuickActivity : ComponentActivity() {
                                     "[The user summoned you while looking at ${ScreenContext.packageName}. Screen content:]\n${ScreenContext.text}\n" else ""
                                 useContext = false
                                 if (ctx.isBlank()) text else "$ctx\n$text"
-                            }, listenRequest = listenRequest, onFocusChange = { focused -> if (focused) holdRunning() })
+                            }, listenRequest = listenRequest)
                         }
                     }
                 }
@@ -172,11 +173,6 @@ class QuickActivity : ComponentActivity() {
         useContext = ScreenContext.text != null
         val reopened = if (!isShareOrTask(intent) && !intent.hasExtra(EXTRA_SESSION) && !vm.live.value.running && draftFor(vm.id, applicationContext).isEmpty) reopenRecent() else false
         handleIntent(intent, freshPanel = false, reopened = reopened || true)
-    }
-
-    /** Opening the panel to type stops and holds the active run (StopSummary stays in the turn). */
-    private fun holdRunning() {
-        if (store.status.value.values.any { it == RowStatus.Running }) lifecycleScope.launch { store.stop() }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -235,6 +231,11 @@ class QuickActivity : ComponentActivity() {
     }
 
     private fun handleIntent(i: Intent, freshPanel: Boolean, reopened: Boolean) {
+        // Ongoing notification tap: resolve the conversation that needs the user or runs right now.
+        if (i.getBooleanExtra(EXTRA_OPEN_RUNNING, false)) {
+            io.github.jackwener.dsh.service.TapTargets.running(store.status.value)?.let { vm.open(it) }
+            return
+        }
         // The floating ball / capsule during a run started here: exactly that conversation (#39).
         i.getStringExtra(EXTRA_SESSION)?.let { id -> if (id != vm.id) vm.open(id); return }
         if (i.getBooleanExtra(EXTRA_VOICE, false)) listenRequest++
@@ -297,9 +298,8 @@ class QuickActivity : ComponentActivity() {
         const val EXTRA_TASK = "task"
         /** Open this panel conversation (the floating ball while a run started here goes on). */
         const val EXTRA_SESSION = "session"
+        /** Ongoing notification tap (Notifications.openRunning): resolve the running conversation at tap time. */
+        const val EXTRA_OPEN_RUNNING = "open_running"
         private const val STATE_USE_CONTEXT = "use_context"
-
-        /** The conversation last used in the panel (a run started there reopens in the panel, not the app). */
-        fun panelSession(context: Context): String? = PanelSession.last(context)
     }
 }

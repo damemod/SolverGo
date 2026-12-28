@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.sample
 import java.util.Locale
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.data.WorkDetails
@@ -83,9 +84,7 @@ import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.DIcon
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshMarkdown
-import io.github.jackwener.dsh.core.designsystem.DshCollapseHint
 import io.github.jackwener.dsh.core.designsystem.ExpandBody
-import io.github.jackwener.dsh.core.designsystem.tapToCollapse
 import io.github.jackwener.dsh.core.designsystem.LocalImageScope
 import io.github.jackwener.dsh.core.session.ImageScope
 import androidx.compose.runtime.CompositionLocalProvider
@@ -188,7 +187,7 @@ fun ChatStream(
     // viewport out of the bottom. requestScrollToItem is applied during layout with the
     // index clamped to the newest item and holds no coroutine to cancel a gesture.
     LaunchedEffect(listState) {
-        contentRevisions.collect {
+        contentRevisions.sample(80).collect {
             if (tailFollow.canPin) listState.requestScrollToItem(Int.MAX_VALUE / 2, Int.MAX_VALUE / 2)
         }
     }
@@ -312,7 +311,7 @@ private fun TurnView(
         WorkDetails.Standard -> isLast
         WorkDetails.Detailed -> true
     }
-    var open by rememberSaveable(turn.key) { mutableStateOf(running || defaultOpen) }
+    var open by rememberSaveable(turn.key) { mutableStateOf(defaultOpen) }
     var userToggled by rememberSaveable("${turn.key}/process-touched") { mutableStateOf(false) }
     LaunchedEffect(running) { if (!running && !userToggled) open = defaultOpen }
     var infoOpen by rememberSaveable("${turn.key}/info") { mutableStateOf(false) }
@@ -335,10 +334,7 @@ private fun TurnView(
             TurnHeader(turn, ProcessDigest.of(turn, outcomes), open) { userToggled = true; open = !open }
             ExpandBody(open) {
                 Spacer(Modifier.height(if (running) 0.dp else 12.dp))
-                Column(Modifier.tapToCollapse({ userToggled = true; open = false })) {
-                    ProcessBlocks(turn.key, process, running, live.sessionId, onInspect, inlineCards, turnEnd, autoFoldProcess)
-                    DshCollapseHint({ userToggled = true; open = false })
-                }
+                ProcessBlocks(turn.key, process, running, live.sessionId, onInspect, inlineCards, turnEnd, autoFoldProcess)
             }
         }
         turn.reply?.let { reply ->
@@ -504,8 +500,15 @@ private fun UserMessage(u: UserMsg, compact: Boolean, actions: TurnActions?) {
                         if (u.files > 0) Tag(stringResource(R.string.files_n, u.files))
                     }
                 }
-                if (u.text.isNotBlank()) UserBubble(u.text, Modifier.widthIn(max = maxW),
-                    stamp = if (compact) null else Fmt.stamp(context, u.time), onLongPress = longPress)
+                if (u.text.isNotBlank()) Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // The bubble itself stays free for long-press text selection; the ellipsis opens message actions.
+                    UserBubble(u.text, Modifier.widthIn(max = maxW),
+                        stamp = if (compact) null else Fmt.stamp(context, u.time))
+                    if (actions != null) DIcon(R.drawable.dsw_ellipsis_outline, size = 16.dp,
+                        tint = c.labelTertiary, modifier = Modifier.clip(Radius.sm)
+                            .pressable({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true }, Radius.sm)
+                            .padding(4.dp))
+                }
             }
             if (actions != null) DMenu(menu, { menu = false }) {
                 MenuItem(stringResource(R.string.msg_edit), { menu = false; actions.edit(u) }, R.drawable.dsw_edit_outline,

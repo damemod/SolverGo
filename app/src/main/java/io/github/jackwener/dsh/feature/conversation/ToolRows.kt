@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,8 +42,6 @@ import io.github.jackwener.dsh.core.designsystem.DshMarkdown
 import io.github.jackwener.dsh.core.designsystem.DshType
 import io.github.jackwener.dsh.core.designsystem.DshFoldRow
 import io.github.jackwener.dsh.core.designsystem.DshFoldBody
-import io.github.jackwener.dsh.core.designsystem.DshCollapseHint
-import io.github.jackwener.dsh.core.designsystem.tapToCollapse
 import io.github.jackwener.dsh.core.designsystem.ExpandBody
 import io.github.jackwener.dsh.core.designsystem.Hairline
 import io.github.jackwener.dsh.core.designsystem.InOutCard
@@ -85,11 +84,14 @@ fun ReasoningRow(b: Block.Reasoning, live: Boolean) {
     var translated by remember(b.key) { mutableStateOf<String?>(null) }
     val display = translated ?: b.text
     val preview = remember(display) { display.lineSequence().map { it.trim().trimStart('#', '*', '-', ' ') }.firstOrNull { it.isNotBlank() } ?: "" }
+    // A live title that changes on every streamed chunk makes the row jitter; a stable shimmer label
+    // converges to the first settled line only when the step finishes.
+    val title = if (live) stringResource(R.string.think) else preview.ifBlank { stringResource(R.string.think) }
     Column {
-        DshFoldRow(R.drawable.dsw_think_outline, preview.ifBlank { stringResource(R.string.think) }, open, { open = !open }, live = live, think = true)
+        DshFoldRow(R.drawable.dsw_think_outline, title, open, { open = !open }, live = live, think = true)
         ExpandBody(open) {
-            DshFoldBody(onCollapse = { open = false }, guide = false) {
-                DshMarkdown(display, compact = true)
+            DshFoldBody {
+                DshMarkdown(display, compact = false, color = Dsh.colors.labelSecondary)
                 ReasoningTranslation(b.key, b.text, live = live, onTranslated = { translated = it })
             }
         }
@@ -131,7 +133,7 @@ fun ToolRow(t: Block.Tool, sessionId: String, onInspect: (String) -> Unit, showC
                 else if (shots.isNotEmpty() && !open) DIcon(R.drawable.dsw_fullscreen_outline, size = 12.dp, tint = c.labelCaption)
             })
         ExpandBody(open) {
-            DshFoldBody(onCollapse = { open = false }, guide = false) {
+            DshFoldBody {
                 ToolBody(t, info.body)
                 shots.forEach { Screenshot(it) }
                 InspectPill { onInspect(t.callId) }
@@ -163,9 +165,10 @@ private fun foldTitle(context: android.content.Context, blocks: List<Block>, liv
 }
 
 /**
- * Streaming-friendly auto-fold run: completed reasoning + adjacent completed tools collapse together
- * into one row; the still-running tail stays a separate live row. Expanding either row reveals each
- * individual step, and each step can be expanded again to inspect its concrete arguments and output.
+ * Streaming-friendly auto-fold run: one stable fold keyed by the first block's identity, not the
+ * segment index and not a done/active split. Completed steps converge into the fold as they settle;
+ * the single title is recomputed only on block/state changes (never on every text chunk), and once
+ * the run settles it collapses unless the user explicitly opened it.
  */
 @Composable
 fun AutoFoldRun(
@@ -178,30 +181,28 @@ fun AutoFoldRun(
     live: Boolean = false,
 ) {
     val context = LocalContext.current
-    val done = remember(blocks, live) { blocks.filter { !isLiveBlock(it, live) } }
-    val active = remember(blocks, live) { blocks.filter { isLiveBlock(it, live) } }
-    var doneOpen by rememberSaveable("$key/done") { mutableStateOf(false) }
-    var activeOpen by rememberSaveable("$key/active") { mutableStateOf(false) }
+    val runKey = blocks.firstOrNull()?.key ?: key
+    var expanded by rememberSaveable("$runKey/fold") { mutableStateOf(false) }
+    var manual by rememberSaveable("$runKey/manual") { mutableStateOf(false) }
+    // Only block identity/state changes recompute the title; streamed reasoning characters do not.
+    val signature = remember(blocks) { blocks.joinToString("|") { it.key + ":" + (it as? Block.Tool)?.state } }
+    val title = remember(signature, live) { foldTitle(context, blocks, live) }
+    val thinking = remember(signature) { blocks.any { it is Block.Reasoning } }
+    LaunchedEffect(live) { if (!live && !manual) expanded = false }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (done.isNotEmpty()) {
-            DshFoldRow(R.drawable.dsw_flat_list_outline, foldTitle(context, done, false), doneOpen, { doneOpen = !doneOpen })
-            ExpandBody(doneOpen) {
-                DshFoldBody(onCollapse = { doneOpen = false }) {
-                    done.forEach { StepBlock(it, false, sessionId, onInspect, cards, turnEnd) }
-                }
-            }
-            if (!doneOpen) done.filterIsInstance<Block.Tool>().filter { it.callId in cards && it.card != null }
-                .forEach { Box(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) { ResultEntry(it, turnEnd) } }
-        }
-        if (active.isNotEmpty()) {
-            DshFoldRow(R.drawable.dsw_sparkle, foldTitle(context, active, true), activeOpen, { activeOpen = !activeOpen },
-                live = true, think = active.any { it is Block.Reasoning })
-            ExpandBody(activeOpen) {
-                DshFoldBody(onCollapse = { activeOpen = false }) {
-                    active.forEach { StepBlock(it, true, sessionId, onInspect, cards, turnEnd) }
-                }
+        DshFoldRow(
+            if (live) R.drawable.dsw_sparkle else R.drawable.dsw_flat_list_outline,
+            title, expanded,
+            { manual = true; expanded = !expanded },
+            live = live, think = thinking,
+        )
+        ExpandBody(expanded) {
+            DshFoldBody {
+                blocks.forEach { StepBlock(it, isLiveBlock(it, live), sessionId, onInspect, cards, turnEnd) }
             }
         }
+        if (!expanded) blocks.filterIsInstance<Block.Tool>().filter { it.callId in cards && it.card != null }
+            .forEach { Box(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) { ResultEntry(it, turnEnd) } }
     }
 }
 
@@ -227,7 +228,7 @@ private fun ToolBody(t: Block.Tool, kind: BodyKind) {
     }
     when (kind) {
         BodyKind.Terminal -> CodeCard(out.ifBlank { "…" }, label = t.args?.str("cwd") ?: when (t.name) { "adb_shell" -> "adb shell"; "termux_run" -> "termux"; else -> "sh" }, header = "$ " + (t.args?.str("command") ?: ""), maxHeight = 224.dp)
-        BodyKind.Read -> CodeCard(numbered(out, 8), label = t.args?.str("path") ?: t.args?.str("file_path"))
+        BodyKind.Read -> CodeCard(numbered(out, 200), label = t.args?.str("path") ?: t.args?.str("file_path"))
         BodyKind.Search, BodyKind.Web, BodyKind.Text -> if (out.isNotBlank()) CodeCard(out, label = stringResource(ToolPresentation.info(t.name).title))
         BodyKind.Todo -> TodoList((t.args?.get("todos") as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let { o -> (o.str("content") ?: "") to (o.str("status") ?: "pending") } } ?: emptyList())
         BodyKind.Screen -> if (out.isNotBlank()) Text(out.take(400), style = DshType.xs13, color = c.labelTertiary)
@@ -292,13 +293,10 @@ fun StepGroup(key: String, blocks: List<Block>, live: Boolean, sessionId: String
     }
     val groupLive = live && (tools.any { it.state == ToolState.Running } || blocks.last() !is Block.Tool || blocks.last() == tools.last())
     var open by rememberSaveable(key) { mutableStateOf(false) }
-    /** While live the group is forced open; the header can still fold it (until the group finishes). */
-    var liveFolded by rememberSaveable(key) { mutableStateOf(false) }
-    val isLive = groupLive && live
-    val expanded = if (isLive) !liveFolded else open
+    val expanded = open
     val first = remember(tools.first().name) { ToolPresentation.info(tools.first().name) }
     val progress = BatchProgress.of(tools)
-    val toggle = { if (isLive) liveFolded = !liveFolded else open = !open }
+    val toggle = { open = !open }
     Column {
         DshFoldRow(
             icon = first.icon,
@@ -318,7 +316,7 @@ fun StepGroup(key: String, blocks: List<Block>, live: Boolean, sessionId: String
         )
         ExpandBody(expanded) {
             // No inner scroller: the chat list scrolls, so the newest (live) step stays in view while following.
-            DshFoldBody(onCollapse = toggle) {
+            DshFoldBody {
                 blocks.forEach { StepBlock(it, live, sessionId, onInspect, cards, turnEnd) }
             }
         }

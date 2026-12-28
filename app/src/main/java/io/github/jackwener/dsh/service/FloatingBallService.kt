@@ -325,7 +325,7 @@ class FloatingBallService : Service() {
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply { setColor(CAPSULE_FILL) }
             visibility = View.GONE
-            setOnClickListener { capsuleSession?.let { id -> go(TapTargets.capsule(id, QuickActivity.panelSession(this@FloatingBallService))) } }
+            setOnClickListener { capsuleSession?.let { id -> go(TapTargets.capsule(id)) } }
         }
         val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, 0, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
@@ -544,12 +544,11 @@ class FloatingBallService : Service() {
         border?.let { b -> (b.layoutParams as? WindowManager.LayoutParams)?.let { blp -> blp.width = w; blp.height = h; runCatching { wm.updateViewLayout(b, blp) } } }
     }
 
-    /** A tap: the conversation waiting for the user or running (never a new one while a task runs, #39), else the quick panel. */
-    private fun open() = go(TapTargets.ball(store.status.value, capsuleSession, QuickActivity.panelSession(this)))
+    /** A tap: the conversation waiting for the user or running in the quick panel (never a new one, #39), else the plain summon. */
+    private fun open() = go(TapTargets.ball(store.status.value, capsuleSession))
 
-    private fun go(target: TapTarget) = ActivityStarts.start(this, when (target) {
-        is TapTarget.Conversation -> Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_SESSION, target.sessionId)
-        is TapTarget.Panel -> Intent(this, QuickActivity::class.java).apply { target.sessionId?.let { putExtra(QuickActivity.EXTRA_SESSION, it) } }
+    private fun go(target: TapTarget) = ActivityStarts.start(this, Intent(this, QuickActivity::class.java).apply {
+        target.sessionId?.let { putExtra(QuickActivity.EXTRA_SESSION, it) }
     })
 
     private fun openVoice() = ActivityStarts.start(this, Intent(this, QuickActivity::class.java).putExtra(QuickActivity.EXTRA_VOICE, true))

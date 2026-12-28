@@ -105,6 +105,8 @@ data class Settings(
     val themePack: String = ThemePacks.DEFAULT_ID,
     /** Fold thinking/tool steps by default (including while streaming); can be turned off for full process view. */
     val autoFoldProcess: Boolean = true,
+    /** Remembered progressive drawer stop: 0=Closed, 1=Rail, 2=Full. */
+    val drawerStop: Int = 0,
     /** User-defined theme packs (name + accent seed); stored locally as JSON, never synced. */
     val customThemePacks: List<CustomThemePack> = emptyList(),
     /** Global UI text scale (0.9 / 1.0 / 1.15 / 1.3); a custom theme pack may override it. */
@@ -267,6 +269,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val customThemePacks = stringPreferencesKey("custom_theme_packs")
         val fontScale = stringPreferencesKey("font_scale")
         val autoFoldProcess = booleanPreferencesKey("auto_fold_process")
+        val drawerStop = intPreferencesKey("drawer_stop")
         val workDetails = stringPreferencesKey("work_details")
         val busySend = stringPreferencesKey("busy_send")
         val plainApprovals = booleanPreferencesKey("plain_approvals")
@@ -357,6 +360,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         theme = this[K.theme]?.let { v -> ThemeMode.entries.firstOrNull { it.name == v } } ?: ThemeMode.System,
         themePack = this[K.themePack] ?: ThemePacks.DEFAULT_ID,
         autoFoldProcess = this[K.autoFoldProcess] ?: true,
+        drawerStop = (this[K.drawerStop] ?: 0).coerceIn(0, 2),
         customThemePacks = runCatching {
             this[K.customThemePacks]?.let { json.decodeFromString(customPackList, it) }
         }.getOrNull()?.let(ThemePacks::sanitizeCustom) ?: emptyList(),
@@ -500,6 +504,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setTheme(mode: ThemeMode) = context.store.edit { it[K.theme] = mode.name }
     suspend fun setThemePack(id: String) = context.store.edit { it[K.themePack] = id }
     suspend fun setAutoFoldProcess(enabled: Boolean) = context.store.edit { it[K.autoFoldProcess] = enabled }
+    suspend fun setDrawerStop(ordinal: Int) = context.store.edit { it[K.drawerStop] = ordinal.coerceIn(0, 2) }
     suspend fun setCustomThemePacks(packs: List<CustomThemePack>) = context.store.edit {
         it[K.customThemePacks] = json.encodeToString(customPackList, ThemePacks.sanitizeCustom(packs))
     }

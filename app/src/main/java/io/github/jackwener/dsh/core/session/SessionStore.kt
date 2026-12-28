@@ -390,14 +390,39 @@ class SessionStore @Inject constructor(
     fun consumeRestoredDraft(sessionId: String) = scope.launch { mutate(sessionId) { it.copy(restoredDraft = null) } }
 
     /** Q-27: an external/tool result entered this session's model context; used for the approval warning. */
-    suspend fun noteUntrustedContent(sessionId: String) {
+    suspend fun noteUntrustedContent(sessionId: String, source: String = "external", summary: String? = null) {
         if (sessionId.isEmpty()) return
         val owner = rootOf(sessionId)
-        mutate(owner) { if (it.untrustedSinceUser) it else it.copy(untrustedSinceUser = true) }
+        mutate(owner) {
+            if (it.untrustedSinceUser && source in it.untrustedSources) it
+            else it.copy(untrustedSinceUser = true, untrustedSources = it.untrustedSources + source,
+                untrustedSummaries = if (summary.isNullOrBlank()) it.untrustedSummaries
+                    else it.untrustedSummaries + (source to summary.take(64)),
+                untrustedEpoch = it.untrustedEpoch + 1)
+        }
         // Pending merged cards were shown before untrusted content entered the turn; fail closed
         // instead of letting an earlier decision broadcast into the new context.
         approvalUnits.invalidate(owner).forEach { (rk, ro) -> approvals[rk]?.complete(ro) }
     }
+
+    /** Explicit user decision to trust the external content already read in this turn. */
+    fun clearUntrusted(sessionId: String) {
+        if (sessionId.isEmpty()) return
+        scope.launch { mutate(rootOf(sessionId)) { it.copy(untrustedSinceUser = false, untrustedSources = emptySet(), untrustedSummaries = emptyMap()) } }
+    }
+
+    /** Explicit, session-scoped, revocable user trust in one structural screen target. */
+    fun trustScreenTarget(sessionId: String, key: String) {
+        if (sessionId.isEmpty() || key.isBlank()) return
+        scope.launch { mutate(rootOf(sessionId)) { it.copy(screenTrusted = it.screenTrusted + (key to it.untrustedEpoch)) } }
+    }
+
+    fun revokeScreenTarget(sessionId: String, key: String) {
+        if (sessionId.isEmpty()) return
+        scope.launch { mutate(rootOf(sessionId)) { it.copy(screenTrusted = it.screenTrusted - key) } }
+    }
+
+    fun trustedScreenTargets(sessionId: String): Map<String, Long> = states[sessionId]?.value?.screenTrusted ?: emptyMap()
 
     // ---- sending ---------------------------------------------------------------------------------
 
@@ -578,7 +603,7 @@ class SessionStore @Inject constructor(
     private suspend fun steer(sessionId: String, text: String, images: List<Pair<String, String>> = emptyList()) {
         val id = UUID.randomUUID().toString()
         // pending bubble 用原文：用户该看到自己输入的内容；送引擎的副本才脱敏。
-        mutate(sessionId) { it.withSteer(SteerMessage(id, text, images.size)).copy(untrustedSinceUser = false) }
+        mutate(sessionId) { it.withSteer(SteerMessage(id, text, images.size)).copy(untrustedSinceUser = false, untrustedSources = emptySet(), untrustedSummaries = emptyMap()) }
         // The user spoke: the capability guards start again, as for a prompt (steering stays the same task).
         capabilities.onUserPrompt(sessionId, text)
         // 发送前脱敏，与 prompt() 同一套规则：插话同样会把凭据送进模型。
@@ -647,7 +672,9 @@ class SessionStore @Inject constructor(
         // Steering a running session keeps it an engine run (no startingEngine): see hasEngineRuns.
         mutate(sessionId) { it.copy(running = true, exists = true, runStartedAt = it.runStartedAt.takeIf { _ -> live.running } ?: now,
             startingEngine = it.startingEngine || !live.running, waitingForNetwork = false, model = it.model ?: ownModel,
-            untrustedSinceUser = if (appPrompt) it.untrustedSinceUser else false) }
+            untrustedSinceUser = if (appPrompt) it.untrustedSinceUser else false,
+            untrustedSummaries = if (appPrompt) it.untrustedSummaries else emptyMap(),
+            untrustedSources = if (appPrompt) it.untrustedSources else emptySet()) }
         val target = engineOf(live.hostId)
         target.cancelIdleShutdown()
         if (live.hostId == null && ruleIdOfSession(sessionId) != null && engine.restarts.open && engine.state.value != EngineState.Ready) {
@@ -1497,6 +1524,13 @@ class SessionStore @Inject constructor(
         val outward = isOutward(tool, args)
         val scope = ScopeKey.derive(tool, args, externalRoot)
         val fullCapability = live.fullCapabilityOverride ?: settings.current().defaultFullCapability
+        val targetFrame = if (tool == "screen_tap") {
+            val obj = runCatching { RpcJson.parseToJsonElement(args.orEmpty()) as? JsonObject }.getOrNull()
+            val node = (obj?.get("node") as? JsonPrimitive)?.contentOrNull
+            val display = if ((obj?.get("screen") as? JsonPrimitive)?.contentOrNull == "main") 0
+                else capabilities.displayOf(sessionId) ?: 0
+            node?.let { capabilities.screenTarget(sessionId, display, it) }
+        } else null
         val ctx = ApprovalContext.build(
             tool = tool,
             args = args,
@@ -1507,7 +1541,18 @@ class SessionStore @Inject constructor(
             fullCapability = fullCapability,
             dispatchedArgsDigest = p.s("argsDigest"),
             boundAt = System.currentTimeMillis(),
+            targetFrame = targetFrame,
         )
+        val nodeId = (runCatching { RpcJson.parseToJsonElement(args.orEmpty()) as? JsonObject }.getOrNull()
+            ?.get("node") as? JsonPrimitive)?.contentOrNull
+        val screenTrustKey = if (tool == "screen_tap" && targetFrame != null && nodeId != null &&
+            ctx.target?.level == ScreenTargetPolicy.Level.NAVIGATION &&
+            ctx.risk != Risk.dangerous && !ctx.outward && !ctx.unrestricted && !ctx.presetOnce) {
+            val (frame, element) = targetFrame
+            listOf(frame.packageName.orEmpty(), frame.fingerprint.toString(), nodeId, element.identity, ctx.intent.digest())
+                .joinToString("|")
+        } else null
+        val screenTargetTrusted = screenTrustKey != null && live.screenTrusted[screenTrustKey] == live.untrustedEpoch
         // P1′-SEC 批次2: every decision writes exactly one `app/audit` record (local, append-only,
         // never uploaded). Metadata only — never the call arguments or the model's reason, so a
         // credential or a privacy path cannot leak through the ledger. `scope` says how the call
@@ -1587,6 +1632,7 @@ class SessionStore @Inject constructor(
                 currentSettings.approvedCalls, ctx, foreground,
                 appVersion = io.github.jackwener.dsh.BuildConfig.VERSION_CODE,
             ),
+            screenTargetTrusted = screenTargetTrusted,
         ))
         when (gate) {
             is PermissionGate.Decision.Allow -> {
@@ -1594,6 +1640,7 @@ class SessionStore @Inject constructor(
                     PermissionGate.Source.PRESET -> ApprovalAudit.SCOPE_PRESET
                     PermissionGate.Source.SESSION_GRANT -> ApprovalAudit.SCOPE_SESSION_GRANT
                     PermissionGate.Source.APPROVED_CALL -> ApprovalAudit.SCOPE_APPROVED_CALL
+                    PermissionGate.Source.TRUSTED_SCREEN_TARGET -> ApprovalAudit.SCOPE_APPROVED_CALL
                 }
                 audit(scope, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, live.preset.id)
                 bindApproved()
@@ -1711,12 +1758,15 @@ class SessionStore @Inject constructor(
 
         when (arrival) {
             is ApprovalUnitTable.Arrival.Leader -> {
-                // A read/sensitive, non-outward approval may be answered from the notification's two buttons:
-                // those are the cases whose consequence is reversible and whose context (command, path, amount)
-                // is not the thing being decided. Anything else keeps its full card — the notification carries
-                // no room for that context, and a one-tap allow on a write, a dangerous action or an egress is
-                // exactly the mistake the card exists to prevent.
-                val quickAnswer = if (NotificationApproval.allowsQuickAnswer(ctx.risk, ctx.outward)) key else null
+                // A non-outward, non-dangerous approval can be answered from the notification's two
+                // buttons when the notification's semantic preview is complete, confident and
+                // preflight-verifiable: the approver sees what will happen without opening an
+                // activity that occludes the screen they were using. Dangerous, outward, unverified
+                // or truncated calls keep the full card.
+                val preview = ApprovalIntent.notificationPreview(ctx.intent, tool)
+                val quickAnswer = if (NotificationApproval.allowsQuickAnswer(
+                        tool, ctx.risk, ctx.outward, descriptor?.preflightVerifiable ?: false,
+                        ctx.intent.confidence, preview.endsWith("…"))) key else null
                 try {
                     val canAlways = ctx.canDelegate
                     val shownScope = if (canAlways) ctx.scope else null
@@ -1727,11 +1777,17 @@ class SessionStore @Inject constructor(
                         canRatify = ratifyCandidates.containsKey(key),
                         crossAppRatified = ApprovedCalls.crossApp(settings.current().approvedCalls, ctx, foreground),
                         hint = denialHint,
+                        contentSource = ctx.contentSource,
+                        untrustedSources = live.untrustedSources,
+                        untrustedSummaries = live.untrustedSummaries,
+                        target = ctx.target?.takeIf { it.level != ScreenTargetPolicy.Level.UNKNOWN },
+                        screenTrustKey = screenTrustKey,
+                        canTrustScreenTarget = screenTrustKey != null,
                     ), key, approvals, deferred) {
                         if (!AppVisibility.isForeground) announceWaiting(
                             sessionId, context.getString(R.string.notif_approval_title),
                             context.getString(R.string.notif_approval_text,
-                                ApprovalIntent.notificationPreview(ctx.intent, tool)), requestKey = quickAnswer)
+                                preview), requestKey = quickAnswer)
                     }
                     // Publish the single decision to every follower; each completes its own deferred.
                     approvalUnits.decide(key, outcome).forEach { (fk, fo) -> approvals[fk]?.complete(fo) }

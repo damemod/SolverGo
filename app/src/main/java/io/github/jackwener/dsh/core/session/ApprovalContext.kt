@@ -2,6 +2,8 @@ package io.github.jackwener.dsh.core.session
 
 import io.github.jackwener.dsh.core.capability.ToolDescriptor
 import io.github.jackwener.dsh.core.capability.ToolSources
+import io.github.jackwener.dsh.core.capability.Frame
+import io.github.jackwener.dsh.core.capability.UiElement
 import io.github.jackwener.dsh.core.model.Risk
 
 /**
@@ -31,6 +33,8 @@ data class ApprovalContext(
     val finalitySink: Boolean,
     val canDelegate: Boolean,
     val contentSource: String,
+    /** Target semantic verdict for a node-resolved `screen_tap`; null for every other call. */
+    val target: ScreenTargetPolicy.Assessment? = null,
 ) {
     val unrestrictedOptIn: Boolean get() = unrestricted && fullCapability
     /** App-computed digest of [args]; computed once per snapshot, independent of the engine-reported `argsDigest`. */
@@ -51,9 +55,11 @@ data class ApprovalContext(
             fullCapability: Boolean,
             dispatchedArgsDigest: String?,
             boundAt: Long,
+            targetFrame: Pair<Frame, UiElement>? = null,
         ): ApprovalContext {
             val risk = ApprovalEligibility.effectiveRisk(tool, args, descriptor?.risk ?: Risk.write)
-            val intent = ApprovalIntent.project(tool, args)
+            val target = ScreenTargetPolicy.classify(tool, args, targetFrame?.second, targetFrame?.first?.packageName, targetFrame?.first)
+            val intent = ApprovalIntent.project(tool, args, target)
             val consent = ApprovalIntent.binding(intent, dispatchedArgsDigest, boundAt)
             val unrestricted = tool in ApprovalEligibility.UNRESTRICTED_TOOLS
             val unrestrictedOptIn = unrestricted && fullCapability
@@ -62,7 +68,10 @@ data class ApprovalContext(
             // the existing preset semantics (their cards still say they cannot be pre-verified).
             val unverifiable = ApprovalEligibility.isUnverifiable(descriptor?.preflightVerifiable ?: true, risk) &&
                 descriptor?.preflightVerifiable == false
-            val presetOnce = onceOnly || (unverifiable && !(unrestricted && unrestrictedOptIn))
+            // A node-resolved reversible navigation tap has a known target, so its consequence is
+            // pre-verifiable for the preset fast path. Dangerous and unknown targets keep once-only.
+            val navigable = target?.level == ScreenTargetPolicy.Level.NAVIGATION
+            val presetOnce = onceOnly || (unverifiable && !navigable && !(unrestricted && unrestrictedOptIn))
             val finalitySink = descriptor?.finalitySink == true && !unrestricted
             val canDelegate = ApprovalEligibility.canDelegate(
                 tool, args, risk, finalitySink, unrestricted, untrusted, intent.confidence,
@@ -74,6 +83,7 @@ data class ApprovalContext(
                 unrestricted = unrestricted, fullCapability = fullCapability, onceOnly = onceOnly,
                 unverifiable = unverifiable, presetOnce = presetOnce, finalitySink = finalitySink,
                 canDelegate = canDelegate, contentSource = ToolSources.sourceOf(tool),
+                target = target,
             )
         }
     }

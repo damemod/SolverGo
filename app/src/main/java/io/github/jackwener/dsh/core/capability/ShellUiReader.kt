@@ -18,9 +18,9 @@ import kotlinx.coroutines.withContext
  *
  * The main display keeps the smaller classic `uiautomator dump --compressed` path: it only dumps
  * the main screen's active window, so it never brings another display's data into the shell dump.
- * A background display is read with `uiautomator dump --windows --compressed`, which walks every
- * display's windows and emits `<display id="N">`; the device-side sed filter selects only the
- * requested display and we never fall back to display 0 or to the classic main dump on failure.
+ * A background display is read with `uiautomator dump --windows` (line-structured XML, deliberately
+ * without `--compressed` so the on-device line-address sed can isolate one `<display id="N">`),
+ * and we never fall back to display 0 or to the classic main dump on failure.
  *
  * `--windows` writes every display into the shell-owned dump file, so the app never `cat`s that
  * file: a fixed `sed` range filter selects only the requested `<display id>` on the device and only
@@ -77,7 +77,7 @@ class ShellUiReader @Inject constructor(private val deviceShell: DeviceShell) {
         try {
             val dump = try {
                 deviceShell.execArgv(
-                    listOf("/system/bin/uiautomator", "dump", "--windows", "--compressed", DUMP_PATH),
+                    windowDumpArgv(),
                     DUMP_TIMEOUT_MS,
                 )
             } catch (e: CancellationException) {
@@ -107,9 +107,9 @@ class ShellUiReader @Inject constructor(private val deviceShell: DeviceShell) {
             if (filtered.output.isBlank()) {
                 return fail("display $displayId was not present in the multi-display UI dump")
             }
-            // A minified/odd dump could make a line-range sed print several displays together.
-            // Refuse such a slice instead of letting another display enter the app's structure
-            // pipeline; normal output contains exactly the requested display fragment.
+            // Refuse any slice that still carries `<displays>` or another display's id instead of
+            // letting foreign screen content enter the app's structure pipeline. Line-address sed
+            // needs line-structured XML, which is why windowDumpArgv omits `--compressed`.
             val returnedDisplays = Regex("""<display\b[^>]*\bid="(\d+)"""").findAll(filtered.output)
                 .mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
             if (filtered.output.contains("<displays") || returnedDisplays.any { it != displayId }) {
@@ -187,7 +187,7 @@ class ShellUiReader @Inject constructor(private val deviceShell: DeviceShell) {
 
     private fun fail(reason: String): Outcome = Outcome(null, reason)
 
-    private companion object {
+    internal companion object {
         const val TAG = "ShellUiReader"
         const val DUMP_PATH = "/data/local/tmp/dsh_ui.xml"
         const val CACHE_MS = 250L
@@ -195,6 +195,14 @@ class ShellUiReader @Inject constructor(private val deviceShell: DeviceShell) {
         const val OUTPUT_CAP = 63_000
         /** Multi-display dumps are larger/slower than a single-display dump. */
         const val DUMP_TIMEOUT_MS = 20_000L
+
+        /**
+         * `uiautomator dump --windows` writes `<display id="N">` and `</display>` on their own
+         * lines only when `--compressed` is absent; `--compressed` minifies the whole dump into one
+         * line, which makes any line-address sed range emit all displays at once.
+         */
+        fun windowDumpArgv(): List<String> =
+            listOf("/system/bin/uiautomator", "dump", "--windows", DUMP_PATH)
 
         /**
          * sed address range selecting one `<display id="N">...</display>` block. The id is an

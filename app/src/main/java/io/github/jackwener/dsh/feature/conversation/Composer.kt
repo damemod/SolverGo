@@ -15,6 +15,9 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,6 +39,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -65,14 +69,18 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -371,6 +379,10 @@ fun Composer(
     val toKeyboard = { runCatching { focus.requestFocus() }; keyboard?.show(); Unit }
     // At rest the editor is not composed; tapping the placeholder expands first, then focuses it.
     var focusPending by remember { mutableStateOf(false) }
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var editorOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var columnOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    val touchSlop = LocalViewConfiguration.current.touchSlop
     androidx.compose.runtime.LaunchedEffect(expanded, focusPending) {
         if (expanded && focusPending) { focusPending = false; toKeyboard() }
     }
@@ -452,7 +464,32 @@ fun Composer(
 
     Column(
         modifier.fillMaxWidth().elevated(Radius.panel, c.borderL2, 8.dp).clip(Radius.panel).background(c.inputMajor)
-            .padding(top = if (expanded) 8.dp else 0.dp),
+            .padding(top = if (expanded) 8.dp else 0.dp)
+            .onGloballyPositioned { columnOrigin = it.positionInRoot() }
+            // The whole composer surface is tappable, not just the placeholder text or the button row.
+            // Main pass: children (send, chips, plus, editor) consume their own taps first, so this
+            // only sees taps on blank padding/space and places the caret at the tapped character.
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                    if ((up.position - down.position).getDistance() > touchSlop) return@awaitEachGesture
+                    if (!settled()) return@awaitEachGesture
+                    val layout = textLayout
+                    if (expanded && layout != null) {
+                        val x = (up.position.x - editorOrigin.x).coerceAtLeast(0f)
+                        val y = (up.position.y - editorOrigin.y).coerceAtLeast(0f)
+                        val offset = layout.getOffsetForPosition(androidx.compose.ui.geometry.Offset(x, y))
+                            .coerceIn(0, state.editor.text.length)
+                        // Never write back state.text: that replaces the editor and resets the caret.
+                        state.editor.edit { placeCursorBeforeCharAt(offset) }
+                        toKeyboard()
+                    } else {
+                        focusPending = true
+                        onFocusChange(true)
+                    }
+                }
+            },
     ) {
         if (slash.isNotEmpty()) Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp)) {
             slash.forEach { cmd -> MenuItem(cmd.label, { voice?.cancel(); state.text = ""; cmd.run() }, cmd.icon, cmd.description) }
@@ -502,10 +539,11 @@ fun Composer(
                 textStyle = DshType.base16.copy(color = c.labelPrimary),
                 cursorBrush = SolidColor(c.business),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                onTextLayout = { getLayout -> textLayout = getLayout() },
                 // Typing while voice writes into the draft takes over from it (programmatic edits don't pass here).
                 inputTransformation = voice?.let { v -> InputTransformation { if (v.active && !asCharSequence().contentEquals(originalText)) v.onUserEdit() } },
                 decorator = { inner ->
-                    Box {
+                    Box(Modifier.onGloballyPositioned { editorOrigin = it.positionInRoot() - columnOrigin }) {
                         if (state.editor.text.isEmpty()) Text(placeholder, style = DshType.base16, color = c.labelCaption, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         inner()
                     }

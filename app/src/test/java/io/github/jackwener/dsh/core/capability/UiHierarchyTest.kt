@@ -137,4 +137,48 @@ class UiHierarchyTest {
         assertTrue(r.elements.any { it.text == "前窗文本" })
         assertNull(UiHierarchy.parseDisplays(fragment, 0))
     }
+
+    /** Mirrors `sed -n /<display id="7"/,/<\/display>/p` on an Android line-structured dump. */
+    private fun sedDisplaySlice(xml: String, displayId: Int): String {
+        val start = Regex("""<display id="$displayId"""")
+        val end = Regex("""</display>""")
+        var active = false
+        val out = StringBuilder()
+        for (line in xml.lineSequence()) {
+            if (start.containsMatchIn(line)) active = true
+            if (active) out.append(line).append('\n')
+            if (active && end.containsMatchIn(line)) active = false
+        }
+        return out.toString()
+    }
+
+    private fun guardRejects(slice: String, displayId: Int): Boolean {
+        val returned = Regex("""<display\b[^>]*\bid="(\d+)"""").findAll(slice)
+            .mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
+        return slice.contains("<displays") || returned.any { it != displayId }
+    }
+
+    @Test fun `window dump avoids compressed xml so the line-address display filter works`() {
+        val argv = ShellUiReader.windowDumpArgv()
+        assertTrue("uiautomator --windows must emit line-structured XML", "--windows" in argv)
+        assertTrue("--compressed minifies all displays onto one line and breaks sed", "--compressed" !in argv)
+        val script = ShellUiReader.displayFilterScript(7)
+        assertTrue("""<display id="7"""" in script)
+        assertTrue("</display>" in script.replace("\\/", "/"))
+
+        // The line-structured dump accepted by windowDumpArgv filters down to display 7 only.
+        val slice = sedDisplaySlice(windowsXml, 7)
+        assertTrue("display 7 slice must not be rejected", !guardRejects(slice, 7))
+        val parsed = UiHierarchy.parseDisplays(slice, 7)!!
+        assertEquals("com.agent.app", parsed.packageName)
+        assertEquals(60, parsed.elements.first { it.text == "前窗文本" }.x)
+        assertEquals(70, parsed.elements.first { it.text == "前窗文本" }.y)
+        assertTrue(parsed.elements.none { it.text == "主屏标题" })
+
+        // Regression: the old `--compressed` single-line dump made sed print every display, and the
+        // fail-closed guard returned "the device-side display filter returned multiple displays".
+        val minified = windowsXml.lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("<?xml") }.joinToString("")
+        assertTrue(guardRejects(sedDisplaySlice(minified, 7), 7))
+    }
 }

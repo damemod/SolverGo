@@ -105,6 +105,19 @@ class ScreenTools @Inject constructor(
     private val views = ConcurrentHashMap<String, View>()
     private fun view(call: CallContext, d: Int) = views.getOrPut("${call.sessionId.substringBefore('/')}|$d") { View() }
 
+    /**
+     * Read-only lookup of the last structural frame's `[eN]` element for approval-time target
+     * classification. Returns null when no current frame exists for this display, so an unresolved
+     * target always keeps the full card.
+     */
+    fun targetOf(sessionId: String, displayId: Int, node: String): Pair<io.github.jackwener.dsh.core.capability.Frame, io.github.jackwener.dsh.core.capability.UiElement>? {
+        val id = StableIds.normalize(node)
+        val frame = views["${sessionId.substringBefore('/')}|$displayId"]?.ids?.latest ?: return null
+        val i = frame.indexOf(id) ?: return null
+        val element = frame.elements.getOrNull(i) ?: return null
+        return frame to element
+    }
+
     /** The selected phone-control channel; a preference only, never an approval or privacy bypass. */
     private fun controlMode(): ControlMode = screenAccess.mode()
 
@@ -558,6 +571,9 @@ class ScreenTools @Inject constructor(
                 val d = t.displayId
                 val long = args.str("kind") == "long"
                 val px = args.int("x"); val py = args.int("y")
+                // Capture the frame the model/user chose from before the fresh execution read.
+                val approved = view(call, d).ids.latest
+                val requestedNode = args.str("node")?.takeIf { it.startsWith("e") }
                 val watch = if (t.agent) agent.watch(call.sessionId) else null
                 val r0 = read(call, d, fresh = true)
                 // No structural read (no accessibility and no shell uiautomator): coordinates and OCR
@@ -623,6 +639,21 @@ class ScreenTools @Inject constructor(
                 }
                 val v = view(call, d)
                 val expected = v.lastPackage
+                // Execution-time re-verification: approval snapshot must equal the fresh target frame,
+                // so a redraw between approval and execution aborts instead of tapping a different button.
+                if (requestedNode != null && approved != null) {
+                    val id = StableIds.normalize(requestedNode)
+                    val idx = approved.indexOf(id)
+                    val before = idx?.let { approved.elements.getOrNull(it) }
+                    val after = idx?.let { r0.frame.elements.getOrNull(it) }
+                    if (before == null || after == null ||
+                        approved.packageName != r0.frame.packageName ||
+                        approved.fingerprint != r0.frame.fingerprint ||
+                        r0.frame.indexOf(id) != idx ||
+                        before.identity != after.identity
+                    ) return ToolResult.error("screen_changed",
+                        "The target [$requestedNode] or its screen changed since approval; nothing was tapped. Call screen_read and choose it again.")
+                }
                 // The screen read the model chose the target from is the contract. If another app came
                 // to the front while the approval was pending, a tap would land on something the user
                 // and the model never selected: fail closed and make the model read again.
