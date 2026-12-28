@@ -142,6 +142,9 @@
     <string name="default_full_capability_confirm_body">开启后，未单独设置的新会话中，自由 shell / ADB / Termux 命令可按当前权限档直接执行，可能绕过屏幕隐私与受保护目录。每个会话仍可单独关闭或改为跟随默认；不提供「始终允许」。</string>
     <string name="default_full_capability_confirm_check">我已了解风险，设为默认开启</string>
     <string name="default_full_capability_confirm_ok">设为默认开启</string>
+    <string name="full_cap_readiness">全能力执行通道</string>
+    <string name="full_cap_readiness_blocked">当前：%1$s；%2$s</string>
+    <string name="full_cap_readiness_ready">当前：%1$s，可直接执行</string>
     <string name="full_capability_confirm_title">确认开启本会话全能力？</string>
     <string name="full_capability_confirm_body">开启后，本对话中的自由 shell / ADB / Termux 命令可按当前权限档直接执行，可能绕过屏幕隐私与受保护目录。只影响本会话且可随时关闭；应用重启后自动关闭；不会获得「始终允许」。</string>
     <string name="full_capability_confirm_check">我已了解风险，仅为本会话开启</string>

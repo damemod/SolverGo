@@ -148,6 +148,13 @@ class SessionStore @Inject constructor(
     /** Arrival-time context of a live card; a rejection suspends the rule in THAT foreground app. */
     private data class RatifyPending(val ctx: ApprovalContext, val foreground: String?, val reason: String?)
     private val ratifyPending = ConcurrentHashMap<String, RatifyPending>()
+    /**
+     * Binding for notification quick-answer buttons: the approver saw the preview while [foreground]
+     * owned the screen. A stale answer after the foreground changed or after the TTL expired is
+     * refused; in-app card answers do not use this map because the card carries the full scope.
+     */
+    private data class QuickAnswerBinding(val foreground: String?, val issuedAt: Long)
+    private val quickAnswerBindings = ConcurrentHashMap<String, QuickAnswerBinding>()
     private fun clearRatify(key: String) {
         ratifyCandidates.remove(key)
         ratifyPending.remove(key)
@@ -1765,6 +1772,7 @@ class SessionStore @Inject constructor(
                 val quickAnswer = if (!foregroundNow && preview != null && NotificationApproval.allowsQuickAnswer(
                         tool, ctx.risk, ctx.outward, descriptor?.preflightVerifiable ?: false,
                         ctx.intent.confidence, preview.endsWith("…"))) key else null
+                if (quickAnswer != null) quickAnswerBindings[key] = QuickAnswerBinding(foreground, System.currentTimeMillis())
                 try {
                     val canAlways = ctx.canDelegate
                     val shownScope = if (canAlways) ctx.scope else null
@@ -1795,6 +1803,7 @@ class SessionStore @Inject constructor(
                     approvalUnits.depart(key).forEach { (rk, ro) -> approvals[rk]?.complete(ro) }
                     approvals.remove(key)
                     clearRatify(key)
+                    quickAnswerBindings.remove(key)
                 }
             }
             is ApprovalUnitTable.Arrival.Follower -> {
@@ -1845,7 +1854,11 @@ class SessionStore @Inject constructor(
                                       deferred: CompletableDeferred<T>, announce: suspend () -> Unit): T {
         try {
             mutate(owner) { it.withPending(card) }
-            announce()
+            // Settle burst before alerting: a run that queues several calls behind one user action
+            // must not fire a stack of notifications, and a composer that just took focus is never
+            // interrupted by an alert for a card that is already answered inline.
+            delay(800)
+            if (deferred.isActive && !io.github.jackwener.dsh.core.platform.DshUi.isUserTyping) announce()
             return deferred.await()
         } finally {
             registry.remove(key)
@@ -1869,7 +1882,19 @@ class SessionStore @Inject constructor(
         return null
     }
 
-    fun answerApproval(requestKey: String, outcome: ApprovalOutcome) {
+    /** [fromNotification] enables the quick-answer foreground/TTL binding; in-app cards are unbound. */
+    fun answerApproval(requestKey: String, outcome: ApprovalOutcome, fromNotification: Boolean = false) {
+        if (fromNotification) {
+            val binding = quickAnswerBindings[requestKey]
+            val valid = binding != null &&
+                System.currentTimeMillis() - binding.issuedAt <= QUICK_ANSWER_TTL_MS &&
+                binding.foreground == foregroundOf()
+            if (!valid) {
+                quickAnswerBindings.remove(requestKey)
+                approvals[requestKey]?.complete(ApprovalOutcome.Reject)
+                return
+            }
+        }
         val candidate = ratifyCandidates.remove(requestKey)
         val pending = ratifyPending.remove(requestKey)
         if (outcome == ApprovalOutcome.Reject || outcome is ApprovalOutcome.RejectReason) {
@@ -2251,6 +2276,7 @@ class SessionStore @Inject constructor(
     private companion object {
         const val TAG = "SessionStore"
         const val RESUME_RETRY_MS = 1_000L
+        const val QUICK_ANSWER_TTL_MS = 10 * 60_000L
         /** P0′-SEC T0-5: the engine never accepted the conversation's permission preset; the turn was aborted fail-closed. */
         const val PERMISSION_SYNC_ERROR = "permission_sync"
         /**

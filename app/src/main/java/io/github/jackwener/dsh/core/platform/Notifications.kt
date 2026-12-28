@@ -144,7 +144,8 @@ object Notifications {
      * in the conversations group. Callers decide whether the session may notify at all (SessionVisibility).
      *
      * [requestKey] non-null attaches the quick-answer buttons; the caller decides that with
-     * NotificationApproval.allowsQuickAnswer (read/sensitive, not outward).
+     * NotificationApproval.allowsQuickAnswer (complete semantic preview, non-outward, non-dangerous).
+     * Those buttons require device unlock so a locked-screen stranger cannot ratify a call.
      */
     fun postSession(context: Context, channel: String, sessionId: String, title: String, text: String, id: Int = ID_SESSION,
                     requestKey: String? = null) {
@@ -159,8 +160,10 @@ object Notifications {
             .setAutoCancel(true)
         if (requestKey != null) {
             // Same wording as the card's buttons (allow_once / reject), already translated in every locale.
-            b.addAction(0, context.getString(R.string.allow_once), approvalAnswer(context, requestKey, true))
-            b.addAction(0, context.getString(R.string.reject), approvalAnswer(context, requestKey, false))
+            b.addAction(NotificationCompat.Action.Builder(0, context.getString(R.string.allow_once),
+                approvalAnswer(context, requestKey, true)).setAuthenticationRequired(true).build())
+            b.addAction(NotificationCompat.Action.Builder(0, context.getString(R.string.reject),
+                approvalAnswer(context, requestKey, false)).setAuthenticationRequired(true).build())
         }
         @Suppress("MissingPermission")
         NotificationManagerCompat.from(context).notify(sessionId, id, b.build())

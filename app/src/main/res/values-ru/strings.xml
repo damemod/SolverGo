@@ -139,6 +139,9 @@
     <string name="default_full_capability_confirm_body">После включения произвольные команды shell / ADB / Termux в новых беседах без собственного выбора следуют текущему режиму прав и могут обходить приватность экрана и защищённые пути. В каждой беседе это можно отключить или вернуть к значению по умолчанию; «Разрешить всегда» не выдаётся.</string>
     <string name="default_full_capability_confirm_check">Я понимаю риск и включаю это по умолчанию</string>
     <string name="default_full_capability_confirm_ok">Включить по умолчанию</string>
+    <string name="full_cap_readiness">Канал полных возможностей</string>
+    <string name="full_cap_readiness_blocked">Сейчас: %1$s; %2$s</string>
+    <string name="full_cap_readiness_ready">Сейчас: %1$s, готов к выполнению</string>
     <string name="full_capability_confirm_title">Включить полные возможности для беседы?</string>
     <string name="full_capability_confirm_body">После включения произвольные команды shell / ADB / Termux в этой беседе следуют текущему режиму прав и могут обходить приватность экрана и защищённые пути. Действует только в этой беседе, отключается в любой момент, сбрасывается после перезапуска приложения и не даёт «Разрешить всегда».</string>
     <string name="full_capability_confirm_check">Я понимаю риск и включаю только для этой беседы</string>

@@ -6,6 +6,7 @@ import io.github.jackwener.dsh.core.capability.UiElement
 import io.github.jackwener.dsh.core.capability.ToolSources
 import io.github.jackwener.dsh.core.capability.ToolChannel
 import io.github.jackwener.dsh.core.model.Risk
+import io.github.jackwener.dsh.core.model.PermissionPreset
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,6 +48,19 @@ class ApprovalContextTest {
         assertTrue(ctx.intent.confidence)
         assertEquals("d", ctx.consent.dispatchedArgsDigest)
         assertEquals(ctx.intent.digest(), ctx.consent.displayedIntentDigest)
+    }
+
+    @Test fun `read-only call is not unverifiable merely because its descriptor lacks preflight probes`() {
+        val read = descriptor(name = "adb_op", preflightVerifiable = false).copy(risk = Risk.read)
+        val ctx = ApprovalContext.build("adb_op", """{"op":"getprop"}""", read,
+            outward = false, scope = ScopeKey("adb_op"), untrusted = false, fullCapability = false,
+            dispatchedArgsDigest = "d", boundAt = 1L)
+        assertEquals(Risk.read, ctx.risk)
+        assertFalse(ctx.unverifiable)
+        assertFalse(ctx.presetOnce)
+        assertTrue("read-only calls have no side-effect premise to pre-verify",
+            ApprovalPolicy.presetAutoAllows("adb_op", PermissionPreset.Full, ctx.risk, false,
+                ctx.presetOnce, ctx.unrestricted, ctx.unrestrictedOptIn))
     }
 
     @Test fun `content source labels are audit annotations only`() {

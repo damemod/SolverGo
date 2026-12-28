@@ -142,6 +142,9 @@
     <string name="default_full_capability_confirm_body">When enabled, free-form shell / ADB / Termux commands in new conversations that have not chosen otherwise follow the current permission preset and may bypass screen privacy and protected paths. Each conversation can still turn it off or follow the default; "Always allow" is never granted.</string>
     <string name="default_full_capability_confirm_check">I understand the risk and set it as the default</string>
     <string name="default_full_capability_confirm_ok">Set as default</string>
+    <string name="full_cap_readiness">Full capability channel</string>
+    <string name="full_cap_readiness_blocked">Current: %1$s; %2$s</string>
+    <string name="full_cap_readiness_ready">Current: %1$s, ready to run</string>
     <string name="full_capability_confirm_title">Enable full capability for this chat?</string>
     <string name="full_capability_confirm_body">When enabled, free-form shell / ADB / Termux commands in this conversation follow the current permission preset and may bypass screen privacy and protected paths. It applies only to this conversation, can be turned off anytime, resets after an app restart, and never grants "Always allow".</string>
     <string name="full_capability_confirm_check">I understand the risk and enable it for this conversation</string>

@@ -494,6 +494,14 @@ private fun AgentSection(vm: SettingsViewModel) {
     SettingsCard(Modifier.padding(top = 8.dp)) {
         SettingsRow(stringResource(R.string.default_full_capability), stringResource(R.string.default_full_capability_desc), divider = true,
             trailing = { DSwitch(s.defaultFullCapability, { if (it) confirmDefaultFullCapability = true else vm.setDefaultFullCapability(false) }) })
+        // The switch only changes consent; this row names the first missing channel dependency so
+        // "the switch did nothing" is explained by the actual state instead of guesswork.
+        val (_, shell) = rememberShellState()
+        val shellLabel = shellStateLabel(context, shell)
+        val shellHint = shellStateHint(context, shell)
+        val readiness = if (shellHint != null) stringResource(R.string.full_cap_readiness_blocked, shellLabel, shellHint)
+        else stringResource(R.string.full_cap_readiness_ready, shellLabel)
+        SettingsRow(stringResource(R.string.full_cap_readiness), readiness, divider = true)
         // The agent's working directory in the system Files app (#76).
         SettingsRow(stringResource(R.string.workspace_open), stringResource(R.string.workspace_open_desc), divider = false, onClick = {
             if (!io.github.jackwener.dsh.core.platform.Workspace.openInFiles(context))

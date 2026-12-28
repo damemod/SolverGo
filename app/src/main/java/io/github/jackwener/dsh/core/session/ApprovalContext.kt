@@ -84,9 +84,10 @@ data class ApprovalContext(
             val unrestricted = tool in ApprovalEligibility.UNRESTRICTED_TOOLS
             val unrestrictedOptIn = unrestricted && fullCapability
             val onceOnly = ApprovalEligibility.requiresOnce(tool, args)
-            // Only an explicit descriptor flag tightens the preset fast path; engine built-ins keep
-            // the existing preset semantics (their cards still say they cannot be pre-verified).
-            val unverifiable = descriptor?.preflightVerifiable == false
+            // Only a non-read tool without a deterministic read interface is unverifiable. A read-only
+            // call has no side effects whose premise could be checked before acting, so it must not
+            // force a per-call card merely because its descriptor omits preflight probes.
+            val unverifiable = ApprovalEligibility.isUnverifiable(descriptor?.preflightVerifiable ?: true, risk)
             // A consequence-graded tap (send/delete/system chrome) is never preset-auto-allowed;
             // autonomous full-capability shell keeps its explicit opt-in exception.
             val presetOnce = onceOnly || target?.level == ScreenTargetPolicy.Level.DANGEROUS ||
