@@ -1,6 +1,8 @@
 package io.github.jackwener.dsh.core.session
 
+import io.github.jackwener.dsh.core.capability.Frame
 import io.github.jackwener.dsh.core.capability.ToolDescriptor
+import io.github.jackwener.dsh.core.capability.UiElement
 import io.github.jackwener.dsh.core.capability.ToolSources
 import io.github.jackwener.dsh.core.capability.ToolChannel
 import io.github.jackwener.dsh.core.model.Risk
@@ -12,8 +14,9 @@ import org.junit.Test
 
 /** Guards the exact derived predicates of the approval context (equivalent to the prior scattered locals). */
 class ApprovalContextTest {
-    private fun descriptor(preflightVerifiable: Boolean = true, finalitySink: Boolean = true) = ToolDescriptor(
-        name = "adb_shell", group = "system", description = "shell", inputSchema = JsonObject(emptyMap()),
+    private fun descriptor(name: String = "adb_shell", preflightVerifiable: Boolean = true,
+                           finalitySink: Boolean = true) = ToolDescriptor(
+        name = name, group = "system", description = "shell", inputSchema = JsonObject(emptyMap()),
         risk = Risk.write, needsUnlock = false, finalitySink = finalitySink, channel = ToolChannel.SHELL,
         preflightVerifiable = preflightVerifiable,
     )
@@ -54,5 +57,32 @@ class ApprovalContextTest {
         assertFalse("local notes are not an untrusted source", ToolSources.isUntrusted("app_note"))
         assertFalse("local structured facts do not taint", ToolSources.carriesUntrusted("location_get",
             io.github.jackwener.dsh.core.capability.ToolResult(true, listOf(io.github.jackwener.dsh.core.capability.Content.Text("lat=1")))))
+    }
+
+    @Test fun `outward and automation writes never offer a persistent grant`() {
+        val clipboard = ApprovalContext.build("clipboard_set", """{"text":"hi"}""",
+            descriptor("clipboard_set"), outward = true, scope = ScopeKey("clipboard_set"),
+            untrusted = false, fullCapability = false, dispatchedArgsDigest = "d", boundAt = 1L)
+        assertFalse("outward calls must not show an always-allow option", clipboard.canDelegate)
+        val rule = ApprovalContext.build("rule_create", """{"rule":{"name":"r"}}""",
+            descriptor("rule_create"), outward = false, scope = ScopeKey("rule_create"),
+            untrusted = false, fullCapability = false, dispatchedArgsDigest = "d", boundAt = 1L)
+        assertFalse("automation writes must not show an always-allow option", rule.canDelegate)
+        val privateWrite = ApprovalContext.build("file_write", """{"path":"/data/local/tmp/a.txt","content":"hi"}""",
+            descriptor("file_write"), outward = false, scope = ScopeKey("file_write", "/data/local/tmp/**"),
+            untrusted = false, fullCapability = false, dispatchedArgsDigest = "d", boundAt = 1L)
+        assertTrue("ordinary private writes remain delegable", privateWrite.canDelegate)
+    }
+
+    @Test fun `consequence-graded screen tap is never preset-auto-allowed or delegable`() {
+        val send = UiElement("android.widget.Button", "Send", null, "com.example.app:id/btn_send", 10, 20, flags = listOf("click"))
+        val frame = Frame(1, "com.example.app", listOf(send), listOf("e12"))
+        val ctx = ApprovalContext.build("screen_tap", """{"node":"e12"}""",
+            descriptor("screen_tap"), outward = false, scope = ScopeKey("screen_tap", "e12"),
+            untrusted = false, fullCapability = false, dispatchedArgsDigest = "d", boundAt = 1L,
+            targetFrame = frame to send)
+        assertEquals(ScreenTargetPolicy.Level.DANGEROUS, ctx.target?.level)
+        assertTrue("consequence taps must require a per-call decision", ctx.presetOnce)
+        assertFalse("consequence taps must never receive a session grant", ctx.canDelegate)
     }
 }

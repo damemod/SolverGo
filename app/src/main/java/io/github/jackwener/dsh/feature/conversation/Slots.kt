@@ -574,7 +574,6 @@ private fun whyReason(r: ApprovalExplanation.Reason): String = when (r.key) {
     "no_finality" -> stringResource(R.string.why_no_finality)
     "unrestricted" -> stringResource(R.string.why_unrestricted)
     "untrusted" -> stringResource(R.string.why_untrusted, r.arg.orEmpty())
-    "shell_outward" -> stringResource(R.string.why_shell_outward)
     "source" -> when (r.arg) {
         "local_structured" -> stringResource(R.string.why_source_local_structured)
         "local_notes" -> stringResource(R.string.why_source_local_notes)

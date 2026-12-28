@@ -28,6 +28,7 @@ import io.github.jackwener.dsh.core.model.RuleSpec
 import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.core.model.ruleIdOfSession
 import io.github.jackwener.dsh.core.platform.Notifications
+import io.github.jackwener.dsh.core.session.InputRedactor
 import io.github.jackwener.dsh.core.session.SessionStore
 import io.github.jackwener.dsh.core.session.ApprovalEligibility
 import io.github.jackwener.dsh.core.session.ArgsDigest
@@ -102,10 +103,9 @@ class CapabilityHub @Inject constructor(
      * Bounded, display-only provenance summary for an external read. Kept in memory on SessionLive,
      * never persisted, audited or read by any gate. Strips query/fragment and raw prose.
      */
-    private fun untrustedSummary(params: Map<String, kotlinx.serialization.json.JsonElement>): String? {
+    private fun untrustedSummary(callArgs: Map<String, kotlinx.serialization.json.JsonElement>): String? {
         val raw = listOf("url", "uri", "path", "file", "query")
-            .firstNotNullOfOrNull { key -> (params[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }
-            ?: params.values.firstNotNullOfOrNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }
+            .firstNotNullOfOrNull { key -> (callArgs[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }
             ?: return null
         val s = raw.trim()
         if (s.isEmpty() || s.length > 512) return null
@@ -118,7 +118,7 @@ class CapabilityHub @Inject constructor(
                 }.getOrNull()
             else -> s.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() }
         } ?: return null
-        return brief.take(64).replace(Regex("[\\r\\n\\t]"), " ")
+        return InputRedactor.redact(brief.take(64).replace(Regex("[\\r\\n\\t]"), " "))
     }
     /** Raw untrusted text behind session-scoped handles + structured-extraction cache. */
     private val rawStore = UntrustedRawStore()
@@ -234,7 +234,7 @@ class CapabilityHub @Inject constructor(
         val adbScreen = name == "adb_op" && CommandCatalog.screenOp(callArgs)
         // Structured screen ops carry the same untrusted marking as screen_*: their UI text (and
         // screenshots) come from an external app even though adb_op itself is a local tool.
-        val untrusted = ToolSources.carriesUntrusted(name, raw) || (adbScreen && raw.ok)
+        val untrusted = ToolSources.carriesUntrusted(name, raw, callArgs) || (adbScreen && raw.ok)
         val st = settings.current()
         val rawText = raw.content.filterIsInstance<Content.Text>().joinToString("\n") { it.text }
         val hasImages = raw.content.any { it is Content.Image }
@@ -245,7 +245,7 @@ class CapabilityHub @Inject constructor(
         // C3：每次真实调用恰好写一条执行点记录，与审批记录共享 callId。工具名未解析出来
         // （缺 tool / 未知工具）不算一次调用，不记。
         if (sessionId.isNotEmpty()) {
-            if (untrusted) runCatching { sessions.get().noteUntrustedContent(sessionId, name, untrustedSummary(params)) }
+            if (untrusted) runCatching { sessions.get().noteUntrustedContent(sessionId, name, untrustedSummary(callArgs)) }
                 .onFailure { if (it is CancellationException) throw it }
             val callId = params["callId"]?.jsonPrimitive?.contentOrNull
             val ruleId = ruleIdOfSession(sessionId)

@@ -133,6 +133,11 @@ object CommandCatalog {
             val v = values[k] ?: return
             if (!regex.matches(v)) throw InvalidArgsException("invalid $k")
         }
+        // A read-only query must not accept option flags that turn it into a write
+        // (e.g. `dumpsys batterystats --reset`); flags are never part of the read-only contract.
+        if ((op == Op.DUMPSYS || op == Op.DUMPSYS_WINDOW) && values["arg"]?.startsWith("-") == true) {
+            throw InvalidArgsException("read-only dumpsys ops accept no option flags")
+        }
         when (op) {
             Op.GETPROP -> check("name", KEY)
             Op.DUMPSYS -> { check("service", DUMPSYS_SERVICE); check("arg", DUMPSYS_ARG) }

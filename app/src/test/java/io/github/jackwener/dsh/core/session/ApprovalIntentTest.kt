@@ -73,4 +73,11 @@ class ApprovalIntentTest {
         val unparsed = ApprovalIntent.project("x", "{broken")
         assertEquals("x", ApprovalIntent.notificationPreview(unparsed, "x"))
     }
+
+    @Test fun `notification preview redacts credentials before display`() {
+        val projected = ApprovalIntent.project("file_write", """{"path":"/a","content":"api_key=sk-abcdefgh1234"}""")
+        val preview = ApprovalIntent.notificationPreview(projected, "file_write")
+        assertFalse("credential must never enter the approval notification", preview.contains("sk-abcdefgh1234"))
+        assertTrue(preview.contains(InputRedactor.MASK))
+    }
 }

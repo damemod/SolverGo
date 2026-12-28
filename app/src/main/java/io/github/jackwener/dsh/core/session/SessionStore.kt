@@ -1519,15 +1519,16 @@ class SessionStore @Inject constructor(
         // projection. The projection digest is the "what the user saw" half of the C5 double binding;
         // the engine's argsDigest is the "what will execute" half (paired by callId in the ledger).
         val args = p.s("arguments") ?: callArguments(sessionId, p.s("sessionId"), callId)
+        val argsDigest = p.s("argsDigest")
+        val argsObj = runCatching { RpcJson.parseToJsonElement(args.orEmpty()) as? JsonObject }.getOrNull()
         val descriptor = capabilities.descriptor(tool)
         val live = flowOf(sessionId).value
         val outward = isOutward(tool, args)
         val scope = ScopeKey.derive(tool, args, externalRoot)
         val fullCapability = live.fullCapabilityOverride ?: settings.current().defaultFullCapability
         val targetFrame = if (tool == "screen_tap") {
-            val obj = runCatching { RpcJson.parseToJsonElement(args.orEmpty()) as? JsonObject }.getOrNull()
-            val node = (obj?.get("node") as? JsonPrimitive)?.contentOrNull
-            val display = if ((obj?.get("screen") as? JsonPrimitive)?.contentOrNull == "main") 0
+            val node = (argsObj?.get("node") as? JsonPrimitive)?.contentOrNull
+            val display = if ((argsObj?.get("screen") as? JsonPrimitive)?.contentOrNull == "main") 0
                 else capabilities.displayOf(sessionId) ?: 0
             node?.let { capabilities.screenTarget(sessionId, display, it) }
         } else null
@@ -1539,12 +1540,11 @@ class SessionStore @Inject constructor(
             scope = scope,
             untrusted = live.untrustedSinceUser,
             fullCapability = fullCapability,
-            dispatchedArgsDigest = p.s("argsDigest"),
+            dispatchedArgsDigest = argsDigest,
             boundAt = System.currentTimeMillis(),
             targetFrame = targetFrame,
         )
-        val nodeId = (runCatching { RpcJson.parseToJsonElement(args.orEmpty()) as? JsonObject }.getOrNull()
-            ?.get("node") as? JsonPrimitive)?.contentOrNull
+        val nodeId = (argsObj?.get("node") as? JsonPrimitive)?.contentOrNull
         val screenTrustKey = if (tool == "screen_tap" && targetFrame != null && nodeId != null &&
             ctx.target?.level == ScreenTargetPolicy.Level.NAVIGATION &&
             ctx.risk != Risk.dangerous && !ctx.outward && !ctx.unrestricted && !ctx.presetOnce) {
@@ -1574,12 +1574,12 @@ class SessionStore @Inject constructor(
                 callId = callId,
                 source = source,
                 ruleId = ruleId,
-                argsDigest = p.s("argsDigest"),
+                argsDigest = argsDigest,
                 displayedIntentDigest = ctx.consent.displayedIntentDigest,
                 bindingMethod = ctx.consent.bindingMethod,
                 finalitySink = ctx.finalitySink,
                 channel = ctx.descriptor?.channel?.id,
-                untrusted = flowOf(sessionId).value.untrustedSinceUser,
+                untrusted = ctx.untrusted,
                 unrestricted = ctx.unrestricted,
                 fullCapability = ctx.fullCapability,
                 contentSource = ctx.contentSource,
@@ -1598,7 +1598,7 @@ class SessionStore @Inject constructor(
             val cid = callId ?: return
             val gen = engineOf(flowOf(sessionId).value.hostId).generation
             bindings.expect(
-                sessionId, cid, tool, p.s("argsDigest"), gen, System.currentTimeMillis(),
+                sessionId, cid, tool, argsDigest, gen, System.currentTimeMillis(),
                 ctx.consent, ctx.localArgsDigest,
             )
         }
@@ -1627,8 +1627,9 @@ class SessionStore @Inject constructor(
             unrestricted = ctx.unrestricted,
             unrestrictedOptIn = ctx.unrestrictedOptIn,
             canDelegate = ctx.canDelegate,
-            sessionGranted = sessionGrants.allows(sessionId, ctx.scope) != null,
-            approvedCallMatched = experienceOn && ApprovedCalls.matches(
+            // Evaluated lazily: Full/Ask preset fast paths never need a grant or ratified-call scan.
+            sessionGranted = ctx.canDelegate && sessionGrants.allows(sessionId, ctx.scope) != null,
+            approvedCallMatched = experienceOn && ctx.canDelegate && !ctx.outward && ApprovedCalls.matches(
                 currentSettings.approvedCalls, ctx, foreground,
                 appVersion = io.github.jackwener.dsh.BuildConfig.VERSION_CODE,
             ),
@@ -1655,11 +1656,11 @@ class SessionStore @Inject constructor(
         val key = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<ApprovalOutcome>()
         approvals[key] = deferred
-        if (experienceOn) ApprovedCalls.of(
+        val canRatify = experienceOn && ctx.canDelegate && (ApprovedCalls.of(
             ctx, foreground, appVersion = io.github.jackwener.dsh.BuildConfig.VERSION_CODE,
-        )?.let { ratifyCandidates[key] = it }
-        ratifyPending[key] = RatifyPending(ctx, foreground, p.s("reason"))
-        val denialHint = ExperiencePolicy.denialHint(memory.memoriesNow(), tool, foreground)
+        )?.let { ratifyCandidates[key] = it; true } ?: false)
+        if (canRatify) ratifyPending[key] = RatifyPending(ctx, foreground, p.s("reason"))
+        val denialHint = if (experienceOn) ExperiencePolicy.denialHint(memory.memoriesNow(), tool, foreground) else null
         // F-2 / G-1: merge only calls that are provably one user decision. approval/request carries no
         // batch id (params: sessionId/toolName/callId/reason), so scopeKey binds the tool and its exact
         // arguments AND the foreground app. Different arguments, a different foreground context,
@@ -1683,11 +1684,7 @@ class SessionStore @Inject constructor(
                     // The card may have been shown before untrusted content entered the turn (or a
                     // projection/finality state changed): re-check the delegation predicate at the
                     // decision point, and never persist a grant the predicate no longer allows.
-                    val delegateNow = ApprovalEligibility.canDelegate(
-                        tool, args, ctx.risk, ctx.finalitySink, ctx.unrestricted,
-                        flowOf(sessionId).value.untrustedSinceUser, ctx.intent.confidence,
-                        descriptor?.preflightVerifiable ?: false,
-                    )
+                    val delegateNow = ctx.canGrantSession(flowOf(sessionId).value.untrustedSinceUser)
                     // A persistent grant must have its ledger entry: if the audit write failed, degrade
                     // to a one-off allow instead of leaving an untraceable "always allow" grant. The
                     // current call is still allowed (no -32603); only the grant is withheld.
@@ -1763,8 +1760,9 @@ class SessionStore @Inject constructor(
                 // preflight-verifiable: the approver sees what will happen without opening an
                 // activity that occludes the screen they were using. Dangerous, outward, unverified
                 // or truncated calls keep the full card.
-                val preview = ApprovalIntent.notificationPreview(ctx.intent, tool)
-                val quickAnswer = if (NotificationApproval.allowsQuickAnswer(
+                val foregroundNow = AppVisibility.isForeground
+                val preview = if (foregroundNow) null else ApprovalIntent.notificationPreview(ctx.intent, tool)
+                val quickAnswer = if (!foregroundNow && preview != null && NotificationApproval.allowsQuickAnswer(
                         tool, ctx.risk, ctx.outward, descriptor?.preflightVerifiable ?: false,
                         ctx.intent.confidence, preview.endsWith("…"))) key else null
                 try {
@@ -1784,7 +1782,7 @@ class SessionStore @Inject constructor(
                         screenTrustKey = screenTrustKey,
                         canTrustScreenTarget = screenTrustKey != null,
                     ), key, approvals, deferred) {
-                        if (!AppVisibility.isForeground) announceWaiting(
+                        if (!foregroundNow) announceWaiting(
                             sessionId, context.getString(R.string.notif_approval_title),
                             context.getString(R.string.notif_approval_text,
                                 preview), requestKey = quickAnswer)

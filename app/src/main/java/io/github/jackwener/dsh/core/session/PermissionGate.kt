@@ -52,13 +52,13 @@ object PermissionGate {
         // User-explicit, session-scoped, revocable trust in one structural screen target.
         // Never applies to dangerous/outward/unrestricted calls or to bare coordinates.
         if (q.screenTargetTrusted && tool == "screen_tap" && !q.outward && !q.unrestricted &&
-            q.risk != Risk.dangerous && !ApprovalPolicy.needsExplicitCard(tool)) {
+            q.risk != Risk.dangerous) {
             return Decision.Allow(Source.TRUSTED_SCREEN_TARGET)
         }
         if (q.canDelegate && !q.outward && !ApprovalPolicy.needsExplicitCard(tool) && q.sessionGranted) {
             return Decision.Allow(Source.SESSION_GRANT)
         }
-        if (q.preset != PermissionPreset.ReadOnly && !q.outward && q.approvedCallMatched) {
+        if (!q.outward && q.approvedCallMatched) {
             return Decision.Allow(Source.APPROVED_CALL)
         }
         return Decision.Card

@@ -19,11 +19,12 @@ class ExperiencePolicyTest {
             inputSchema = io.github.jackwener.dsh.core.engine.RpcJson.parseToJsonElement("{}") as kotlinx.serialization.json.JsonObject,
             risk = risk, needsUnlock = false, finalitySink = true, preflightVerifiable = true,
         )
-        return ApprovalContext.build(
+        val built = ApprovalContext.build(
             tool = "file_read", args = "{}", descriptor = descriptor, outward = outward,
             scope = ScopeKey("file_read", "x"), untrusted = untrusted, fullCapability = true,
             dispatchedArgsDigest = argsDigest, boundAt = 1L,
-        ).copy(onceOnly = onceOnly, canDelegate = canDelegate)
+        )
+        return built.copy(onceOnly = onceOnly, canDelegate = canDelegate && built.canDelegate)
     }
 
     @Test fun `ratified rule never matches without the same foreground app`() {

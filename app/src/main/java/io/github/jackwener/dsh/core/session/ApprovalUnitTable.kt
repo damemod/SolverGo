@@ -3,32 +3,25 @@ package io.github.jackwener.dsh.core.session
 import java.util.HashMap
 
 /**
- * G-1 allowed-once 并发消费状态机（规格的可执行表达；默认不合并，接线需签字）。
+ * Concurrent approval-consumption state machine: identical pending calls share one user decision
+ * while each request keeps its own deferred.
  *
- * 一手事实基线（solvergo-arch-merge @ a2af333）：
- *  - SessionStore.approvals 是按 requestKey 一一映射的 CompletableDeferred（SessionStore.kt:115）。
- *  - 冻结文档写的「同 unit 共享一个 deferred 广播」是错的：deferred 一旦 complete 就永久
- *    保持该 outcome，第二条同 unit 请求会拿到旧结果（无限复用），是 fail-open。
- *  - 正解：每请求各有自己的 deferred（由 SessionStore 持有并兑现），本表只承载
- *    「一次用户决策」的 unit 判定，返回谁该以什么 outcome 兑现；不 complete 任何 deferred。
+ * Each request owns its deferred in SessionStore; this table only carries the "one user decision"
+ * verdict and never completes a deferred. Sharing a deferred would replay an old outcome forever.
  *
- * 安全边界（关键，勿删）：
- *  - [scopeKey] 由调用方提供，必须证明「这一组请求确实被同一次用户决策覆盖」。本类不硬编码
- *    tool 名：approval/request 的 params 只有 sessionId/toolName/callId/reason，没有批次 id，
- *    按 tool 名合并会让「同意写 A、搭车放行写 B」成为 fail-open（同 miku ConfirmationGate
- *    用 action+app+target+content+amount 绑定要防的错位）。在引擎提供批次 id 之前，调用方应传
- *    callId（每请求独立，不合并，运行时行为与现状完全一致）。开启按 scope 合并属 F-2 减摩擦，
- *    改默认档，需 G1 规格 §4 三项签字后方可接线。
- *  - dangerous 工具 [unitEligible]=false，永不并入 unit，各自弹卡。
- *  - AllowSession 不广播：它是选择者自己的「本会话始终允许」，广播会扩大授权面；广播给其他
- *    成员时降级为 AllowOnce（G1 规格 §4.1，改默认须签字）。
- *  - 只有 leader 卡能定 unit；follower 不弹卡、等待广播。
- *  - 最后一个成员离开即删 unit，下批重新弹卡——这是「本步骤内」的自然边界；换 App/超时/
- *    次数上限等失效阈值属默认档细化，需签字。
- *  - [invalidate] 只用于会话取消/引擎失联的 fail-closed 兜底；PENDING 成员按 Reject 兑现，
- *    绝不无限挂起，DECIDED 成员不重放。
+ * Safety invariants (do not remove):
+ *  - [scopeKey] is supplied by the caller and must prove one decision covers the group. The request
+ *    carries no batch id, so merging by tool name alone would let a second call ride on the first
+ *    verdict. The wired scope binds tool, exact arguments and foreground app; each request still
+ *    binds its own callId at the execution point.
+ *  - [unitEligible]=false keeps dangerous/outward/non-delegable calls on separate cards.
+ *  - AllowSession is never broadcast: followers receive AllowOnce instead.
+ *  - Only the leader card decides a unit; followers wait for the broadcast on their own deferred.
+ *  - [invalidate] is the fail-closed fallback on session cancel or engine loss: pending members are
+ *    rejected instead of hanging; decided members are never replayed.
  *
- * 线程安全：任务协程、卡片按钮、通知按钮、取消路径可能并发，所有读改写在同一把锁内。
+ * All reads and writes happen under one lock because task coroutines, card buttons, notification
+ * buttons and cancellation can race.
  */
 internal class ApprovalUnitTable {
     data class UnitKey(val sessionId: String, val scopeKey: String)

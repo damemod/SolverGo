@@ -17,7 +17,8 @@ class ApprovalExplanationTest {
         val a = pending(Risk.dangerous).copy(outward = true, unrestricted = true, finalitySink = false,
             untrusted = true, preflightVerifiable = false, ruleId = "7")
         val keys = ApprovalExplanation.reasons(a).map { it.key }
-        assertTrue(keys.containsAll(listOf("risk", "unrestricted_shell", "shell_outward", "untrusted", "rule", "no_scope")))
+        assertTrue(keys.containsAll(listOf("risk", "unrestricted_shell", "untrusted", "rule", "no_scope")))
+        assertFalse("no duplicate shell alarm", keys.contains("shell_outward"))
         assertFalse(ApprovalExplanation.reasons(a).any { "/secret" in it.key.orEmpty() + it.arg.orEmpty() })
     }
 

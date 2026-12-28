@@ -77,6 +77,10 @@
 - `ShellUiReader.kt:211-212` 的 `--compressed` 把多 display 压为单行，导致设备侧 line-address sed 无法唯一选定 display（报 `multiple displays; refusing to use the dump`）；`22e04cb` 移除该参数并在 `AgentScreen.kt:159-181`、`ScreenTools.kt:650-653` 绑定 display 与点击前身份校验（`screen_changed`）。
 - Seen 1× (2026-12-28).
 
+**授权按钮的签发谓词、会话授权的消费谓词与风险分级必须同源；分级只进展示不进决策等于没有分级。**
+- `SessionStore.kt:1771` 曾仅按 `ApprovalEligibility.canDelegate` 显示「始终允许」并写 `allow-session` 审计，而 `PermissionGate.kt:58` 消费时另要求 `!outward && !needsExplicitCard`，造成外发/自动化写出现永无效的幽灵授权；`ScreenTargetPolicy.Level.DANGEROUS` 同样只进卡片展示、不进 `ApprovalPolicy.presetAutoAllows`，Full 档点击 send/delete 类节点 0 卡。收敛为 `ApprovalContext.canGrantSession` 单一谓词并让 `DANGEROUS` 进入 `presetOnce` 与授权门，由 `ApprovalContextTest` 锁定。
+- Seen 1× (2026-12-28).
+
 - **所有页面返回交由 `NavHost` 接管，`BackHandler` 仅允许用于白名单内的瞬态浮层** → `BackHandlerAllowlistTest`（`app/src/test/java/io/github/jackwener/dsh/nav/BackHandlerAllowlistTest.kt`）。
 - **已发布 Room 版本升级必提供原地 `Migration`，禁止静默清空用户会话** → `MigrationTest`（`app/src/test/java/io/github/jackwener/dsh/core/data/MigrationTest.kt`）+ `AGENTS.md` #3。
 - **所有已发语言必在 `locales_config.xml` 登记且与默认 `values/strings*.xml` 保持 key 与占位符完全一致，非中文语种禁残留中文**（`e6a4e9d`、`ae15320`）→ `LocalesConfigTest` + `StringsParityTest`（`app/src/test/java/io/github/jackwener/dsh/core/platform/`）。

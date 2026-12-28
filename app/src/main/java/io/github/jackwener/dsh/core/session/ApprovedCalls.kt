@@ -39,10 +39,9 @@ object ApprovedCalls {
     const val MAX = 40
     const val TTL_MS = 30L * 24 * 60 * 60 * 1000
 
-    /** Only non-outward, delegable, pre-verifiable calls with a double binding can be ratified. */
+    /** Only delegable calls with a double binding can be ratified; [ApprovalContext.canDelegate] owns the boundary. */
     fun eligible(ctx: ApprovalContext): Boolean =
-        ctx.canDelegate && !ctx.untrusted && !ctx.outward && !ctx.onceOnly && !ctx.unrestricted &&
-            ctx.risk != Risk.dangerous && !ApprovalPolicy.needsExplicitCard(ctx.tool) &&
+        ctx.canDelegate && !ctx.untrusted &&
             ctx.consent.dispatchedArgsDigest != null && ctx.localArgsDigest != null
 
     fun of(ctx: ApprovalContext, foreground: String?, appVersion: Int? = null,

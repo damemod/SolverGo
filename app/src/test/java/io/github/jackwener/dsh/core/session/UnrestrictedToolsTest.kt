@@ -26,10 +26,12 @@ class UnrestrictedToolsTest {
             policy.contains("!presetOnce && risk != Risk.dangerous &&") &&
                 policy.contains("(!outward || (unrestricted && unrestrictedOptIn))"))
         assertTrue("session grants must go through the delegation predicate",
-            src.contains("sessionGranted = sessionGrants.allows(sessionId, ctx.scope) != null") &&
+            src.contains("sessionGranted = ctx.canDelegate && sessionGrants.allows(sessionId, ctx.scope) != null") &&
                 File("src/main/java/io/github/jackwener/dsh/core/session/PermissionGate.kt").readText()
                     .contains("if (q.canDelegate && !q.outward && !ApprovalPolicy.needsExplicitCard(tool) && q.sessionGranted)"))
         assertTrue("AllowSession button must require the delegation predicate", src.contains("val canAlways = ctx.canDelegate"))
+        assertTrue("AllowSession must use the same predicate at decision time",
+            src.contains("ctx.canGrantSession(flowOf(sessionId).value.untrustedSinceUser)"))
         assertTrue("card must show unrestricted warning", src.contains("unrestricted = ctx.unrestricted,"))
         assertTrue("untrusted turns must block delegation", src.contains("untrusted = live.untrustedSinceUser,") &&
             eligibility.contains("if (risk == Risk.dangerous || untrusted || !semanticOk) return false"))

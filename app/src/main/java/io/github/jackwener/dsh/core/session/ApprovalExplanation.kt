@@ -51,7 +51,6 @@ object ApprovalExplanation {
             if (!a.finalitySink) add(Reason("no_finality"))
             if (!a.preflightVerifiable) add(Reason("unverifiable"))
         }
-        if (a.unrestricted && a.outward) add(Reason("shell_outward"))
         if (a.untrusted) add(Reason("untrusted", a.untrustedSources.sorted().take(4).joinToString(", ") { source ->
             val sum = a.untrustedSummaries[source]?.let { " ($it)" }.orEmpty()
             "$source$sum"

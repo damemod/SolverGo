@@ -594,7 +594,6 @@
     <string name="why_no_finality">自由命令不能作为会话授权终点，必须逐次确认</string>
     <string name="why_unrestricted">不受限工具可绕过屏幕隐私与受保护目录，仅逐次确认</string>
     <string name="why_untrusted">本轮接触过外部来源（%1$s，工具名集合，非本次调用引用追踪），参数可能受影响</string>
-    <string name="why_shell_outward">全能力开关只放宽该通道的内部检查；外发仍须逐次确认</string>
     <string name="why_source_local_structured">数据来源：本机结构化状态，不含外部指令</string>
     <string name="why_source_local_notes">数据来源：本机笔记，不含外部指令</string>
     <string name="why_source_external_media">数据来源：屏幕/图像内容，按外部内容处理</string>

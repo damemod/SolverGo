@@ -594,7 +594,6 @@
     <string name="why_no_finality">Free-form commands cannot back a session grant; per-call confirmation only</string>
     <string name="why_unrestricted">Unrestricted tool can bypass screen privacy and protected paths; per-call only</string>
     <string name="why_untrusted">External sources touched this turn (%1$s, tool names; not per-call reference tracking); arguments may be influenced</string>
-    <string name="why_shell_outward">The full-capability switch only relaxes internal checks on this channel; outward sends still require per-call confirmation</string>
     <string name="why_source_local_structured">Source: local structured state, no external instructions</string>
     <string name="why_source_local_notes">Source: local notes, no external instructions</string>
     <string name="why_source_external_media">Source: screen/image content, treated as external</string>

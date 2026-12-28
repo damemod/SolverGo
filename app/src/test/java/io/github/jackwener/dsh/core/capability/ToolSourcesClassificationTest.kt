@@ -34,7 +34,7 @@ class ToolSourcesClassificationTest {
         "adb_op", "adb_shell", "app_info", "app_list", "browser_back", "browser_click", "browser_open",
         "browser_read", "browser_screenshot", "browser_scroll", "browser_type", "calendar_read",
         "call_log_read", "clipboard_get", "contacts_search", "file_list", "file_read", "file_search",
-        "file_stat", "notification_list", "screen_capture", "screen_key", "screen_read", "screen_scroll",
+        "file_stat", "notification_digest", "notification_list", "screen_capture", "screen_key", "screen_read", "screen_scroll",
         "screen_set_wheel", "screen_swipe", "screen_tap", "screen_type", "screen_wait", "sms_read",
         "termux_run", "read_untrusted",
     )

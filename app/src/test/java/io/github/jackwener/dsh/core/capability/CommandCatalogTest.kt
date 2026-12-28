@@ -73,8 +73,14 @@ class CommandCatalogTest {
     @Test fun `optional dumpsys and logcat parameters are whitelisted`() {
         assertEquals(listOf("dumpsys", "window"), CommandCatalog.build("DUMPSYS_WINDOW", buildJsonObject {}))
         assertEquals(listOf("logcat", "-d"), CommandCatalog.build("LOGCAT_D", buildJsonObject {}))
-        assertEquals(listOf("dumpsys", "window", "-a"),
-            CommandCatalog.build("DUMPSYS_WINDOW", buildJsonObject { put("arg", "-a") }))
+        assertEquals(listOf("dumpsys", "window", "windows"),
+            CommandCatalog.build("DUMPSYS_WINDOW", buildJsonObject { put("arg", "windows") }))
+        assertThrows("read-only dumpsys must not accept option flags", InvalidArgsException::class.java) {
+            CommandCatalog.build("DUMPSYS", buildJsonObject { put("service", "batterystats"); put("arg", "--reset") })
+        }
+        assertThrows("read-only dumpsys must not accept option flags", InvalidArgsException::class.java) {
+            CommandCatalog.build("DUMPSYS_WINDOW", buildJsonObject { put("arg", "-a") })
+        }
         assertEquals(listOf("logcat", "-d", "-s", "ActivityManager:V"),
             CommandCatalog.build("LOGCAT_D", buildJsonObject { put("filter", "ActivityManager:V") }))
         assertThrows(InvalidArgsException::class.java) {

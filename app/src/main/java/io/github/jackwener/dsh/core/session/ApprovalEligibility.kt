@@ -74,7 +74,7 @@ object ApprovalEligibility {
         preflightVerifiable: Boolean,
     ): Boolean {
         if (risk == Risk.dangerous || untrusted || !semanticOk) return false
-        if (!finalitySink || unrestricted) return false
+        if (!finalitySink) return false
         if (isUnverifiable(preflightVerifiable, risk)) return false
         if (argsJson.isNullOrBlank()) return false
         // A structured adb_op is only delegable when the exact (op, args) pair is valid in the

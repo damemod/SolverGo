@@ -53,14 +53,14 @@ object ApprovalIntent {
      */
     fun notificationPreview(data: Data, tool: String, max: Int = 120): String {
         val detail = data.summary()?.takeIf { it.isNotBlank() }
-        val text = InvisibleText.strip(if (detail == null) tool else "$tool · $detail")
+        val text = InputRedactor.redact(InvisibleText.strip(if (detail == null) tool else "$tool · $detail"))
         return if (text.length <= max) text else text.take(max - 1).trimEnd() + "…"
     }
 
     /**
-     * Double binding: what the card displayed (semantic projection) and what the engine will execute
-     * (the canonical args digest from `approval/request`). Recorded in the approval ledger and kept
-     * with the one-shot binding, so a later audit can pair the two with the same callId.
+     * What the card displayed (semantic projection) and the canonical args digest paired by callId.
+     * Audit and exact-call experience metadata; execution-point tamper checks use
+     * [ApprovalGrants.verify] with the app-computed full-args digest.
      */
     data class ConsentBinding(
         val displayedIntentDigest: String,

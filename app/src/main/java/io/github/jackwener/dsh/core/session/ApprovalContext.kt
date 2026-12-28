@@ -40,7 +40,27 @@ data class ApprovalContext(
     /** App-computed digest of [args]; computed once per snapshot, independent of the engine-reported `argsDigest`. */
     val localArgsDigest: String? = ArgsDigest.of(args)
 
+    /**
+     * Single predicate for offering a persistent session grant, consuming it, and merging identical
+     * approvals: the card's option and the gate's consumption can never drift apart.
+     * [untrustedNow] lets the decision point re-check live untrusted content after a card was shown.
+     */
+    fun canGrantSession(untrustedNow: Boolean = untrusted): Boolean = delegableGrant(
+        tool, args, risk, finalitySink, unrestricted, untrustedNow, intent.confidence,
+        descriptor?.preflightVerifiable ?: false, outward, target,
+    )
+
     companion object {
+        /** Shared by [build] and [canGrantSession] so issuance and consumption cannot drift. */
+        private fun delegableGrant(
+            tool: String, args: String?, risk: Risk, finalitySink: Boolean, unrestricted: Boolean,
+            untrusted: Boolean, semanticOk: Boolean, preflightVerifiable: Boolean,
+            outward: Boolean, target: ScreenTargetPolicy.Assessment?,
+        ): Boolean = ApprovalEligibility.canDelegate(
+            tool, args, risk, finalitySink, unrestricted, untrusted, semanticOk, preflightVerifiable,
+        ) && !outward && !ApprovalPolicy.needsExplicitCard(tool) &&
+            target?.level != ScreenTargetPolicy.Level.DANGEROUS
+
         /**
          * Builds the snapshot with the exact predicates used by the existing approval branches.
          * [outward] and [scope] are computed by the caller because they need Android's external root.
@@ -66,16 +86,15 @@ data class ApprovalContext(
             val onceOnly = ApprovalEligibility.requiresOnce(tool, args)
             // Only an explicit descriptor flag tightens the preset fast path; engine built-ins keep
             // the existing preset semantics (their cards still say they cannot be pre-verified).
-            val unverifiable = ApprovalEligibility.isUnverifiable(descriptor?.preflightVerifiable ?: true, risk) &&
-                descriptor?.preflightVerifiable == false
-            // A node-resolved reversible navigation tap has a known target, so its consequence is
-            // pre-verifiable for the preset fast path. Dangerous and unknown targets keep once-only.
-            val navigable = target?.level == ScreenTargetPolicy.Level.NAVIGATION
-            val presetOnce = onceOnly || (unverifiable && !navigable && !(unrestricted && unrestrictedOptIn))
+            val unverifiable = descriptor?.preflightVerifiable == false
+            // A consequence-graded tap (send/delete/system chrome) is never preset-auto-allowed;
+            // autonomous full-capability shell keeps its explicit opt-in exception.
+            val presetOnce = onceOnly || target?.level == ScreenTargetPolicy.Level.DANGEROUS ||
+                (unverifiable && !(unrestricted && unrestrictedOptIn))
             val finalitySink = descriptor?.finalitySink == true && !unrestricted
-            val canDelegate = ApprovalEligibility.canDelegate(
+            val canDelegate = delegableGrant(
                 tool, args, risk, finalitySink, unrestricted, untrusted, intent.confidence,
-                descriptor?.preflightVerifiable ?: false,
+                descriptor?.preflightVerifiable ?: false, outward, target,
             )
             return ApprovalContext(
                 tool = tool, args = args, descriptor = descriptor, risk = risk, outward = outward,
