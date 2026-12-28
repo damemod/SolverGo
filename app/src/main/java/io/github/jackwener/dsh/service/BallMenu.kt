@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import io.github.jackwener.dsh.core.feedback.Feedback
 import kotlin.math.roundToInt
 
 /**
@@ -40,7 +41,7 @@ internal class BallMenu(context: Context, actions: List<Triple<Int, Int, () -> U
                 }
                 contentDescription = context.getString(label)
                 layoutParams = LayoutParams(rowSize, rowSize).apply { bottomMargin = if (index == actions.lastIndex) 0 else dp(2) }
-                setOnClickListener { dismiss(); action() }
+                setOnClickListener { Feedback.haptic(this); dismiss(); action() }
             })
         }
         isClickable = true

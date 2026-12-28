@@ -223,6 +223,7 @@ private fun SessionRow(
                     st == RowStatus.Approval -> Box(Modifier.size(6.dp).clip(CircleShape).background(c.warn))
                     st == RowStatus.Question -> Box(Modifier.size(6.dp).clip(CircleShape).background(c.business))
                     st == RowStatus.Running -> Spinner(12.dp, c.labelTertiary)
+                    st == RowStatus.Held -> DIcon(R.drawable.dsw_pause_outline, size = 12.dp, tint = c.labelTertiary)
                     s.unread -> Box(Modifier.size(6.dp).clip(CircleShape).background(c.business))
                     s.pinned -> DIcon(R.drawable.dsw_pin_outline, size = 12.dp, tint = c.labelCaption)
                 }

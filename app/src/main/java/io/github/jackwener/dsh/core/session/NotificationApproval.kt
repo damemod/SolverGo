@@ -15,6 +15,7 @@ import io.github.jackwener.dsh.core.model.Risk
  *   - `read` / `sensitive` / `write`（非外发、可逆或可改回）可以快捷批准：通知已给出完整语义摘要，
  *     不必为了点「允许」把整个应用拉到前台遮蔽当前屏幕；
  *   - `dangerous` 不行：不可逆（删除、发消息、改系统设置），必须看卡；
+ *   - `onceOnly` 不行：坐标点击、高影响 `adb` 操作由参数判定为逐条确认，通知上看不到控件或命令全文；
  *   - `outward`（数据离开本机）不行：与 risk 无关，只要外传就必须看卡；
  *   - 语义不可信、前提不可预验证或摘要被截断时不行：预览不足以支撑判断。
  *
@@ -30,6 +31,7 @@ object NotificationApproval {
      * @param preflightVerifiable 是否有只读接口核对前提（[ApprovalEligibility]）
      * @param intentConfident 语义投影是否可信
      * @param previewTruncated 通知摘要是否被截断（看不到完整目标时不能一键放行）
+     * @param onceOnly 这一调用按参数要求单条逐次确认（坐标点击、高影响 adb 操作）：必须看卡
      */
     fun allowsQuickAnswer(
         tool: String,
@@ -38,7 +40,8 @@ object NotificationApproval {
         preflightVerifiable: Boolean,
         intentConfident: Boolean,
         previewTruncated: Boolean,
-    ): Boolean = !tool.startsWith("screen_") && !outward && risk != Risk.dangerous &&
+        onceOnly: Boolean = false,
+    ): Boolean = !tool.startsWith("screen_") && !outward && !onceOnly && risk != Risk.dangerous &&
         preflightVerifiable && intentConfident && !previewTruncated
 
     /**

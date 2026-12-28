@@ -4,6 +4,7 @@ import android.app.Application
 import dagger.hilt.android.HiltAndroidApp
 import io.github.jackwener.dsh.core.capability.AgentScreen
 import io.github.jackwener.dsh.core.data.SettingsRepository
+import io.github.jackwener.dsh.core.feedback.Feedback
 import io.github.jackwener.dsh.core.platform.AppLanguage
 import io.github.jackwener.dsh.core.platform.DshUi
 import io.github.jackwener.dsh.core.platform.Notifications
@@ -14,6 +15,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -33,6 +35,7 @@ class DshApp : Application(), coil3.SingletonImageLoader.Factory {
         AppLanguage.applyToProcess(this)
         if (!isMainProcess()) return
         DshUi.install(this)
+        Feedback.install(this)
         Notifications.createChannels(this)
         importDebugKey()
         TriggerEvents.init(this)
@@ -41,6 +44,15 @@ class DshApp : Application(), coil3.SingletonImageLoader.Factory {
         // Startup work must never crash the process (a bad stored rule used to kill every app start).
         val guard = CoroutineExceptionHandler { _, e -> android.util.Log.e("DshApp", "startup task failed", e) }
         CoroutineScope(SupervisorJob() + Dispatchers.Default + guard).launch {
+            // Sound and haptic switches follow the stored settings for the whole process.
+            launch {
+                runCatching {
+                    settings.get().settings.collect { s ->
+                        Feedback.sound = s.soundFeedback
+                        Feedback.haptic = s.hapticFeedback
+                    }
+                }
+            }
             // Import :engine crash records (ApplicationExitInfo / tombstones) from earlier runs.
             runCatching { engine.get().collectExits() }
             runCatching { triggers.get().sync() }.onFailure { android.util.Log.e("DshApp", "automation sync failed", it) }

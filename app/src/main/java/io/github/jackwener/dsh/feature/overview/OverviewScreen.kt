@@ -457,7 +457,7 @@ internal fun dailyDigest(audit: List<AuditEntry>, dayStartMs: Long): Pair<Int, I
 
 internal fun auditGroup(result: String) = when {
     result.equals("allowed-once", true) || result.equals("allow", true) || result.equals("approved", true) || result.equals("once", true) -> "allow"
-    result.equals("allow-session", true) || result.equals("session", true) || result.equals("auto", true) || result.equals("whitelist", true) -> "session"
+    result.equals("allow-session", true) || result.equals("allow-intent", true) || result.equals("session", true) || result.equals("auto", true) || result.equals("whitelist", true) -> "session"
     result.equals("rejected", true) || result.equals("deny", true) || result.equals("denied", true) || result.equals("reject", true) -> "deny"
     else -> "other"
 }

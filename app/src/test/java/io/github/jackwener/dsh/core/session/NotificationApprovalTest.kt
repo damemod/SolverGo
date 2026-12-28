@@ -13,8 +13,8 @@ import org.junit.Test
  */
 class NotificationApprovalTest {
     private fun allows(risk: Risk, tool: String = "file_write", outward: Boolean = false, verifiable: Boolean = true,
-                       confident: Boolean = true, truncated: Boolean = false) =
-        NotificationApproval.allowsQuickAnswer(tool, risk, outward, verifiable, confident, truncated)
+                       confident: Boolean = true, truncated: Boolean = false, onceOnly: Boolean = false) =
+        NotificationApproval.allowsQuickAnswer(tool, risk, outward, verifiable, confident, truncated, onceOnly)
 
     @Test fun `read and sensitive can be answered from the notification`() {
         assertTrue(allows(Risk.read))
@@ -40,6 +40,13 @@ class NotificationApprovalTest {
         for (risk in Risk.entries) {
             assertFalse("$risk outward", allows(risk, outward = true))
         }
+    }
+
+    @Test fun `a call that asks per-call once always needs the card`() {
+        // High-impact adb operations and coordinate taps are judged once-only from their own
+        // arguments; the notification never shows the command or the node it would act on.
+        assertFalse(allows(Risk.write, tool = "adb_op", onceOnly = true))
+        assertFalse(allows(Risk.read, tool = "adb_op", onceOnly = true))
     }
 
     @Test fun `screen operations never get a notification quick answer`() {

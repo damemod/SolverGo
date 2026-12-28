@@ -13,16 +13,18 @@ import io.github.jackwener.dsh.core.model.Risk
  *
  *  1. an allow from the current preset wins;
  *  2. under ReadOnly a non-allowed call is rejected (never offered a card);
- *  3. a session scope grant applies only when the call is delegable and not an automation write;
- *  4. a user-ratified exact call (experience) applies only outside ReadOnly and when the caller
+ *  3. a task-scoped grant (the same card's "this kind, for this task") applies only when the call
+ *     is delegable and not an automation write;
+ *  4. a session scope grant applies only when the call is delegable and not an automation write;
+ *  5. a user-ratified exact call (experience) applies only outside ReadOnly and when the caller
  *     has already re-checked its exact-call predicate;
- *  5. otherwise the user sees a card.
+ *  6. otherwise the user sees a card.
  *
  * The unattended rule path is separate and stricter: a rule may only use non-dangerous tools and
  * may never mint new unattended authority.
  */
 object PermissionGate {
-    enum class Source { PRESET, SESSION_GRANT, APPROVED_CALL, TRUSTED_SCREEN_TARGET }
+    enum class Source { PRESET, SESSION_GRANT, INTENT_GRANT, APPROVED_CALL, TRUSTED_SCREEN_TARGET }
 
     data class Query(
         val preset: PermissionPreset,
@@ -35,6 +37,8 @@ object PermissionGate {
         val sessionGranted: Boolean,
         val approvedCallMatched: Boolean,
         val screenTargetTrusted: Boolean = false,
+        /** Task-scoped grant (see [IntentGrants]) covering this call's scope. */
+        val intentGranted: Boolean = false,
     )
 
     sealed interface Decision {
@@ -54,6 +58,9 @@ object PermissionGate {
         if (q.screenTargetTrusted && tool == "screen_tap" && !q.outward && !q.unrestricted &&
             q.risk != Risk.dangerous) {
             return Decision.Allow(Source.TRUSTED_SCREEN_TARGET)
+        }
+        if (q.canDelegate && !q.outward && !ApprovalPolicy.needsExplicitCard(tool) && q.intentGranted) {
+            return Decision.Allow(Source.INTENT_GRANT)
         }
         if (q.canDelegate && !q.outward && !ApprovalPolicy.needsExplicitCard(tool) && q.sessionGranted) {
             return Decision.Allow(Source.SESSION_GRANT)

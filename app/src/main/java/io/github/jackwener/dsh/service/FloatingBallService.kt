@@ -22,6 +22,7 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.HapticFeedbackConstants
 import android.view.RoundedCorner
 import android.view.View
 import android.view.ViewConfiguration
@@ -42,6 +43,7 @@ import io.github.jackwener.dsh.core.capability.LiveCall
 import io.github.jackwener.dsh.core.data.BallSize
 import io.github.jackwener.dsh.core.data.BallOpacity
 import io.github.jackwener.dsh.core.data.SettingsRepository
+import io.github.jackwener.dsh.core.feedback.Feedback
 import io.github.jackwener.dsh.core.platform.ActivityStarts
 import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.session.Block
@@ -209,6 +211,7 @@ class FloatingBallService : Service() {
                         BallGesture.Release.Voice -> openVoice()
                         BallGesture.Release.Cancelled -> Unit
                         BallGesture.Release.Tap -> {
+                            Feedback.haptic(v)
                             // A single tap waits out the double-tap window; a second tap inside it sends the screen.
                             if (e.eventTime - lastTap < doubleTapMs) { v.removeCallbacks(singleTap); lastTap = 0; sendScreen() }
                             else { lastTap = e.eventTime; v.postDelayed(singleTap, doubleTapMs) }
@@ -257,7 +260,7 @@ class FloatingBallService : Service() {
                 delay(step)
                 if (gesture.tick(SystemClock.uptimeMillis())) {
                     v.progress = 1f
-                    v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                    Feedback.haptic(v, HapticFeedbackConstants.LONG_PRESS)
                     scope.launch { capsuleSession?.let { store.stop(it) } ?: store.stop() }
                     break
                 }

@@ -73,7 +73,7 @@ data class ScopeKey(val tool: String, val resource: String = ANY) {
                     field(obj, "package")?.let { "pkg:$it" } ?: ANY
                 "browser_open" -> field(obj, "url")?.let { url ->
                     runCatching { java.net.URI(url).host }.getOrNull()?.takeIf { it.isNotBlank() }
-                }?.let { "host:$it" } ?: ANY
+                }?.let { "host:${it.lowercase()}" } ?: ANY
                 // Structured uid-2000 ops cover exactly one (op, args) pair: a session grant for a
                 // read op must never authorize a different op or different arguments.
                 "adb_op" -> {

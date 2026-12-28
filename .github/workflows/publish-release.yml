@@ -126,12 +126,16 @@ jobs:
           APK="$(ls dist/*.apk | head -1)"
           test -n "$APK" || { echo "::error::产物中没有 APK"; exit 1; }
           cat > dist/notes-zh.md <<'EOF'
-          - 降低审批摩擦且不放宽安全边界：只读调用不再因缺前置探针而逐次弹卡，通知快答绑定前台与 10 分钟时效、输入时不打断，审批通知正文脱敏，危险调用保持逐次确认
-          - 悬浮球与后台屏小窗重构：单击展开纯图标快捷菜单，双击截图改走 Shizuku/ADB/无障碍统一通道并过屏幕隐私检查；小窗抓手可放大/关闭、拖动脱离、双击贴回，状态胶囊不再重叠，可独立开关
+          - 审批与交互重构：一次授权按作用域生效，任务计划可整批预授权，先证后问减少重复弹卡；审批单元、通知快答与逐次确认共用同一判定链，危险调用仍逐次确认
+          - 交互反馈：新增提示音与触感（可独立关闭），设备静音或勿扰时自动静音，连续操作有节奏抑制；设置项可直接调整
+          - 界面与手势：抽屉、快捷面板与流式对话体验细化，长按发送用于暂停/继续，错误与审计展示更完整
+          - 技能来源标注：规则页显示规则来源的技能；新增产品方向文档说明取舍边界
           EOF
           cat > dist/notes-en.md <<'EOF'
-          - Lower approval friction without relaxing security: read-only calls no longer trigger per-call cards for lacking a preflight probe, notification quick answers bind to the foreground app and a 10-minute TTL, typing is not interrupted, dangerous calls still require confirmation
-          - Rework the floating ball and background screen window: single tap opens an icon-only action menu, double-tap capture now follows the unified Shizuku/ADB/accessibility channel with privacy checks; the mini window has a grip for expand/close, detachable drag, double-tap re-dock, no capsule overlap, and its own switch
+          - Approval and interaction rework: a single grant applies by scope, a task plan can pre-authorize a batch, and the ask-after-evidence flow cuts repeated cards; approval units, notification quick answers and per-call confirmation share one decision chain, dangerous calls still ask every time
+          - Feedback: new cue sounds and haptics (each independent), auto-mute under silent/do-not-disturb, paced suppression for repeated actions; both are adjustable in settings
+          - UI and gestures: expanded drawer, quick panel and streaming conversation details; hold-to-send pauses/resumes, richer error and audit display
+          - Skill provenance: rules show the skill they came from; new product-direction doc documents the trade-off boundaries
           EOF
           python3 tools/make-update-manifest.py "$APK" \
             --tag "$TAG" --expect-signer "$EXPECTED_SIGNER" \

@@ -1,5 +1,6 @@
 package io.github.jackwener.dsh.core.designsystem
 
+import android.view.HapticFeedbackConstants
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -86,6 +87,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
@@ -97,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.jackwener.dsh.R
+import io.github.jackwener.dsh.core.feedback.Feedback
 
 // A small component kit mirroring dsh ui-primitives (Button, Switch, StateDot, DisclosureRow,
 // TextShimmer, Pill, SegmentedControl, Menu, Modal, RiskConfirmation, settings cards).
@@ -117,8 +120,10 @@ fun DIcon(@DrawableRes res: Int, modifier: Modifier = Modifier, size: Dp = 16.dp
 @Composable
 fun Modifier.pressable(onClick: () -> Unit, shape: Shape = Radius.md, enabled: Boolean = true, onLongClick: (() -> Unit)? = null): Modifier {
     val src = remember { MutableInteractionSource() }
+    val view = LocalView.current
     return clip(shape).combinedClickable(src, ripple(color = Dsh.colors.labelPrimary), enabled = enabled, role = Role.Button,
-        onLongClick = onLongClick, onClick = onClick)
+        onLongClick = onLongClick?.let { { Feedback.haptic(view, HapticFeedbackConstants.LONG_PRESS); it() } },
+        onClick = { Feedback.haptic(view); onClick() })
 }
 
 /** Compact icon button (dsh R8 icon button): a 40 dp box; Compose extends the touch target to 48 dp. */
@@ -197,10 +202,11 @@ fun DButton(
 @Composable
 fun DSwitch(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
     val c = Dsh.colors
+    val view = LocalView.current
     val x by animateFloatAsState(if (checked) 1f else 0f, tween(120), label = "switch")
     Box(
         Modifier.size(48.dp, 40.dp).alpha(if (enabled) 1f else 0.5f)
-            .toggleable(checked, remember { MutableInteractionSource() }, null, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+            .toggleable(checked, remember { MutableInteractionSource() }, null, enabled = enabled, role = Role.Switch, onValueChange = { Feedback.haptic(view); onChange(it) }),
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(36.dp, 20.dp).clip(CircleShape).background(if (checked) c.info else c.labelDimmed)) {

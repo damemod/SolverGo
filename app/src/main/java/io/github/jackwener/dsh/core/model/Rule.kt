@@ -19,6 +19,12 @@ data class RuleSpec(
     val dailyLimit: Int = DEFAULT_DAILY_LIMIT,
     /** Per-rule observe mode: evaluate and record matches but execute no action. */
     val observe: Boolean = false,
+    /**
+     * Display-only provenance: the skill the conversation had loaded when this rule was written.
+     * Never read by a permission decision; the rule's own trigger, action and [allowedTools] stay
+     * everything that decides what it may do.
+     */
+    val sourceSkill: String? = null,
 ) {
     companion object {
         const val DEFAULT_COOLDOWN_SECONDS = 60

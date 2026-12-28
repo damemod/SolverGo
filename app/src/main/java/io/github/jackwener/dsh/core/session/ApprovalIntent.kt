@@ -46,15 +46,24 @@ object ApprovalIntent {
         fun summary(): String? = fields.joinToString(" · ") { it.value }.takeIf { it.isNotBlank() }
     }
 
+    /** One-line notification preview plus whether its semantics are complete (see [notificationPreview]). */
+    data class NotificationPreview(val text: String, val truncated: Boolean)
+
     /**
      * One-line preview for the private (lock-screen hides it) approval notification:
      * the tool plus the same sanitized semantic fields the card shows, bounded so it never becomes
      * a data dump. Falls back to the tool name when arguments have no semantic projection.
+     *
+     * [NotificationPreview.truncated] is the only signal callers should read to decide whether the
+     * preview still shows the complete intent: true when the semantic projection itself was cut
+     * ([Data.truncated]) or when the rendered line had to be shortened here. Inspecting the text
+     * for a trailing ellipsis is not a substitute — a field value can itself end with one.
      */
-    fun notificationPreview(data: Data, tool: String, max: Int = 120): String {
+    fun notificationPreview(data: Data, tool: String, max: Int = 120): NotificationPreview {
         val detail = data.summary()?.takeIf { it.isNotBlank() }
         val text = InputRedactor.redact(InvisibleText.strip(if (detail == null) tool else "$tool · $detail"))
-        return if (text.length <= max) text else text.take(max - 1).trimEnd() + "…"
+        return if (text.length <= max) NotificationPreview(text, data.truncated)
+        else NotificationPreview(text.take(max - 1).trimEnd() + "…", true)
     }
 
     /**
@@ -291,6 +300,17 @@ object ApprovalIntent {
             tool == "skill" -> add(FieldKey.TARGET, a.s("name") ?: a.s("skill"))
             tool == "ask_user_question" -> add(FieldKey.CONTENT, a.s("question"))
             tool == "calendar_add" || tool == "calendar_new_event" -> addAll(FieldKey.TEXT to a.s("title"), FieldKey.WHEN to (a.s("start") ?: a.s("time")))
+            tool == TaskPlan.UID -> {
+                // One line per predicate: what the plan asks to run without per-call cards.
+                val items = (a["items"] as? JsonArray).orEmpty()
+                limited(items, TaskPlan.MAX_ITEMS)
+                items.take(TaskPlan.MAX_ITEMS).forEach { e ->
+                    val o = e as? JsonObject
+                    val t = o?.s("tool")
+                    val r = o?.s("resource")
+                    if (t != null || r != null) add(FieldKey.TARGET, listOfNotNull(t, r).joinToString(" "))
+                }
+            }
             else -> {
                 // 非内置工具（插件/MCP）：逐项列出标量字段，而不是只取第一个；超出 8 项标为未展开。
                 val entries = a.entries

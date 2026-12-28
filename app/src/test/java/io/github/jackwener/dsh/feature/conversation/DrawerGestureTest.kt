@@ -4,7 +4,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Rail parking on slow retract, fast-flick collapse, and preview-band return. */
+/** Rail parking on a retract, fast-flick collapse, and preview-band return. */
 class DrawerGestureTest {
     private val m = DrawerMetrics.of(360.dp)
     private val r = m.rail.value
@@ -30,9 +30,18 @@ class DrawerGestureTest {
     }
 
     @Test fun `preview band returns to origin and tiny pull stays closed`() {
-        assertEquals(DrawerStop.Full, m.snap((r + 40).dp, 0f, DrawerStop.Full))
         assertEquals(DrawerStop.Rail, m.snap((r - 5).dp, 0f, DrawerStop.Rail))
         assertEquals(DrawerStop.Closed, m.snap((r * 0.4f).dp, 0f, DrawerStop.Closed))
         assertEquals(DrawerStop.Full, m.snap(f.dp, 0f, DrawerStop.Closed))
+    }
+
+    @Test fun `retracting full past half the overlay parks at the rail`() {
+        // Regression: Full used to hold until the drag passed rail + 24dp, so collapsing it took
+        // nearly the whole panel width.
+        val park = (r + f) / 2f
+        assertEquals(DrawerStop.Rail, m.snap((park - 1f).dp, 0f, DrawerStop.Full))
+        assertEquals(DrawerStop.Rail, m.snap((r + 40).dp, 0f, DrawerStop.Full))
+        assertEquals(DrawerStop.Full, m.snap((park + 1f).dp, 0f, DrawerStop.Full))
+        assertEquals(DrawerStop.Full, m.snap(f.dp, 0f, DrawerStop.Full))
     }
 }

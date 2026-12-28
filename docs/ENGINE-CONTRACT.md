@@ -190,7 +190,14 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   reason. For a route with no app provider entry the directory decides availability: listed = available, route listed
   without the model = gone (the conversation falls back), no answer / `models: []` = unknown, kept. Such a model is
   routed by `android/session/model` with no effort; it gets images unless its `inputModalities` omit `image`.
-- `session/prompt`, `session/resume`, `shutdown`. There is no per-session cancel: stopping a run stops the engine.
+- `session/prompt`, `session/resume`, `session/cancel`, `shutdown`.
+  **`session/cancel { sessionId }` → `{ accepted: true }`** is dsh 0.3's own per-session turn cancellation: the live
+  Agent of that session admits it and ends that turn only — the process keeps running and other sessions are
+  unaffected. The app sends it to stop/pause one conversation (`SessionStore.stop(sessionId)` = `stopTurn(...)`, `hold`),
+  then settles that session locally: pending cards rejected, `app/stopped` + StopSummary recorded, queue returned to the
+  composer (`settleTurn`). `shutdown` (whole-runtime) is still used for a full stop, a restart, or a host that has no
+  live channel yet while a turn was being started. A pending `session/status` of that turn may arrive before or after
+  the local settle; it must not auto-send the queued next message (`stoppingTurns`).
   `session/prompt` creates a session the process does not have open; one stored by an earlier engine process must be
   `session/resume`d first (the app does that once per generation for a conversation with logged engine events),
   else dsh refuses with `session "<id>" already exists`. The app answers that refusal (a session whose events never
@@ -211,9 +218,10 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   shows the message at once as pending and replaces it with the logged `user/message`; if the request fails it
   moves to the app-side queue (sent after the turn). `session/resume` drops input the dead process never claimed;
   the app hands undelivered steers back to the composer (stop, failure) or queues them (engine-loss continuation).
-  **立即发送 (`BusySend.StopThenSend`)** is app-side only: it stops the running turn locally (`SessionStore.stop`) and
+  **立即发送 (`BusySend.StopThenSend`)** is app-side only: it cancels the running turn (`session/cancel`, then the
+  local settle — see above) and
   sends a plain `session/prompt` (`followup`) starting a new turn; on SSH remote sessions, where there is no local
-  engine stop, the message is queued instead. **队列发送 (`BusySend.Queue`)** keeps the message in the app-side queue
+  engine channel yet, a turn still starting falls back to the whole-runtime stop. **队列发送 (`BusySend.Queue`)** keeps the message in the app-side queue
   until the running turn ends, then sends a `followup` prompt.
 - `android/session/permission { sessionId, preset: 'read-only' | 'workspace-write' | 'danger-full-access' | null }` → `{}`
   (plugin-guard, through patch 10). **The app sends it before each `session/prompt` and whenever the user changes the

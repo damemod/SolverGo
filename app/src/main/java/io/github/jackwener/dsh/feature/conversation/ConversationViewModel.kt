@@ -159,7 +159,13 @@ open class ConversationController(
         combine(sessionId, store.grantsRevision) { id, _ -> store.activeGrants(id) }
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** task-scoped grants of this conversation (本任务内授权); they die with the turn. */
+    val intentGrants: StateFlow<List<io.github.jackwener.dsh.core.session.IntentGrants.Grant>> =
+        combine(sessionId, store.grantsRevision) { id, _ -> store.activeIntentGrants(id) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     fun revokeGrant(scope: io.github.jackwener.dsh.core.session.ScopeKey) = store.revokeGrant(sessionId.value, scope)
+    fun revokeIntentGrant(id: String) = store.revokeIntentGrant(sessionId.value, id)
     fun revokeAllGrants() = store.revokeAllGrants(sessionId.value)
 
     val view = MutableStateFlow(SessionView.Chat)
@@ -226,6 +232,10 @@ open class ConversationController(
     fun consumeRestoredDraft() = store.consumeRestoredDraft(sessionId.value)
 
     fun stop() = viewModelScope.launch { store.stop(sessionId.value) }
+    /** 暂停/持有：结束当前回合但保留部分输出，进入 Held 态，等「继续」。 */
+    fun hold() = viewModelScope.launch { store.hold(sessionId.value) }
+    /** 继续被持有的会话（保留部分输出重开回合）。 */
+    fun resume() = viewModelScope.launch { store.resume(sessionId.value) }
     /** Ends the link to this conversation's computer (its runs stop); the next message connects again. */
     fun disconnectRemote() = viewModelScope.launch { remote.value?.let { store.stop(sessionId.value); remotes.reset(it.hostId) } }
     /**

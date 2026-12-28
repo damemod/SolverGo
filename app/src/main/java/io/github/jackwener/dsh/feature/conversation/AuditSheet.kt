@@ -42,7 +42,7 @@ internal enum class AuditFilter { All, Allowed, Rejected, Execution }
 /** Pure filter over the local ledger; kept out of the composable so it can be unit-tested. */
 internal fun filterAudit(audit: List<AuditEntry>, filter: AuditFilter): List<AuditEntry> = when (filter) {
     AuditFilter.All -> audit
-    AuditFilter.Allowed -> audit.filter { it.result == ApprovalAudit.RESULT_ALLOWED_ONCE || it.result == ApprovalAudit.RESULT_ALLOW_SESSION }
+    AuditFilter.Allowed -> audit.filter { it.result == ApprovalAudit.RESULT_ALLOWED_ONCE || it.result == ApprovalAudit.RESULT_ALLOW_SESSION || it.result == ApprovalAudit.RESULT_ALLOW_INTENT }
     AuditFilter.Rejected -> audit.filter { it.result == ApprovalAudit.RESULT_REJECTED }
     AuditFilter.Execution -> audit.filter { it.stage == ApprovalAudit.STAGE_EXECUTE }
 }
@@ -64,7 +64,7 @@ internal data class AuditQuery(
     fun matches(entry: AuditEntry): Boolean =
         when (result) {
             AuditFilter.All -> true
-            AuditFilter.Allowed -> entry.result == ApprovalAudit.RESULT_ALLOWED_ONCE || entry.result == ApprovalAudit.RESULT_ALLOW_SESSION
+            AuditFilter.Allowed -> entry.result == ApprovalAudit.RESULT_ALLOWED_ONCE || entry.result == ApprovalAudit.RESULT_ALLOW_SESSION || entry.result == ApprovalAudit.RESULT_ALLOW_INTENT
             AuditFilter.Rejected -> entry.result == ApprovalAudit.RESULT_REJECTED
             AuditFilter.Execution -> entry.stage == ApprovalAudit.STAGE_EXECUTE
         } &&

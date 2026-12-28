@@ -65,8 +65,11 @@ import io.github.jackwener.dsh.feature.conversation.addBitmap
 import io.github.jackwener.dsh.feature.conversation.addImages
 import io.github.jackwener.dsh.feature.conversation.draftFor
 import io.github.jackwener.dsh.feature.conversation.rememberComposerState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -89,6 +92,8 @@ class QuickActivity : ComponentActivity() {
     private var useContext by mutableStateOf(false)
     /** Bumped when a summon asks to start listening (not saved: a rotation does not listen again). */
     private var listenRequest by mutableIntStateOf(0)
+    /** The in-flight screen-context read; a later intent replaces the one before it. */
+    private var contextJob: Job? = null
 
     /** Android 10–12: the in-app language (AppLanguage); 13+ does it itself. */
     override fun attachBaseContext(newBase: android.content.Context) = super.attachBaseContext(io.github.jackwener.dsh.core.platform.AppLanguage.wrap(newBase))
@@ -100,7 +105,6 @@ class QuickActivity : ComponentActivity() {
         if (fresh) captureContext(intent)
         enableEdgeToEdge()
         if (fresh) {
-            useContext = ScreenContext.text != null
             val reopened = !isShareOrTask(intent) && (intent.hasExtra(EXTRA_SESSION) || reopenRecent())
             handleIntent(intent, freshPanel = true, reopened)
         } else useContext = ScreenContext.text != null && savedInstanceState.getBoolean(STATE_USE_CONTEXT, false)
@@ -129,7 +133,9 @@ class QuickActivity : ComponentActivity() {
                             Text(live.title.ifBlank { stringResource(R.string.app_name) }, Modifier.weight(1f), style = DshType.s14m, color = c.labelPrimary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             // A continued conversation is one tap from a fresh one (not while it runs: #39).
-                            if (!conv.isEmpty && !live.running) IconBtn(R.drawable.dsw_new_chat_outline, { vm.newSession() }, size = 40.dp, contentDescription = stringResource(R.string.new_session))
+                            if (!conv.isEmpty && !live.running && !live.held) IconBtn(R.drawable.dsw_new_chat_outline, { vm.newSession() }, size = 40.dp, contentDescription = stringResource(R.string.new_session))
+                            if (live.held) IconBtn(R.drawable.dsw_play_outline, { vm.resume() }, size = 40.dp, contentDescription = stringResource(R.string.continue_task))
+                            if (live.running) IconBtn(R.drawable.dsw_pause_outline, { vm.hold() }, size = 40.dp, contentDescription = stringResource(R.string.hold_turn))
                             if (live.running) IconBtn(R.drawable.dsw_stop_fill, { vm.stop() }, size = 40.dp, contentDescription = stringResource(R.string.ball_stop))
                             IconBtn(R.drawable.dsw_right_up_outline, { open(vm.id) }, size = 40.dp, contentDescription = stringResource(R.string.open_in_app))
                             IconBtn(R.drawable.dsw_close_outline, { finish() }, size = 40.dp, contentDescription = stringResource(R.string.close))
@@ -171,7 +177,6 @@ class QuickActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         captureContext(intent)
-        useContext = ScreenContext.text != null
         val reopened = if (!isShareOrTask(intent) && !intent.hasExtra(EXTRA_SESSION) && !vm.live.value.running && draftFor(vm.id, applicationContext).isEmpty) reopenRecent() else false
         handleIntent(intent, freshPanel = false, reopened = reopened || true)
     }
@@ -188,15 +193,34 @@ class QuickActivity : ComponentActivity() {
 
     private fun isShareOrTask(i: Intent) = i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE || i.action == ACTION_RUN_TASK
 
+    /**
+     * Reads what is on screen for the summon. The read itself can take seconds on a busy screen, so
+     * it runs off the main thread: awaiting it under runBlocking froze the panel (and ANR'd the app)
+     * the moment the floating menu opened a conversation.
+     */
     private fun captureContext(i: Intent) {
-        // A double tap on the floating ball captured the screen itself, before the ball was shown again.
-        if (i.getBooleanExtra(EXTRA_FROM_ASSIST, false)) {
-            // Default-assistant AssistStructure text: privacy (block list + redaction) applies before it
-            // can enter the composer or a conversation.
-            val s = settingsRepo.currentCached() ?: kotlinx.coroutines.runBlocking { settingsRepo.current() }
-            ScreenContext.applyPrivacy(s.screenBlocked, s.screenRedactionPatterns, s.screenRedactionByApp)
-        } else if (!i.getBooleanExtra(EXTRA_SCREEN, false) && i.action != ACTION_RUN_TASK) {
-            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) { quickCapture.captureText() }
+        contextJob?.cancel()
+        when {
+            i.getBooleanExtra(EXTRA_FROM_ASSIST, false) -> {
+                // Default-assistant AssistStructure text: privacy (block list + redaction) applies
+                // before it can enter the composer or a conversation.
+                useContext = false
+                contextJob = lifecycleScope.launch {
+                    val s = settingsRepo.currentCached() ?: withContext(Dispatchers.IO) { settingsRepo.current() }
+                    ScreenContext.applyPrivacy(s.screenBlocked, s.screenRedactionPatterns, s.screenRedactionByApp)
+                    useContext = ScreenContext.text != null
+                }
+            }
+            // A double tap on the floating ball captured the screen itself, before the ball was shown
+            // again: there is nothing to read.
+            i.getBooleanExtra(EXTRA_SCREEN, false) -> useContext = ScreenContext.text != null
+            i.action == ACTION_RUN_TASK -> useContext = false
+            else -> {
+                useContext = false
+                contextJob = lifecycleScope.launch {
+                    useContext = withContext(Dispatchers.IO) { quickCapture.captureText() } != null
+                }
+            }
         }
     }
 

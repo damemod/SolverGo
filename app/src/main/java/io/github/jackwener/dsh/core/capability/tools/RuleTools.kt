@@ -28,6 +28,8 @@ class RuleTools @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
     private val rules: RuleDao,
     private val hub: Provider<TriggerHub>,
+    /** Lazy: the session store reaches this tool set through the capability hub. */
+    private val sessions: dagger.Lazy<io.github.jackwener.dsh.core.session.SessionStore>,
 ) : ToolSet {
     private fun parse(el: kotlinx.serialization.json.JsonElement?): RuleSpec {
         el ?: throw InvalidArgsException("missing 'rule' (a RuleSpec object)")
@@ -40,6 +42,12 @@ class RuleTools @Inject constructor(
 
     private val zh get() = context.resources.configuration.locales[0].language == "zh"
     private val automationPage = CardAction.Open("dsh:automation")
+
+    /** The skill a rule was first written from; a spec replacement keeps it and a client cannot set it. */
+    private suspend fun storedSkill(id: Long): String? =
+        rules.get(id)?.let { e ->
+            runCatching { RpcJson.decodeFromString(RuleSpec.serializer(), e.specJson) }.getOrNull()?.sourceSkill
+        }
 
     private fun notes(spec: RuleSpec): String {
         val h = hub.get()
@@ -57,7 +65,8 @@ class RuleTools @Inject constructor(
         }) {
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
                 if (call.unattended) throw InvalidArgsException("Automations cannot create automations")
-                val spec = parse(args["rule"])
+                // Provenance comes from the conversation, never from the model-supplied spec.
+                val spec = parse(args["rule"]).copy(sourceSkill = sessions.get().recentSkill(call.sessionId))
                 val id = hub.get().create(spec)
                 return ToolResult.text("Automation #$id \"${spec.name}\" created and enabled. Allowed tools: ${spec.allowedTools}" + notes(spec),
                     Card.Event(spec.name, time = describeTrigger(spec.trigger, zh), actions = listOf(automationPage)))
@@ -68,8 +77,11 @@ class RuleTools @Inject constructor(
                 val all = rules.all()
                 val items = all.map { r ->
                     val spec = runCatching { RpcJson.decodeFromString(RuleSpec.serializer(), r.specJson) }.getOrNull()
-                    Card.Item(spec?.name ?: "#${r.id}", listOfNotNull(spec?.let { describeTrigger(it.trigger, zh) }, context.getString(if (r.enabled) R.string.on else R.string.off))
-                        .joinToString(" · "), automationPage)
+                    Card.Item(spec?.name ?: "#${r.id}", listOfNotNull(
+                        spec?.let { describeTrigger(it.trigger, zh) },
+                        context.getString(if (r.enabled) R.string.on else R.string.off),
+                        spec?.sourceSkill?.let { context.getString(R.string.rule_from_skill, it) },
+                    ).joinToString(" · "), automationPage)
                 }
                 return ToolResult.text(all.joinToString("\n") {
                     "#${it.id} ${if (it.enabled) "on" else "off"} last=${it.lastFiredAt?.let { t -> java.util.Date(t) } ?: "-"} ${it.specJson}"
@@ -82,7 +94,7 @@ class RuleTools @Inject constructor(
             override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
                 if (call.unattended) throw InvalidArgsException("Automations cannot change automations")
                 val id = args.long("id") ?: throw InvalidArgsException("missing 'id'")
-                val spec = args["rule"]?.let(::parse)
+                val spec = args["rule"]?.let(::parse)?.copy(sourceSkill = storedSkill(id))
                 val saved = hub.get().update(id, spec, args.bool("enabled")) ?: throw InvalidArgsException("No automation #$id")
                 return ToolResult.text("Updated #$id" + (if (spec != null) ". Allowed tools: ${saved.allowedTools}" + notes(saved) else ""))
             }

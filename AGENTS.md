@@ -14,4 +14,4 @@ Engineering principles for **DSH-Android** (`jackwener/DSH-Android`). **时间�
 10. **以点带面，同类问题系统梳理并彻底解决** — 修问题绝不只修被点名的那一处局部；主动抽象背后的同类模式或共性根因，系统梳理全仓兄弟路径（如 Composer 与共享 `DInput`、本机与远程模式、App 与 Engine 两侧、全部已发语种 `res/values*`）并一次性收敛彻底，范围锚定「同类问题」不顺手大改无关模块。
 11. **社区 PR 防护与署名** — 审理外部 PR 前必读 `docs/CONTRIBUTORS.md`：未人工放行前绝不执行含高危改动的 PR 代码；合并、改写或复用社区补丁/fixture/根因时必在提交末尾附 `Co-authored-by` trailer。
 
-架构见 `docs/ARCHITECTURE.md`；引擎、插件与原生构建契约见 `docs/ENGINE-CONTRACT.md`、`docs/PLUGINS-CONTRACT.md`、`js/README.md`、`native/README.md`、`js/patches/UPSTREAM.md`；界面与交互规范见 `docs/design-tokens.md`、`docs/RESULT-CARDS.md`、`docs/AGENT-SCREEN-V2.md`；发布流程见 `docs/RELEASE.md`；社区 PR 规范见 `docs/CONTRIBUTORS.md`；经验教训见 `LESSONS.md`（改码前必读，共性踩坑同次写入，满 3 次晋升守卫或 `AGENTS.md`）。
+产品方向见 `docs/PRODUCT-DIRECTIONS.md`（定位、便利/安全/隐私取舍与创新边界的总纲，新增或重构产品能力前先对齐它）；架构见 `docs/ARCHITECTURE.md`；引擎、插件与原生构建契约见 `docs/ENGINE-CONTRACT.md`、`docs/PLUGINS-CONTRACT.md`、`js/README.md`、`native/README.md`、`js/patches/UPSTREAM.md`；界面与交互规范见 `docs/design-tokens.md`、`docs/RESULT-CARDS.md`、`docs/AGENT-SCREEN-V2.md`；发布流程见 `docs/RELEASE.md`；社区 PR 规范见 `docs/CONTRIBUTORS.md`；经验教训见 `LESSONS.md`（改码前必读，共性踩坑同次写入，满 3 次晋升守卫或 `AGENTS.md`）。

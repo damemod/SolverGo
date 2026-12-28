@@ -483,7 +483,7 @@ private fun UserMessage(u: UserMsg, compact: Boolean, actions: TurnActions?) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val longPress = actions?.let { { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true } }
+    val longPress = actions?.let { { if (io.github.jackwener.dsh.core.feedback.Feedback.haptic) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true } }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
     val maxW = maxWidth * 0.82f
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
@@ -506,7 +506,7 @@ private fun UserMessage(u: UserMsg, compact: Boolean, actions: TurnActions?) {
                         stamp = if (compact) null else Fmt.stamp(context, u.time))
                     if (actions != null) DIcon(R.drawable.dsw_ellipsis_outline, size = 16.dp,
                         tint = c.labelTertiary, modifier = Modifier.clip(Radius.sm)
-                            .pressable({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true }, Radius.sm)
+                            .pressable({ menu = true }, Radius.sm)
                             .padding(4.dp))
                 }
             }

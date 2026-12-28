@@ -64,19 +64,22 @@ class ApprovalIntentTest {
 
     @Test fun `notification preview stays one sanitized bounded line`() {
         val sms = ApprovalIntent.project("sms_send", """{"to":"+8613800000000","body":"hello"}""")
-        assertEquals("sms_send · +8613800000000 · hello", ApprovalIntent.notificationPreview(sms, "sms_send"))
-        assertFalse(ApprovalIntent.notificationPreview(sms, "sms_send").contains('\n'))
+        assertEquals("sms_send · +8613800000000 · hello", ApprovalIntent.notificationPreview(sms, "sms_send").text)
+        assertFalse(ApprovalIntent.notificationPreview(sms, "sms_send").text.contains('\n'))
+        assertFalse("a complete projection keeps the quick-answer preview usable", ApprovalIntent.notificationPreview(sms, "sms_send").truncated)
         val long = ApprovalIntent.project("file_write", """{"path":"/a","content":"${"x".repeat(300)}"}""")
         val preview = ApprovalIntent.notificationPreview(long, "file_write", max = 40)
-        assertTrue(preview.length <= 40)
-        assertTrue(preview.endsWith("…"))
+        assertTrue(preview.text.length <= 40)
+        assertTrue(preview.truncated)
         val unparsed = ApprovalIntent.project("x", "{broken")
-        assertEquals("x", ApprovalIntent.notificationPreview(unparsed, "x"))
+        assertEquals("x", ApprovalIntent.notificationPreview(unparsed, "x").text)
+        val cut = ApprovalIntent.project("adb_op", """{"op":"dumpsys","what":"x"}""").copy(truncated = true)
+        assertTrue("a cut projection stays marked even when the rendered line fits", ApprovalIntent.notificationPreview(cut, "adb_op").truncated)
     }
 
     @Test fun `notification preview redacts credentials before display`() {
         val projected = ApprovalIntent.project("file_write", """{"path":"/a","content":"api_key=sk-abcdefgh1234"}""")
-        val preview = ApprovalIntent.notificationPreview(projected, "file_write")
+        val preview = ApprovalIntent.notificationPreview(projected, "file_write").text
         assertFalse("credential must never enter the approval notification", preview.contains("sk-abcdefgh1234"))
         assertTrue(preview.contains(InputRedactor.MASK))
     }

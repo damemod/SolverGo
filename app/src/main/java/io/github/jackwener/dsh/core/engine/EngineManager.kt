@@ -511,7 +511,7 @@ class EngineManager @Inject constructor(
 
     override fun cancelIdleShutdown() { idleJob?.cancel() }
 
-    /** Hard stop: the SDK has no cancel method, so stopping a turn means stopping the process. */
+    /** Hard stop of the whole runtime (one session's turn is cancelled with [SdkEngine.cancelTurn], not here). */
     override suspend fun stop() { mutex.withLock { shutdownLocked() }; keepAlive() }
 
     /** Asks Node to exit and waits for the `:engine` process to die so the next start gets a fresh one. */

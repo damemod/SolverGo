@@ -103,6 +103,7 @@ internal fun auditChains(entries: List<AuditEntry>): List<AuditChain> {
 internal fun resultLabel(result: String): String = when (result) {
     ApprovalAudit.RESULT_ALLOWED_ONCE -> stringResource(R.string.audit_result_allowed_once)
     ApprovalAudit.RESULT_ALLOW_SESSION -> stringResource(R.string.audit_result_allow_session)
+    ApprovalAudit.RESULT_ALLOW_INTENT -> stringResource(R.string.audit_result_allow_intent)
     ApprovalAudit.RESULT_REJECTED -> stringResource(R.string.audit_result_rejected)
     else -> result
 }
@@ -112,6 +113,7 @@ internal fun scopeLabel(scope: String): String = when (scope) {
     ApprovalAudit.SCOPE_UNATTENDED -> stringResource(R.string.audit_scope_unattended)
     ApprovalAudit.SCOPE_PRESET -> stringResource(R.string.audit_scope_preset)
     ApprovalAudit.SCOPE_SESSION_GRANT -> stringResource(R.string.audit_scope_session_grant)
+    ApprovalAudit.SCOPE_INTENT_GRANT -> stringResource(R.string.audit_scope_intent_grant)
     ApprovalAudit.SCOPE_APPROVED_CALL -> stringResource(R.string.audit_scope_approved_call)
     ApprovalAudit.SCOPE_CARD -> stringResource(R.string.audit_scope_card)
     ApprovalAudit.SCOPE_EXECUTION -> stringResource(R.string.audit_scope_execution)
@@ -261,7 +263,7 @@ private fun AuditStep(entry: AuditEntry, showDate: Boolean) {
     val execute = entry.stage == ApprovalAudit.STAGE_EXECUTE
     val tone = when (entry.result) {
         ApprovalAudit.RESULT_REJECTED, ApprovalAudit.EXEC_ERROR, ApprovalAudit.EXEC_DENIED -> Tone.Error
-        ApprovalAudit.RESULT_ALLOWED_ONCE, ApprovalAudit.RESULT_ALLOW_SESSION, ApprovalAudit.EXEC_OK -> Tone.Success
+        ApprovalAudit.RESULT_ALLOWED_ONCE, ApprovalAudit.RESULT_ALLOW_SESSION, ApprovalAudit.RESULT_ALLOW_INTENT, ApprovalAudit.EXEC_OK -> Tone.Success
         else -> Tone.Neutral
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

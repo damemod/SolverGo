@@ -18,7 +18,18 @@ import io.github.jackwener.dsh.core.model.Risk
 object ApprovalPolicy {
     val AUTOMATION_WRITE_TOOLS = setOf("rule_create", "rule_update", "rule_delete")
 
-    fun needsExplicitCard(tool: String): Boolean = tool in AUTOMATION_WRITE_TOOLS
+    /** Tools that always need their own card: automation-authority writes and plan approval itself. */
+    fun needsExplicitCard(tool: String): Boolean = tool in AUTOMATION_WRITE_TOOLS || tool == TaskPlan.UID
+
+    /**
+     * Tool-level guard shared by every task-scoped/session-scoped grant and by a plan predicate:
+     * never for a dangerous, unverifiable, free-form shell, outward-by-name or explicit-card tool.
+     * One predicate so a card's rungs and a plan's items cannot drift apart.
+     */
+    fun grantableTool(tool: String, risk: Risk, finalitySink: Boolean, preflightVerifiable: Boolean): Boolean =
+        risk != Risk.dangerous && finalitySink && preflightVerifiable &&
+            tool !in ApprovalEligibility.UNRESTRICTED_TOOLS && !needsExplicitCard(tool) &&
+            !OutwardClassification.alwaysOutward(tool)
 
     fun presetAutoAllows(
         tool: String,

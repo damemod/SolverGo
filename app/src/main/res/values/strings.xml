@@ -136,8 +136,8 @@
     <string name="preset_ask">操作需确认</string>
     <string name="preset_full">完全权限</string>
     <string name="preset_read_only_desc">只读取信息，拒绝所有改动手机的操作</string>
-    <string name="preset_ask_desc">改动手机前逐次请你审批</string>
-    <string name="preset_full_desc">全部自动批准，只有给别人发消息前会确认（默认）</string>
+    <string name="preset_ask_desc">改动手机前逐次请你审批（默认）</string>
+    <string name="preset_full_desc">全部自动批准，只有给别人发消息前会确认</string>
     <string name="full_confirm_title">确认启用完全权限？</string>
     <string name="full_confirm_body">启用完全权限后，智能体将减少确认步骤，直接点按、修改设置和文件；删除文件、发送短信等危险操作仍会请你确认。仅建议在你信任当前任务时使用。</string>
     <string name="full_confirm_check">我已了解风险，并愿意继续</string>
@@ -366,6 +366,7 @@
     <string name="tool_web_search">网页搜索</string>
     <string name="tool_web_fetch">网页获取</string>
     <string name="tool_todo">更新任务清单</string>
+    <string name="tool_task_plan">任务计划授权</string>
     <string name="tool_ask">提问</string>
     <string name="tool_screen_read">读取屏幕</string>
     <string name="tool_screen_capture">截屏</string>
@@ -464,6 +465,9 @@
     <string name="reject_reason_wrong">参数不对</string>
     <string name="allow_once">允许一次</string>
     <string name="always_allow">始终允许</string>
+    <string name="approval_allow_intent">本任务内允许同类</string>
+    <string name="approval_intent_note">本任务内允许同类：%1$s 对 %2$s，本轮任务结束后失效。</string>
+    <string name="approval_plan_note">批准后，上面列出的每一项在本任务内不再逐次询问；任务结束即失效，未列出的调用仍然逐次询问。</string>
     <string name="perm_card_strip">需要系统权限</string>
     <string name="perm_card_body">“%1$s”需要这项权限才能继续。授权后回到这里点“继续”。</string>
     <string name="perm_card_manual">请在对应 App 中完成授权后点“继续”。</string>
@@ -539,6 +543,7 @@
     <string name="rule_agent_run">智能体执行</string>
     <string name="rule_last_fired">上次触发 · %1$s</string>
     <string name="rule_never_fired">尚未触发</string>
+    <string name="rule_from_skill">来自技能 · %1$s</string>
     <string name="rule_when">触发条件</string>
     <string name="rule_then">执行内容</string>
     <string name="rule_trigger">触发</string>
@@ -682,6 +687,7 @@
     <string name="perm_used_hour">%1$d 小时前</string>
     <string name="perm_used_day">%1$d 天前</string>
     <string name="ball_stop">停止并持有当前任务</string>
+    <string name="hold_turn">暂停</string>
     <string name="settings_search">搜索设置</string>
     <string name="settings_search_empty">没有匹配的设置项</string>
     <string name="open_session">打开会话</string>
@@ -1498,10 +1504,12 @@
     <string name="audit_gap_duplicate_executions">重复执行</string>
     <string name="audit_result_allowed_once">允许一次</string>
     <string name="audit_result_allow_session">始终允许</string>
+    <string name="audit_result_allow_intent">本任务内允许同类</string>
     <string name="audit_result_rejected">已拒绝</string>
     <string name="audit_scope_unattended">无人值守规则</string>
     <string name="audit_scope_preset">权限模式</string>
     <string name="audit_scope_session_grant">会话授权</string>
+    <string name="audit_scope_intent_grant">本任务内授权</string>
     <string name="audit_scope_card">弹卡批准</string>
     <string name="audit_preset">模式 %1$s</string>
     <string name="audit_risk">风险 %1$s</string>
@@ -1610,6 +1618,8 @@
     <string name="grants_revoke_all">全部撤销</string>
     <string name="grants_until">到期 %1$s</string>
     <string name="grants_scope_any">该工具的全部资源</string>
+    <string name="grants_intent_title">本任务内授权</string>
+    <string name="grants_intent_note">本轮任务结束后自动失效，可随时撤销。</string>
     <string name="auto_translate_thinking">自动翻译思考</string>
     <string name="translation_translate_partial">翻译当前内容</string>
     <string name="translation_partial">运行中仅翻译当前已生成内容，结束后可重新翻译全文</string>
@@ -1711,4 +1721,8 @@
     <string name="memory_keep_existing">保留现有</string>
     <string name="memory_replace_new">替换为新值</string>
     <string name="card_clipboard_redacted">已脱敏凭据</string>
+    <string name="feedback_sound">声音反馈</string>
+    <string name="feedback_sound_desc">发送、回合开始、步骤、结果与报错时轻声提示；跟随媒体音量，静音、勿扰或后台时不响</string>
+    <string name="feedback_haptic">触感反馈</string>
+    <string name="feedback_haptic_desc">按键与关键事件时轻震动</string>
 </resources>

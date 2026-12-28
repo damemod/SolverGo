@@ -54,6 +54,9 @@ class DrawerMetricsTest {
         assertEquals(DrawerStop.Rail, m.snap(64.dp, from = DrawerStop.Closed))
         assertEquals(DrawerStop.Full, m.snap(89.dp, from = DrawerStop.Closed))
         assertEquals(DrawerStop.Full, m.snap(272.dp, from = DrawerStop.Full))
+        // Retracting Full parks at the rail once half the overlay range is gone: park = (64 + 272) / 2.
+        assertEquals(DrawerStop.Rail, m.snap(167.dp, from = DrawerStop.Full))
+        assertEquals(DrawerStop.Full, m.snap(168.dp, from = DrawerStop.Full))
         assertEquals(DrawerStop.Rail, m.snap(80.dp, from = DrawerStop.Full))
         assertEquals(DrawerStop.Closed, m.snap(30.dp, from = DrawerStop.Full))
     }

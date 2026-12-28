@@ -194,6 +194,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     val lineage by vm.lineage.collectAsStateWithLifecycle()
     val jump by vm.jump.collectAsStateWithLifecycle()
     val grants by vm.grants.collectAsStateWithLifecycle()
+    val intentGrants by vm.intentGrants.collectAsStateWithLifecycle()
     val approvedCalls by vm.approvedCalls.collectAsStateWithLifecycle()
     var securityOpen by remember { mutableStateOf(false) }
     var auditOpen by remember { mutableStateOf(false) }
@@ -260,7 +261,8 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
             approvedCalls = approvedCalls, onRevokeApproved = vm::revokeApprovedCall,
             experienceEnabled = vm.settings.value.experienceEnabled, onExperienceEnabled = vm::setExperienceEnabled,
             screenTrusted = vm.trustedScreenTargets(live.sessionId),
-            onRevokeScreenTarget = { vm.revokeScreenTarget(live.sessionId, it) })
+            onRevokeScreenTarget = { vm.revokeScreenTarget(live.sessionId, it) },
+            intentGrants = intentGrants, onRevokeIntent = vm::revokeIntentGrant)
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(R.drawable.dsw_panel_left_outline, onMenu, size = 40.dp, iconSize = 18.dp, tint = c.labelPrimary, capsule = true,
                 contentDescription = stringResource(R.string.open_sidebar))
@@ -274,13 +276,13 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                 IconBtn(R.drawable.dsw_shield_outline,
                     { securityOpen = true }, size = 40.dp, iconSize = 18.dp,
                     capsule = true,
-                    tint = if (grants.isNotEmpty() || conv.audit.isNotEmpty()) c.business else c.labelSecondary,
+                    tint = if (grants.isNotEmpty() || intentGrants.isNotEmpty() || conv.audit.isNotEmpty()) c.business else c.labelSecondary,
                     contentDescription = stringResource(R.string.security_menu_title))
                 DMenu(securityOpen, { securityOpen = false }) {
                     if (conv.audit.isNotEmpty()) MenuItem(stringResource(R.string.audit_cmd), { securityOpen = false; auditOpen = true },
                         R.drawable.dsw_checklist_outline, stringResource(R.string.audit_cmd_desc, conv.audit.size))
                     MenuItem(stringResource(R.string.grants_cmd), { securityOpen = false; grantsOpen = true },
-                        R.drawable.dsw_perm_auto_review, stringResource(R.string.grants_cmd_desc, grants.size))
+                        R.drawable.dsw_perm_auto_review, stringResource(R.string.grants_cmd_desc, grants.size + intentGrants.size))
                     MenuDivider()
                     MenuItem(stringResource(R.string.set_privacy), { securityOpen = false; onSettings("Privacy") },
                         R.drawable.dsw_shield_outline, stringResource(R.string.set_privacy))
@@ -594,6 +596,7 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             effort = model.effort, onModel = vm::setModel, onEffort = vm::setEffort, contextTokens = conv.contextTokens,
             onSend = { voice.cancel(); send(settings.busySend) },
             onStop = { vm.stop() },
+            held = live.held, onHold = { vm.hold() }, onResume = { vm.resume() },
             busySend = settings.busySend,
             onSendWith = { voice.cancel(); send(it) },
             onFocusChange = { focused ->

@@ -136,8 +136,8 @@
     <string name="preset_ask">Ask to act</string>
     <string name="preset_full">Full access</string>
     <string name="preset_read_only_desc">Reads only; every action that changes the phone is refused</string>
-    <string name="preset_ask_desc">Asks before each action that changes the phone</string>
-    <string name="preset_full_desc">Approves everything; asks only before messaging other people (default)</string>
+    <string name="preset_ask_desc">Asks before each action that changes the phone (default)</string>
+    <string name="preset_full_desc">Approves everything; asks only before messaging other people</string>
     <string name="full_confirm_title">Enable full access?</string>
     <string name="full_confirm_body">With full access the agent skips most confirmations and taps, changes settings and files directly; dangerous actions such as deleting files or sending SMS still ask. Only use it when you trust the current task.</string>
     <string name="full_confirm_check">I understand the risk and want to continue</string>
@@ -366,6 +366,7 @@
     <string name="tool_web_search">Search</string>
     <string name="tool_web_fetch">Fetch</string>
     <string name="tool_todo">Update to-do list</string>
+    <string name="tool_task_plan">Task plan approval</string>
     <string name="tool_ask">Ask question</string>
     <string name="tool_screen_read">Read screen</string>
     <string name="tool_screen_capture">Screenshot</string>
@@ -464,6 +465,9 @@
     <string name="reject_reason_wrong">Wrong args</string>
     <string name="allow_once">Allow once</string>
     <string name="always_allow">Always allow</string>
+    <string name="approval_allow_intent">Allow this kind for the task</string>
+    <string name="approval_intent_note">For this task only: %1$s on %2$s — ends when this turn ends.</string>
+    <string name="approval_plan_note">If approved, every item listed above runs without a per-call card for the rest of this task; the grant ends with the task, and anything not listed still asks per call.</string>
     <string name="perm_card_strip">System permission needed</string>
     <string name="perm_card_body">“%1$s” needs this permission to continue. Grant it, then come back and tap Continue.</string>
     <string name="perm_card_manual">Finish authorizing it in that app, then tap Continue.</string>
@@ -539,6 +543,7 @@
     <string name="rule_agent_run">Agent run</string>
     <string name="rule_last_fired">Last triggered · %1$s</string>
     <string name="rule_never_fired">Never triggered</string>
+    <string name="rule_from_skill">From skill · %1$s</string>
     <string name="rule_when">When</string>
     <string name="rule_then">Then</string>
     <string name="rule_trigger">Trigger</string>
@@ -682,6 +687,7 @@
     <string name="perm_used_hour">%1$d h ago</string>
     <string name="perm_used_day">%1$d d ago</string>
     <string name="ball_stop">Stop and hold the current task</string>
+    <string name="hold_turn">Pause</string>
     <string name="settings_search">Search settings</string>
     <string name="settings_search_empty">No matching settings</string>
     <string name="open_session">Open session</string>
@@ -1497,10 +1503,12 @@
     <string name="audit_gap_duplicate_executions">duplicate execution</string>
     <string name="audit_result_allowed_once">Allowed once</string>
     <string name="audit_result_allow_session">Always allowed</string>
+    <string name="audit_result_allow_intent">Kind allowed for task</string>
     <string name="audit_result_rejected">Rejected</string>
     <string name="audit_scope_unattended">Unattended rule</string>
     <string name="audit_scope_preset">Preset</string>
     <string name="audit_scope_session_grant">Session grant</string>
+    <string name="audit_scope_intent_grant">Task grant</string>
     <string name="audit_scope_card">Card approval</string>
     <string name="audit_preset">mode %1$s</string>
     <string name="audit_risk">risk %1$s</string>
@@ -1609,6 +1617,8 @@
     <string name="grants_revoke_all">Revoke all</string>
     <string name="grants_until">until %1$s</string>
     <string name="grants_scope_any">all resources of this tool</string>
+    <string name="grants_intent_title">Task-scoped grants</string>
+    <string name="grants_intent_note">Ends with the current turn; revoke it any time.</string>
     <string name="auto_translate_thinking">Auto-translate thinking</string>
     <string name="translation_translate_partial">Translate so far</string>
     <string name="translation_partial">Still running: only the text generated so far is translated; translate again after it settles</string>
@@ -1710,4 +1720,8 @@
     <string name="memory_keep_existing">Keep existing</string>
     <string name="memory_replace_new">Replace with new value</string>
     <string name="card_clipboard_redacted">Credentials redacted</string>
+    <string name="feedback_sound">Sound feedback</string>
+    <string name="feedback_sound_desc">Quiet cues for sending, turn start, steps, results and errors; follows the media volume and stays silent on vibrate, Do Not Disturb or in the background</string>
+    <string name="feedback_haptic">Haptic feedback</string>
+    <string name="feedback_haptic_desc">Light vibration on a press and on key events</string>
 </resources>

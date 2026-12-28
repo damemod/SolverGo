@@ -1,5 +1,8 @@
 package io.github.jackwener.dsh.core.engine
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
 /**
  * A dsh SDK runtime the app drives with the same JSON-RPC client ([JsonRpcPeer], ENGINE-CONTRACT §2): the
  * embedded engine ([EngineManager]) or a computer's dsh over SSH (core/remote/RemoteEngine, #51). Every
@@ -22,6 +25,15 @@ interface SdkEngine {
     fun cancelIdleShutdown()
     /** Nothing of this runtime runs any more: stop it after its idle time. */
     fun scheduleIdleShutdown()
-    /** Hard stop (the SDK has no per-session cancel): ends every run of this runtime. */
+    /**
+     * Cancels the running turn of one session (`session/cancel`, upstream since dsh 0.3): the engine
+     * admits the cancellation to that session's live agent and keeps the runtime and its other
+     * sessions running. False when the runtime has no live channel (it is stopped or still coming up).
+     */
+    suspend fun cancelTurn(sessionId: String): Boolean {
+        val peer = sdkIfReady() ?: return false
+        return runCatching { peer.request("session/cancel", buildJsonObject { put("sessionId", sessionId) }) }.isSuccess
+    }
+    /** Hard stop: ends every run of this runtime (a whole-engine restart / teardown). */
     suspend fun stop()
 }

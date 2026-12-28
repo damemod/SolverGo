@@ -33,10 +33,11 @@ object ApprovalReconciler {
 
     private const val ALLOWED_ONCE = ApprovalAudit.RESULT_ALLOWED_ONCE
     private const val ALLOW_SESSION = ApprovalAudit.RESULT_ALLOW_SESSION
+    private const val ALLOW_INTENT = ApprovalAudit.RESULT_ALLOW_INTENT
     private const val REJECTED = ApprovalAudit.RESULT_REJECTED
 
     private fun AuditEntry.isExecution() = stage == ApprovalAudit.STAGE_EXECUTE
-    private fun AuditEntry.isAllowed() = !isExecution() && (result == ALLOWED_ONCE || result == ALLOW_SESSION)
+    private fun AuditEntry.isAllowed() = !isExecution() && (result == ALLOWED_ONCE || result == ALLOW_SESSION || result == ALLOW_INTENT)
     private fun AuditEntry.isRejected() = !isExecution() && result == REJECTED
 
     fun reconcile(entries: List<AuditEntry>): List<Gap> {

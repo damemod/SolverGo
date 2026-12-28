@@ -205,6 +205,8 @@ class SettingsViewModel @Inject constructor(
     fun setWorkDetails(w: WorkDetails) = viewModelScope.launch { repo.setWorkDetails(w) }
     fun setBusySend(b: BusySend) = viewModelScope.launch { repo.setBusySend(b) }
     fun setPlainApprovals(on: Boolean) = viewModelScope.launch { repo.setPlainApprovals(on) }
+    fun setSoundFeedback(on: Boolean) = viewModelScope.launch { repo.setSoundFeedback(on) }
+    fun setHapticFeedback(on: Boolean) = viewModelScope.launch { repo.setHapticFeedback(on) }
     fun setTurnRailStyle(style: io.github.jackwener.dsh.core.designsystem.TurnRailStyle) = viewModelScope.launch { repo.setTurnRailStyle(style) }
     fun setIsolationMode(mode: io.github.jackwener.dsh.core.capability.QuarantinePolicy.Mode) = viewModelScope.launch { repo.setIsolationMode(mode) }
     fun setDefaultFullCapability(on: Boolean) = viewModelScope.launch { repo.setDefaultFullCapability(on) }

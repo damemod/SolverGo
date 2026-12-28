@@ -50,6 +50,16 @@ data class ApprovalContext(
         descriptor?.preflightVerifiable ?: false, outward, target,
     )
 
+    /**
+     * 通知快答资格（只从这里问）：通知栏两个按钮能否代答这一单，完全由本快照的字段决定，
+     * 调用方不再自己拼 risk/outward/preflight/confidence。[previewTruncated] 是通知预览文本
+     * 是否被显示层截断（预览长度上限），由调用方按实际文本传入。
+     */
+    fun quickAnswerEligible(previewTruncated: Boolean): Boolean = NotificationApproval.allowsQuickAnswer(
+        tool, risk, outward, descriptor?.preflightVerifiable ?: false, intent.confidence, previewTruncated,
+        onceOnly = onceOnly,
+    )
+
     companion object {
         /** Shared by [build] and [canGrantSession] so issuance and consumption cannot drift. */
         private fun delegableGrant(

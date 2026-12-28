@@ -224,6 +224,9 @@ fun ApprovalCard(
         // Both modes share one structure: semantic summary first, raw arguments behind one disclosure.
         if (intent.confidence) ApprovalIntentRows(intent, clickable = false, onToggle = null)
         else Text(stringResource(R.string.intent_unparsed), style = DshType.xs13, color = c.error)
+        if (a.toolName == io.github.jackwener.dsh.core.session.TaskPlan.UID) {
+            Text(stringResource(R.string.approval_plan_note), style = DshType.xs13, color = c.labelSecondary)
+        }
         val reasons = remember(a.requestKey) { ApprovalExplanation.reasons(a) }
         if (reasons.isNotEmpty()) {
             var showWhy by remember(a.requestKey) { mutableStateOf(false) }
@@ -250,6 +253,17 @@ fun ApprovalCard(
                 stringResource(R.string.grants_scope_any) else scope.resource
             Text(stringResource(R.string.approval_scope_note, label, a.scopeTtlMinutes), style = DshType.xs13, color = c.labelSecondary)
         }
+        // Same idea one rung wider/stricter: task-scoped siblings, shown only when it covers more
+        // than the anchor itself, with the exact tool list and resource printed before choosing it.
+        if (a.intentScopes.size > 1) {
+            val resource = a.intentScopes.first().resource
+            val label = if (resource == io.github.jackwener.dsh.core.session.ScopeKey.ANY)
+                stringResource(R.string.grants_scope_any) else resource
+            Text(
+                stringResource(R.string.approval_intent_note, a.intentScopes.joinToString(", ") { it.tool }, label),
+                style = DshType.xs13, color = c.labelSecondary,
+            )
+        }
         a.hint?.let { Text(stringResource(R.string.approval_denial_hint, it), style = DshType.xs13, color = c.labelSecondary) }
         if (a.crossAppRatified) Text(stringResource(R.string.approval_cross_app_hint), style = DshType.xs13, color = c.labelSecondary)
     }) {
@@ -274,6 +288,9 @@ fun ApprovalCard(
             variant = if (a.canAlwaysAllow || (plan != null && plan.items.size >= 2)) BtnVariant.Outline else BtnVariant.Primary,
             enabled = !answered)
         if (a.canAlwaysAllow) DButton(stringResource(R.string.always_allow), { answered = true; onAnswer(ApprovalOutcome.AllowSession) }, enabled = !answered)
+        if (a.intentScopes.size > 1) DButton(stringResource(R.string.approval_allow_intent),
+            { answered = true; onAnswer(ApprovalOutcome.IntentGrant) },
+            variant = BtnVariant.Outline, enabled = !answered)
         // Exact-call ratification (tool + both digests + foreground app) skips identical cards.
         if (a.canRatify) DButton(stringResource(R.string.approval_ratify),
             { answered = true; onAnswer(ApprovalOutcome.RatifyAndAllowOnce) },

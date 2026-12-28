@@ -22,11 +22,12 @@ import kotlinx.serialization.json.put
  * `scope` 说明这条调用是怎么被允许的，取值：
  *   - `unattended`   无人值守规则命中/未命中（不看 preset）
  *   - `preset`       由三档权限模式直接放行或拒绝
+ *   - `intent-grant` 命中/发放"本任务内允许同类"授权（显式点卡才发放，回合结束即失效）
  *   - `session-grant` 命中本会话的"始终允许"
  *   - `approved-call` 命中已批准固化的一次固定调用（工具 + 双摘要）
  *   - `card`         弹卡后由用户选择
  *
- * `result` 取值：`allowed-once` / `allow-session` / `rejected`。
+ * `result` 取值：`allowed-once` / `allow-session` / `allow-intent` / `rejected`。
  *
  * `source` 说明谁提出了这次调用（审批记录）：
  *   - `engine`       引擎会话里的模型（preset / session-grant / card 分支）
@@ -51,6 +52,7 @@ object ApprovalAudit {
     const val SCOPE_UNATTENDED = "unattended"
     const val SCOPE_PRESET = "preset"
     const val SCOPE_SESSION_GRANT = "session-grant"
+    const val SCOPE_INTENT_GRANT = "intent-grant"
     const val SCOPE_APPROVED_CALL = "approved-call"
     const val SCOPE_CARD = "card"
 
@@ -59,6 +61,7 @@ object ApprovalAudit {
 
     const val RESULT_ALLOWED_ONCE = "allowed-once"
     const val RESULT_ALLOW_SESSION = "allow-session"
+    const val RESULT_ALLOW_INTENT = "allow-intent"
     const val RESULT_REJECTED = "rejected"
 
     const val SOURCE_ENGINE = "engine"
@@ -111,6 +114,8 @@ object ApprovalAudit {
         fullCapability: Boolean? = null,
         contentSource: String? = null,
         rejectReason: String? = null,
+        /** Bundle digest of a task-scoped grant (tools + resource hashed, never the path). */
+        intentDigest: String? = null,
     ): JsonObject = buildJsonObject {
         put("tool", tool)
         put("scope", scope)
@@ -133,5 +138,6 @@ object ApprovalAudit {
         if (fullCapability != null) put("fullCapability", fullCapability)
         if (contentSource != null) put("contentSource", contentSource)
         if (rejectReason != null) put("rejectReason", rejectReason)
+        if (intentDigest != null) put("intentDigest", intentDigest)
     }
 }

@@ -62,6 +62,7 @@ object ToolPresentation {
         "web_search" -> ToolInfo(R.drawable.dsw_globe_outline, R.string.tool_web_search, Activity.WebSearch, BodyKind.Web)
         "web_fetch" -> ToolInfo(R.drawable.dsw_browse_outline, R.string.tool_web_fetch, Activity.WebFetch, BodyKind.Web)
         "todo_write" -> ToolInfo(R.drawable.dsw_checklist_outline, R.string.tool_todo, Activity.Plan, BodyKind.Todo)
+        "task_plan" -> ToolInfo(R.drawable.dsw_checklist_outline, R.string.tool_task_plan, Activity.Plan, BodyKind.Text)
         "ask_user_question" -> ToolInfo(R.drawable.dsw_question_outline, R.string.tool_ask, Activity.Question, BodyKind.Question)
         "screen_read" -> ToolInfo(R.drawable.dsw_inspect_outline, R.string.tool_screen_read, Activity.ScreenRead, BodyKind.Text)
         "screen_capture" -> ToolInfo(R.drawable.dsw_fullscreen_outline, R.string.tool_screen_capture, Activity.ScreenRead, BodyKind.Screen)
@@ -140,6 +141,7 @@ object ToolPresentation {
         "rule_list" -> R.string.tool_rule_list
         "rule_update" -> R.string.tool_rule_update
         "rule_delete" -> R.string.tool_rule_delete
+        "task_plan" -> R.string.tool_task_plan
         else -> R.string.tool_generic
     }
 

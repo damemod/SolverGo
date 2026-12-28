@@ -370,6 +370,14 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
             onClick = { vm.setAutoFoldProcess(!s.autoFoldProcess) }) {
             io.github.jackwener.dsh.core.designsystem.DSwitch(s.autoFoldProcess, { vm.setAutoFoldProcess(it) })
         }
+        SettingsRow(stringResource(R.string.feedback_sound), stringResource(R.string.feedback_sound_desc),
+            onClick = { vm.setSoundFeedback(!s.soundFeedback) }) {
+            DSwitch(s.soundFeedback, vm::setSoundFeedback)
+        }
+        SettingsRow(stringResource(R.string.feedback_haptic), stringResource(R.string.feedback_haptic_desc),
+            onClick = { vm.setHapticFeedback(!s.hapticFeedback) }) {
+            DSwitch(s.hapticFeedback, vm::setHapticFeedback)
+        }
         // In-app language picker (#40): 跟随系统 + the languages in locales_config (AppLanguage).
         val languages = remember { AppLanguage.supported(context) }
         val language = remember(tick) { AppLanguage.current(context) }

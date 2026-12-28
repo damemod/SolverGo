@@ -316,6 +316,11 @@ fun Composer(
     contextTokens: Long,
     onSend: () -> Unit,
     onStop: () -> Unit,
+    /** 暂停/持有当前回合（保留部分输出，区别于放弃式的 stop）。 */
+    held: Boolean = false,
+    onHold: () -> Unit = {},
+    /** 继续被持有的会话（保留部分输出重开回合）。 */
+    onResume: () -> Unit = {},
     /** Selected send行为 while a turn runs; long-pressing Send offers the other two. */
     busySend: BusySend = BusySend.Steer,
     onSendWith: (BusySend) -> Unit = {},
@@ -729,10 +734,12 @@ fun Composer(
             if (voice != null) io.github.jackwener.dsh.feature.voice.MicButton(voice)
             // The O usage ring sits immediately left of Send, never left of the model chip.
             if (showChips && remoteLabel == null && contextTokens > 0) ContextRing(contextTokens, model.contextWindow, model.contextSource, compact = compactRing)
+            if (running) HoldButton(onHold)
             SendButton(running, state.isEmpty && !canSendEmpty, {
                 if (state.pending > 0) android.widget.Toast.makeText(context, R.string.attachments_loading, android.widget.Toast.LENGTH_SHORT).show()
                 else onSend()
-            }, onStop, onLongSend = if (running && (!state.isEmpty || canSendEmpty)) { { sendModesOpen = true } } else null)
+            }, onStop, onLongSend = if (running && (!state.isEmpty || canSendEmpty)) { { sendModesOpen = true } } else null,
+                held = held, onResume = onResume)
             if (sendModesOpen) DMenu(sendModesOpen, { sendModesOpen = false }, offset = DpOffset((-176).dp, (-4).dp)) {
                 BusySend.entries.filter { it != busySend }.forEach { mode ->
                     MenuItem(stringResource(mode.label()), onClick = { sendModesOpen = false; onSendWith(mode) })
@@ -818,16 +825,31 @@ private fun BusySend.label() = when (this) {
 }
 
 @Composable
-fun SendButton(running: Boolean, empty: Boolean, onSend: () -> Unit, onStop: () -> Unit, onLongSend: (() -> Unit)? = null) {
+private fun HoldButton(onHold: () -> Unit) {
+    val c = Dsh.colors
+    val holdLabel = stringResource(R.string.hold_turn)
+    Box(Modifier.size(36.dp).glow(CircleShape, c.glow).clip(CircleShape).background(c.selector)
+        .pressable(onHold, CircleShape)
+        .semantics { contentDescription = holdLabel }, contentAlignment = Alignment.Center) {
+        DIcon(R.drawable.dsw_pause_outline, size = 16.dp, tint = c.labelSecondary)
+    }
+}
+
+@Composable
+fun SendButton(running: Boolean, empty: Boolean, onSend: () -> Unit, onStop: () -> Unit, onLongSend: (() -> Unit)? = null,
+               held: Boolean = false, onResume: () -> Unit = {}) {
     val c = Dsh.colors
     val stop = running && empty
-    val enabled = stop || !empty
-    val label = stringResource(if (stop) R.string.stop_generating else R.string.send_message)
+    val resume = held && !empty
+    val enabled = stop || resume || !empty
+    val label = stringResource(if (stop) R.string.stop_generating else if (resume) R.string.continue_task else R.string.send_message)
     val fg = io.github.jackwener.dsh.core.designsystem.ThemePacks.onAccent(c.info)
     Box(Modifier.size(36.dp).alpha(if (enabled) 1f else 0.4f).glow(CircleShape, c.glow).clip(CircleShape).background(c.glow)
-        .pressable({ if (stop) onStop() else if (!empty) onSend() }, CircleShape, enabled, onLongClick = onLongSend)
+        .pressable({ when { stop -> onStop(); resume -> onResume(); !empty -> onSend() } }, CircleShape, enabled, onLongClick = onLongSend)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(16.dp)) {
+        if (resume) {
+            DIcon(R.drawable.dsw_play_outline, size = 16.dp, tint = fg)
+        } else Canvas(Modifier.size(16.dp)) {
             if (stop) {
                 drawRoundRect(fg, topLeft = Offset(3.dp.toPx(), 3.dp.toPx()), size = Size(10.dp.toPx(), 10.dp.toPx()), cornerRadius = CornerRadius(3.dp.toPx()))
             } else {

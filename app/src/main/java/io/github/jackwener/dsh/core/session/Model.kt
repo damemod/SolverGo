@@ -24,6 +24,11 @@ data class PendingApproval(
     val scope: ScopeKey? = null,
     /** TTL in minutes of the offered grant (display only; the store applies the same default). */
     val scopeTtlMinutes: Int = (ScopeGrants.DEFAULT_TTL_MS / 60_000L).toInt(),
+    /**
+     * What "allow this kind for the task" (see [IntentScopes]) would cover here: the anchor scope
+     * plus sibling tools writing into the same folder. Empty when the option is not offered.
+     */
+    val intentScopes: List<ScopeKey> = emptyList(),
     /** Q-27: external/tool content was read earlier in this turn; the arguments may be influenced by it. */
     val untrusted: Boolean = false,
     /** Outward egress (sent/shared outside the app): explained in plain language on the card. */
@@ -162,6 +167,8 @@ data class SessionLive(
     val title: String = "",
     val events: List<LoggedEvent> = emptyList(),
     val running: Boolean = false,
+    /** 暂停/持有：回合已停止但保留部分输出，等待用户「继续」（区别于主动停止，后者不再续）。 */
+    val held: Boolean = false,
     /** Set while a plugin "/" command (`session/query`, #100) is executing in the engine. */
     val runningCommand: Boolean = false,
     /** Set when this session's run is waiting for the engine process to come up. */
@@ -188,7 +195,7 @@ data class SessionLive(
     val steers: List<SteerMessage> = emptyList(),
     /** Queued messages handed back to the composer after the run ended without sending them (stop / failure). */
     val restoredDraft: String? = null,
-    val preset: PermissionPreset = PermissionPreset.Full,
+    val preset: PermissionPreset = PermissionPreset.Ask,
     /**
      * Per-conversation override for the free-form shell/ADB/Termux "full capability" policy:
      * null = follow the global default; true/false = explicit choice. Runtime-only (never persisted),
@@ -283,4 +290,4 @@ data class SessionLive(
 }
 
 /** What the sidebar status slot shows (dsh StateDot precedence). */
-enum class RowStatus { Approval, Question, Running, Idle }
+enum class RowStatus { Approval, Question, Running, Held, Idle }

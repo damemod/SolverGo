@@ -31,8 +31,10 @@ import io.github.jackwener.dsh.core.platform.Notifications
 import io.github.jackwener.dsh.core.session.InputRedactor
 import io.github.jackwener.dsh.core.session.SessionStore
 import io.github.jackwener.dsh.core.session.ApprovalEligibility
+import io.github.jackwener.dsh.core.session.ApprovalPolicy
 import io.github.jackwener.dsh.core.session.ArgsDigest
 import io.github.jackwener.dsh.core.session.PermissionGate
+import io.github.jackwener.dsh.core.session.TaskPlan
 import io.github.jackwener.dsh.service.DshAccessibilityService
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
@@ -95,7 +97,7 @@ class CapabilityHub @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val allTools: Map<String, Tool> = listOf(files, apps, screen, system, notifications, comms, media, clipboard, browser, ruleTools, knowledge)
-        .flatMap { it.tools }.plus(readUntrustedTool()).associateBy { it.name }
+        .flatMap { it.tools }.plus(listOf(readUntrustedTool(), taskPlanTool())).associateBy { it.name }
     /** Resolution of the current `[eN]` target for approval-time screen-tap classification. */
     fun screenTarget(sessionId: String, displayId: Int, node: String) = screen.targetOf(sessionId, displayId, node)
     fun displayOf(sessionId: String): Int? = agentScreen.displayOf(sessionId)
@@ -334,6 +336,65 @@ class CapabilityHub @Inject constructor(
             val raw = rawStore.get(handle, sessionId)
                 ?: return ToolResult.error("invalid_args", "Unknown or expired untrusted handle: $handle")
             return ToolResult.text("<untrusted source=\"raw_ref\" handle=\"$handle\">\n$raw\n</untrusted>")
+        }
+    }
+
+    /**
+     * Model-facing request for a task plan: one card may grant a bounded set of predicates for the
+     * rest of this task (see [TaskPlan]). The card is the authority, never the model: it always has
+     * its own card, items are validated after the card is answered, a refused plan mints nothing,
+     * and the grants die with the turn.
+     */
+    private fun taskPlanTool(): Tool = object : Tool(TaskPlan.UID, ToolGroup.System, Risk.write, false,
+        "Ask the user once for a task plan: a bounded set of capability predicates that, once approved, " +
+            "run without a per-call card for the rest of this task. Anything the plan does not cover still " +
+            "asks per call, and dangerous, outward, shell, file_move and automation-authority calls are never " +
+            "covered. Each item is {tool, resource}: an absolute folder path ending with /** for " +
+            "file_write/file_mkdir/archive_create/archive_extract; host:<hostname> for browser_open; " +
+            "pkg:<package> for app_launch/app_open_link. At most ${TaskPlan.MAX_ITEMS} items. " +
+            "Ask before the calls it covers, not after a per-call card was already answered.", {
+            raw("items", buildJsonObject {
+                put("type", "array")
+                put("description", "Plan predicates [{tool, resource}, ...]")
+                put("maxItems", TaskPlan.MAX_ITEMS)
+                putJsonObject("items") {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("tool") { put("type", "string") }
+                        putJsonObject("resource") { put("type", "string") }
+                    }
+                    putJsonArray("required") {
+                        add(kotlinx.serialization.json.JsonPrimitive("tool"))
+                        add(kotlinx.serialization.json.JsonPrimitive("resource"))
+                    }
+                }
+            }, required = true)
+        }, channel = ToolChannel.APP, finalitySink = false, preflightVerifiable = false) {
+        override suspend fun invoke(args: JsonObject, call: CallContext): ToolResult {
+            // Only a live engine card can mint authority: automations and app-initiated calls cannot.
+            if (call.unattended || !call.viaEngine) return ToolResult.error("not_authorized",
+                "A task plan must be approved by the user on a card; nothing was granted.")
+            val externalRoot = android.os.Environment.getExternalStorageDirectory().canonicalPath
+            val parsed = TaskPlan.parse(
+                argsJson = args.toString(),
+                externalRoot = externalRoot,
+                descriptor = { name -> descriptor(name) },
+                eligible = { name ->
+                    allTools[name]?.descriptor?.let { d ->
+                        ApprovalPolicy.grantableTool(name, d.risk, d.finalitySink, d.preflightVerifiable)
+                    } ?: false
+                },
+            )
+            val scopes = when (parsed) {
+                is TaskPlan.Parsed.Invalid -> return ToolResult.error("invalid_args", "Nothing was granted: ${parsed.reason}")
+                is TaskPlan.Parsed.Plan -> parsed.scopes
+            }
+            sessions.get().grantTaskPlan(call.sessionId, scopes)?.let { reason ->
+                return ToolResult.error("not_authorized", "Nothing was granted: $reason.")
+            }
+            return ToolResult.text("Task plan approved for this task (${scopes.size} predicates): " +
+                scopes.joinToString("; ") { it.tool + " " + it.resource } +
+                ". Matching calls run without asking until this task ends; anything else still asks per call.")
         }
     }
 

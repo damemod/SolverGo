@@ -79,7 +79,12 @@ internal class ApprovalUnitTable {
         val key = owner[requestKey] ?: return@synchronized emptyList()
         val unit = units[key] ?: return@synchronized emptyList()
         if (unit.leader != requestKey || unit.decided != null) return@synchronized emptyList()
-        val broadcast = if (outcome == ApprovalOutcome.AllowSession) ApprovalOutcome.AllowOnce else outcome
+        // One card answer mints at most one grant: followers of "always allow" and of the
+        // task-scoped "this kind for the task" are allowed once, never granted on the leader's scope.
+        val broadcast = when (outcome) {
+            ApprovalOutcome.AllowSession, ApprovalOutcome.IntentGrant -> ApprovalOutcome.AllowOnce
+            else -> outcome
+        }
         unit.decided = broadcast
         unit.members.filter { it != requestKey }.map { it to broadcast }
     }

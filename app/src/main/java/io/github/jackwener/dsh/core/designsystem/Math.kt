@@ -206,7 +206,7 @@ private fun Modifier.copyOnLongPress(latex: String, label: String): Modifier {
 }
 
 private fun copyFormula(context: Context, haptics: HapticFeedback, latex: String) {
-    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    if (io.github.jackwener.dsh.core.feedback.Feedback.haptic) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     copyText(context, latex)
 }
 

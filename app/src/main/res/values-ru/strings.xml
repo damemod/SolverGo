@@ -133,8 +133,8 @@
     <string name="preset_ask">Подтверждать операции</string>
     <string name="preset_full">Полный доступ</string>
     <string name="preset_read_only_desc">Только читает данные, любые изменения телефона отклоняются</string>
-    <string name="preset_ask_desc">Перед каждым изменением телефона спрашивает тебя</string>
-    <string name="preset_full_desc">Всё подтверждается автоматически, кроме отправки сообщений другим людям (по умолчанию)</string>
+    <string name="preset_ask_desc">Перед каждым изменением телефона спрашивает тебя (по умолчанию)</string>
+    <string name="preset_full_desc">Всё подтверждается автоматически, кроме отправки сообщений другим людям</string>
     <string name="full_confirm_title">Включить полный доступ?</string>
     <string name="full_confirm_body">С полным доступом агент будет меньше спрашивать и сразу нажимать, менять настройки и файлы. Опасные операции — удаление файлов, отправка SMS и подобные — по-прежнему потребуют твоего подтверждения. Включай, только если доверяешь текущей задаче.</string>
     <string name="full_confirm_check">Я понимаю риск и хочу продолжить</string>
@@ -363,6 +363,7 @@
     <string name="tool_web_search">Поиск в интернете</string>
     <string name="tool_web_fetch">Загрузка страницы</string>
     <string name="tool_todo">Обновить список задач</string>
+    <string name="tool_task_plan">Одобрение плана задачи</string>
     <string name="tool_ask">Вопрос</string>
     <string name="tool_screen_read">Чтение экрана</string>
     <string name="tool_screen_capture">Снимок экрана</string>
@@ -461,6 +462,9 @@
     <string name="reject_reason_wrong">Неверные аргументы</string>
     <string name="allow_once">Разрешить один раз</string>
     <string name="always_allow">Разрешать всегда</string>
+    <string name="approval_allow_intent">Разрешить такие действия в задаче</string>
+    <string name="approval_intent_note">Только в этой задаче: %1$s для %2$s — действует до конца текущего хода.</string>
+    <string name="approval_plan_note">После одобрения каждый пункт выше выполняется без отдельной карточки до конца задачи; разрешение заканчивается вместе с задачей, а всё, что не указано, по-прежнему спрашивает каждый раз.</string>
     <string name="perm_card_strip">Нужно системное разрешение</string>
     <string name="perm_card_body">Для продолжения «%1$s» нужно это разрешение. После выдачи вернись сюда и нажми «Продолжить».</string>
     <string name="perm_card_manual">Выдай разрешение в нужном App, затем нажми «Продолжить».</string>
@@ -536,6 +540,7 @@
     <string name="rule_agent_run">Выполняет агент</string>
     <string name="rule_last_fired">Последний запуск · %1$s</string>
     <string name="rule_never_fired">Ещё не срабатывала</string>
+    <string name="rule_from_skill">Из навыка · %1$s</string>
     <string name="rule_when">Условие запуска</string>
     <string name="rule_then">Что делать</string>
     <string name="rule_trigger">Триггер</string>
@@ -679,6 +684,7 @@
     <string name="perm_used_hour">%1$d ч назад</string>
     <string name="perm_used_day">%1$d дн назад</string>
     <string name="ball_stop">Остановить и удержать текущую задачу</string>
+    <string name="hold_turn">Пауза</string>
     <string name="settings_search">Поиск настроек</string>
     <string name="settings_search_empty">Ничего не найдено</string>
     <string name="open_session">Открыть сессию</string>
@@ -1495,10 +1501,12 @@
     <string name="audit_gap_duplicate_executions">повторное выполнение</string>
     <string name="audit_result_allowed_once">Разрешено один раз</string>
     <string name="audit_result_allow_session">Всегда разрешено</string>
+    <string name="audit_result_allow_intent">Действия разрешены на задачу</string>
     <string name="audit_result_rejected">Отклонено</string>
     <string name="audit_scope_unattended">Автономное правило</string>
     <string name="audit_scope_preset">Режим доступа</string>
     <string name="audit_scope_session_grant">Разрешение сессии</string>
+    <string name="audit_scope_intent_grant">Разрешение на задачу</string>
     <string name="audit_scope_card">Подтверждение карточкой</string>
     <string name="audit_preset">режим %1$s</string>
     <string name="audit_risk">риск %1$s</string>
@@ -1607,6 +1615,8 @@
     <string name="grants_revoke_all">Отменить все</string>
     <string name="grants_until">до %1$s</string>
     <string name="grants_scope_any">все ресурсы инструмента</string>
+    <string name="grants_intent_title">Разрешения на задачу</string>
+    <string name="grants_intent_note">Действует до конца текущего хода; можно отменить в любой момент.</string>
     <string name="auto_translate_thinking">Автоперевод размышлений</string>
     <string name="translation_translate_partial">Перевести текущее</string>
     <string name="translation_partial">Пока идёт генерация переведён только готовый текст; после завершения можно перевести целиком</string>
@@ -1708,4 +1718,8 @@
     <string name="memory_keep_existing">Оставить текущее</string>
     <string name="memory_replace_new">Заменить новым значением</string>
     <string name="card_clipboard_redacted">Учетные данные скрыты</string>
+    <string name="feedback_sound">Звуковая обратная связь</string>
+    <string name="feedback_sound_desc">Тихие сигналы при отправке, старте хода, шагах, результате и ошибке; громкость — медиа, молчит в режиме вибрации, «Не беспокоить» и в фоне</string>
+    <string name="feedback_haptic">Тактильная обратная связь</string>
+    <string name="feedback_haptic_desc">Лёгкая вибрация при нажатии и ключевых событиях</string>
 </resources>

@@ -36,6 +36,7 @@ import io.github.jackwener.dsh.core.designsystem.Tone
 import io.github.jackwener.dsh.core.session.ScopeGrants
 import io.github.jackwener.dsh.core.session.ScopeKey
 import io.github.jackwener.dsh.core.session.ApprovedCall
+import io.github.jackwener.dsh.core.session.IntentGrants
 
 /**
  * the conversation's active scope grants (授权列表) with live revoke.
@@ -47,13 +48,14 @@ import io.github.jackwener.dsh.core.session.ApprovedCall
 fun GrantsSheet(grants: List<ScopeGrants.Grant>, onRevoke: (ScopeKey) -> Unit, onRevokeAll: () -> Unit, onDismiss: () -> Unit,
                 approvedCalls: List<ApprovedCall> = emptyList(), onRevokeApproved: (ApprovedCall) -> Unit = {},
                 experienceEnabled: Boolean = true, onExperienceEnabled: (Boolean) -> Unit = {},
-                screenTrusted: Map<String, Long> = emptyMap(), onRevokeScreenTarget: (String) -> Unit = {}) {
+                screenTrusted: Map<String, Long> = emptyMap(), onRevokeScreenTarget: (String) -> Unit = {},
+                intentGrants: List<IntentGrants.Grant> = emptyList(), onRevokeIntent: (String) -> Unit = {}) {
     val c = Dsh.colors
     DshSheet(onDismiss, title = stringResource(R.string.grants_sheet_title), trailing = {
-        if (grants.isNotEmpty()) DButton(stringResource(R.string.grants_revoke_all), onRevokeAll,
+        if (grants.isNotEmpty() || intentGrants.isNotEmpty()) DButton(stringResource(R.string.grants_revoke_all), onRevokeAll,
             variant = BtnVariant.Ghost, size = BtnSize.Sm)
     }) {
-        if (grants.isEmpty() && approvedCalls.isEmpty() && screenTrusted.isEmpty() && !experienceEnabled) {
+        if (grants.isEmpty() && intentGrants.isEmpty() && approvedCalls.isEmpty() && screenTrusted.isEmpty() && !experienceEnabled) {
             Text(stringResource(R.string.grants_empty), style = DshType.xs13, color = io.github.jackwener.dsh.core.designsystem.Dsh.colors.labelTertiary)
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -102,6 +104,10 @@ fun GrantsSheet(grants: List<ScopeGrants.Grant>, onRevoke: (ScopeKey) -> Unit, o
                         }
                     }
                 }
+                if (intentGrants.isNotEmpty()) {
+                    item { Text(stringResource(R.string.grants_intent_title), style = DshType.xs13m, color = c.labelSecondary) }
+                    items(intentGrants, key = { it.id }) { g -> IntentGrantRow(g, onRevokeIntent) }
+                }
             }
         }
     }
@@ -125,6 +131,31 @@ private fun GrantRow(g: ScopeGrants.Grant, onRevoke: (ScopeKey) -> Unit) {
     }
 }
 
+/** One task-scoped bundle: every tool it covers plus the shared resource, revoked as a whole. */
+@Composable
+private fun IntentGrantRow(g: IntentGrants.Grant, onRevoke: (String) -> Unit) {
+    val c = Dsh.colors
+    SettingsCard {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(g.scopes.map { it.tool }.distinct().joinToString(", "), style = DshType.mono13, color = c.labelSecondary,
+                    modifier = Modifier.weight(1f))
+                DButton(stringResource(R.string.grants_revoke), { onRevoke(g.id) }, variant = BtnVariant.Outline, size = BtnSize.Sm)
+            }
+            // Every predicate the grant covers: a task plan may list several resources.
+            g.scopes.map { it.resource }.distinct().forEach { r ->
+                Text(resourceDisplay(r), style = DshType.mono13, color = c.labelTertiary)
+            }
+            Text(stringResource(R.string.grants_intent_note), style = DshType.mono11, color = c.labelTertiary)
+        }
+    }
+}
+
 @Composable
 private fun scopeDisplay(scope: ScopeKey): String =
-    if (scope.resource == ScopeKey.ANY) stringResource(R.string.grants_scope_any) else scope.resource
+    resourceDisplay(scope.resource)
+
+@Composable
+private fun resourceDisplay(resource: String): String =
+    if (resource == ScopeKey.ANY) stringResource(R.string.grants_scope_any) else resource

@@ -24,6 +24,7 @@ import io.github.jackwener.dsh.core.engine.EngineManager
 import io.github.jackwener.dsh.core.engine.EngineState
 import io.github.jackwener.dsh.core.engine.JsonRpcPeer
 import io.github.jackwener.dsh.core.engine.TurnWakeLock
+import io.github.jackwener.dsh.core.feedback.Feedback
 import io.github.jackwener.dsh.core.engine.EngineStartException
 import io.github.jackwener.dsh.core.engine.JsonRpcException
 import io.github.jackwener.dsh.core.engine.NoCredentialsException
@@ -90,6 +91,8 @@ import javax.inject.Singleton
 sealed interface ApprovalOutcome {
     data object AllowOnce : ApprovalOutcome
     data object AllowSession : ApprovalOutcome
+    /** "This kind of operation, for this task": a task-scoped bundle, dies with the turn ([IntentGrants]). */
+    data object IntentGrant : ApprovalOutcome
     data object Reject : ApprovalOutcome
     /** Rejection with a small canonical reason code kept only as local metadata. */
     data class RejectReason(val code: String) : ApprovalOutcome
@@ -182,6 +185,8 @@ class SessionStore @Inject constructor(
     private val autoContinued = ConcurrentHashMap.newKeySet<String>()
     /** 范围授权（工具 + 资源，带 TTL / 可撤销）；见 [ScopeGrants] / [ScopeKey]。 */
     private val sessionGrants = ScopeGrants()
+    /** 本任务内授权：显式点卡发放，回合结束/撤销/TTL 到期即失效（见 [IntentGrants]）。 */
+    private val intentGrants = IntentGrants()
     /** 审批→执行绑定（工具 + 参数摘要 + 引擎 generation）；见 [ApprovalBindings]。 */
     private val bindings = ApprovalBindings()
     /** 授权集合变动（发放/撤销/过期）时递增，界面据此重读 [activeGrants]。 */
@@ -195,14 +200,57 @@ class SessionStore @Inject constructor(
      */
     fun activeGrants(sessionId: String): List<ScopeGrants.Grant> = sessionGrants.active(sessionId)
 
+    /** Task-scoped grants of this conversation (本任务内授权); survives until the turn ends. */
+    fun activeIntentGrants(sessionId: String): List<IntentGrants.Grant> = intentGrants.active(sessionId)
+
     /** the user revokes one scope grant mid-session; the next matching call shows a card again. */
     fun revokeGrant(sessionId: String, scope: ScopeKey) {
         if (sessionGrants.revoke(sessionId, scope)) _grantsRevision.update { it + 1 }
     }
 
+    /** Revoke one task-scoped grant; the next matching call shows a card again. */
+    fun revokeIntentGrant(sessionId: String, id: String) {
+        if (intentGrants.revoke(sessionId, id)) _grantsRevision.update { it + 1 }
+    }
+
+    /**
+     * Mints the task-scoped grant a user approved on a `task_plan` card. The same guards as every
+     * other grant apply at the decision point: never after untrusted content entered the turn, and
+     * never without its ledger entry (a grant whose audit write failed is withheld).
+     * @return null when granted, otherwise the model-facing reason nothing was granted.
+     */
+    suspend fun grantTaskPlan(sessionId: String, scopes: List<ScopeKey>): String? {
+        if (scopes.isEmpty()) return "the plan has no predicates"
+        val live = flowOf(sessionId).value
+        if (live.untrustedSinceUser) {
+            return "content from an untrusted source arrived since the user's last message; ask again after the user confirms the plan"
+        }
+        val recorded = try {
+            appendLocal(sessionId, ApprovalAudit.TYPE, ApprovalAudit.record(
+                tool = TaskPlan.UID,
+                scope = ApprovalAudit.SCOPE_INTENT_GRANT,
+                result = ApprovalAudit.RESULT_ALLOW_INTENT,
+                preset = live.preset.id,
+                source = ApprovalAudit.SOURCE_APP,
+                intentDigest = IntentScopes.digestOf(scopes),
+            ), forcePersist = true)
+            true
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            android.util.Log.w(TAG, "task plan audit write failed for $sessionId", t)
+            false
+        }
+        if (!recorded) return "the plan could not be recorded in the audit ledger"
+        intentGrants.grant(sessionId, scopes)
+        _grantsRevision.update { it + 1 }
+        return null
+    }
+
     /** revoke every grant of this session. */
     fun revokeAllGrants(sessionId: String) {
-        if (sessionGrants.revokeSession(sessionId) > 0) _grantsRevision.update { it + 1 }
+        if (sessionGrants.revokeSession(sessionId) + intentGrants.revokeSession(sessionId) > 0) {
+            _grantsRevision.update { it + 1 }
+        }
     }
 
     /**
@@ -211,7 +259,7 @@ class SessionStore @Inject constructor(
      * is never re-entered on an old "always allow". Called from [SafRootsStore.onRevoked].
      */
     private fun onSafRootRevoked(root: String) {
-        if (sessionGrants.revokeUnder(root) > 0) _grantsRevision.update { it + 1 }
+        if (sessionGrants.revokeUnder(root) + intentGrants.revokeUnder(root) > 0) _grantsRevision.update { it + 1 }
     }
     /** sessionId -> engine generation it was last resumed/created in. */
     private val resumedIn = ConcurrentHashMap<String, Int>()
@@ -306,17 +354,24 @@ class SessionStore @Inject constructor(
     private suspend fun mutate(sessionId: String, f: (SessionLive) -> SessionLive) {
         val flow = flowOf(sessionId)
         val oldQueue = flow.value.queue
+        val before = flow.value
         flow.update(f)
         val s = flow.value
         if (s.queue != oldQueue) QueuePersistence.save(context, sessionId, s.queue)
-        val st = when {
-            s.approvals.isNotEmpty() || s.permissions.isNotEmpty() || s.takeovers.isNotEmpty() -> RowStatus.Approval
-            s.questions.isNotEmpty() -> RowStatus.Question
-            s.running -> RowStatus.Running
-            else -> RowStatus.Idle
-        }
+        val st = rowStatusOf(s)
         if (sessionId.substringBefore('/') in ownedRoots) _status.update { if (it[sessionId] == st) it else it + (sessionId to st) }
+        // A turn that starts needing the user speaks once, when the need appears.
+        val was = rowStatusOf(before)
+        if (st != was && (st == RowStatus.Approval || st == RowStatus.Question)) Feedback.play(Feedback.Cue.Ask)
         updateWakeLock()
+    }
+
+    private fun rowStatusOf(s: SessionLive): RowStatus = when {
+        s.approvals.isNotEmpty() || s.permissions.isNotEmpty() || s.takeovers.isNotEmpty() -> RowStatus.Approval
+        s.questions.isNotEmpty() -> RowStatus.Question
+        s.running -> RowStatus.Running
+        s.held -> RowStatus.Held
+        else -> RowStatus.Idle
     }
 
     private fun updateWakeLock() {
@@ -377,6 +432,13 @@ class SessionStore @Inject constructor(
         dao.get(sessionId) == null && states[sessionId]?.value?.events?.any { it.seq >= 0 } == true
 
     private fun isViewed(sessionId: String) = sessionId in viewers.values
+
+    /**
+     * The user cannot see this session's card: the app is in the background, or it is in the
+     * foreground on a different screen/session. Only then is the notification the entry — when the
+     * card is on screen it owns the request and the notification would be a second, duplicate prompt.
+     */
+    private fun cardUnseen(sessionId: String) = !AppVisibility.isForeground || !isViewed(sessionId)
 
     /** Subagent logs, from the live per-session state (loaded once, then kept current by the event stream). */
     suspend fun childEvents(sessionId: String): List<List<LoggedEvent>> =
@@ -447,6 +509,7 @@ class SessionStore @Inject constructor(
         if (initial.hostId == null && PluginCommand.nameOf(text)?.let { pluginCommand(it) } != null) { command(sessionId, text.trim(), images); return }
         // Re-read after pluginCommand() may have suspended (the running turn may have finished meanwhile).
         val live = flowOf(sessionId).value
+        Feedback.play(Feedback.Cue.Send)
         // "立即发送": stop the running turn (keeping its StopSummary) and start this as a new turn.
         if (stopFirst && live.running) {
             stop(sessionId)
@@ -677,7 +740,7 @@ class SessionStore @Inject constructor(
             modelProvider = ownModel?.provider, modelId = ownModel?.model, modelEffort = ownModel?.effort, hostId = live.hostId))
         else dao.setRunning(sessionId, true)
         // Steering a running session keeps it an engine run (no startingEngine): see hasEngineRuns.
-        mutate(sessionId) { it.copy(running = true, exists = true, runStartedAt = it.runStartedAt.takeIf { _ -> live.running } ?: now,
+        mutate(sessionId) { it.copy(running = true, held = false, exists = true, runStartedAt = it.runStartedAt.takeIf { _ -> live.running } ?: now,
             startingEngine = it.startingEngine || !live.running, waitingForNetwork = false, model = it.model ?: ownModel,
             untrustedSinceUser = if (appPrompt) it.untrustedSinceUser else false,
             untrustedSummaries = if (appPrompt) it.untrustedSummaries else emptyMap(),
@@ -932,6 +995,7 @@ class SessionStore @Inject constructor(
             indexEvent(sessionId, e.seq, type, data)
         }
         mutate(sessionId) { s -> if (s.events.any { it.seq == e.seq }) s else s.copy(events = s.events + e) }
+        if (type == "app/error") Feedback.play(Feedback.Cue.Error)
         return true
     }
 
@@ -940,13 +1004,72 @@ class SessionStore @Inject constructor(
     private fun runtimeKey(target: SdkEngine) = target.hostId ?: "__local__"
     private val titleLock = Mutex()
 
-    /** Stops every run (the SDK has no per-session cancel, so this stops the engine process). */
+    /** Stops every run of this phone's engine (a whole-runtime hard stop: Doctor, key changes). */
     suspend fun stop() = stopEngine()
 
-    /** Stop in [sessionId]'s conversation: every run of its runtime (this phone's engine, or its computer's dsh, #51). */
-    suspend fun stop(sessionId: String) {
-        val hostId = flowOf(sessionId).value.hostId
-        if (hostId == null) stopEngine() else stopRuntime(remotes.engine(hostId))
+    /**
+     * Stops [sessionId]'s running turn only: `session/cancel` (upstream per-session cancel since dsh
+     * 0.3) stops that turn, the runtime and its other conversations keep running — this phone's
+     * engine and a computer's dsh (#51) alike. A runtime that has no live channel yet (still
+     * starting) still takes the old whole-runtime stop.
+     */
+    suspend fun stop(sessionId: String) = stopTurn(sessionId, held = false)
+
+    /**
+     * 暂停/持有当前回合：与 [stop] 同样收尾（记 StopSummary、落 app/stopped、清卡片），但进入
+     * [SessionLive.held] 态，保留部分输出，行状态显示 Held，等用户「继续」。与 stop 的区别只在
+     * 语义（继续 vs 放弃）。
+     */
+    suspend fun hold(sessionId: String) {
+        if (!flowOf(sessionId).value.running) return
+        stopTurn(sessionId, held = true)
+    }
+
+    /** 正在被 per-session 取消的会话：它随后到达的 `session.status` 收尾不得自动发队列里的下一条消息。 */
+    private val stoppingTurns = ConcurrentHashMap.newKeySet<String>()
+
+    private suspend fun stopTurn(sessionId: String, held: Boolean) {
+        val live = flowOf(sessionId).value
+        if (!live.running) return
+        stoppingTurns += sessionId
+        try {
+            val target = engineOf(live.hostId)
+            if (!target.cancelTurn(sessionId) && live.startingEngine) {
+                // 通道还没起来（引擎在启动 / 主机在连接）：取消发不出去，退回整运行时停止（旧行为）。
+                stopRuntime(target)
+                if (held) mutate(sessionId) { it.copy(held = true) }
+                return
+            }
+            settleTurn(sessionId, held)
+        } finally {
+            stoppingTurns -= sessionId
+        }
+    }
+
+    /** 一个会话的回合被取消后的本地收尾（只这一会话）：清卡片、记 StopSummary、落 app/stopped、置 idle/held。 */
+    private suspend fun settleTurn(sessionId: String, held: Boolean) {
+        cancelPendingOne(flowOf(sessionId).value)
+        // A cancel can interrupt a batch of outward actions: record a deterministic account of
+        // what already took effect before closing the turn, so the user does not have to dig
+        // through the trajectory or repeat completed work on "continue".
+        val summary = runCatching {
+            StopSummary.fromEvents(
+                dao.events(sessionId).takeLast(300).map { StopSummary.Event(it.seq, it.type, it.json) },
+                riskOf = { capabilities.descriptor(it)?.risk },
+            ).summary
+        }.getOrNull()
+        dao.setRunning(sessionId, false)
+        autoContinued.remove(sessionId)
+        appendLocal(sessionId, "app/stopped", if (summary.isNullOrBlank()) JsonObject(emptyMap())
+            else buildJsonObject { put("summary", summary) })
+        mutate(sessionId) { it.idle().copy(held = held) }
+    }
+
+    /** 继续一个被持有的会话：清除 held，用现有的 USER_CONTINUE 提示词重开回合（保留部分输出）。 */
+    suspend fun resume(sessionId: String) {
+        if (!flowOf(sessionId).value.held) return
+        mutate(sessionId) { it.copy(held = false) }
+        continueTask(sessionId)
     }
 
     /** Stops any active runs on remote [hostId] before editing/deleting that host entry (#51). */
@@ -970,22 +1093,8 @@ class SessionStore @Inject constructor(
         stoppingRuntimes += key
         try { target.stop() } finally { stoppingRuntimes -= key }
         cancelPending(target.hostId)
-        running.forEach { id ->
-            // A stop can interrupt a batch of outward actions: record a deterministic account of
-            // what already took effect before closing the turn, so the user does not have to dig
-            // through the trajectory or repeat completed work on "continue".
-            val summary = runCatching {
-                StopSummary.fromEvents(
-                    dao.events(id).takeLast(300).map { StopSummary.Event(it.seq, it.type, it.json) },
-                    riskOf = { capabilities.descriptor(it)?.risk },
-                ).summary
-            }.getOrNull()
-            dao.setRunning(id, false)
-            autoContinued.remove(id)
-            appendLocal(id, "app/stopped", if (summary.isNullOrBlank()) JsonObject(emptyMap())
-                else buildJsonObject { put("summary", summary) })
-            mutate(id) { it.idle() }
-        }
+        // 整运行时停止：每个运行中的会话按同一个收尾落 StopSummary / app/stopped（见 settleTurn）。
+        running.forEach { id -> settleTurn(id, held = false) }
     }
 
     /**
@@ -994,20 +1103,22 @@ class SessionStore @Inject constructor(
      */
     private suspend fun cancelPending(hostId: String?) {
         // Only the cards of that runtime's conversations (#51: another runtime's runs go on).
-        val own = states.values.map { it.value }.filter { it.hostId == hostId }
+        states.values.map { it.value }.filter { it.hostId == hostId }.forEach { cancelPendingOne(it) }
+    }
+
+    /** 一个会话的待答卡片全作废（fail-closed）：取消该会话回合时只清它，不动其它会话。 */
+    private suspend fun cancelPendingOne(s: SessionLive) {
         // F-2 / G-1: followers hold no card but still await their own deferred. Invalidate their
         // units so every pending member is rejected (fail-closed), not just the visible leader.
-        own.forEach { s ->
-            approvalUnits.invalidate(s.sessionId).forEach { (rk, ro) -> approvals[rk]?.complete(ro) }
-            s.approvals.forEach { clearRatify(it.requestKey); approvals[it.requestKey]?.complete(ApprovalOutcome.Reject) }
-            s.questions.forEach { questions[it.requestKey]?.completeExceptionally(JsonRpcException(-32000, "cancelled")) }
-            s.permissions.forEach { permissions[it.requestKey]?.complete(false) }
-            s.takeovers.forEach { takeovers[it.requestKey]?.complete(TakeoverAnswer.Abort) }
-        }
-        own.filter { it.hasPendingRequest || it.waitingForUnlock }.forEach { s ->
+        approvalUnits.invalidate(s.sessionId).forEach { (rk, ro) -> approvals[rk]?.complete(ro) }
+        s.approvals.forEach { clearRatify(it.requestKey); approvals[it.requestKey]?.complete(ApprovalOutcome.Reject) }
+        s.questions.forEach { questions[it.requestKey]?.completeExceptionally(JsonRpcException(-32000, "cancelled")) }
+        s.permissions.forEach { permissions[it.requestKey]?.complete(false) }
+        s.takeovers.forEach { takeovers[it.requestKey]?.complete(TakeoverAnswer.Abort) }
+        if (s.hasPendingRequest || s.waitingForUnlock) {
             mutate(s.sessionId) { it.withoutAnyPending().copy(waitingForUnlock = false) }
         }
-        own.forEach { clearDraft(it.sessionId) }
+        clearDraft(s.sessionId)
     }
 
     // ---- session management ----------------------------------------------------------------------
@@ -1224,6 +1335,7 @@ class SessionStore @Inject constructor(
             // 会话删除即清理该会话的私有 SAF 根（Session/Turn），全局根不动。
             safRootsStore.get().revokeSession(id)
             sessionGrants.revokeSession(id)
+            intentGrants.revokeSession(id)
             bindings.forgetSession(id)
             if (id == sessionId) _grantsRevision.update { it + 1 }
             dao.delete(id); dao.deleteEvents(id); dao.deleteSearch(id); states.remove(id); clearDraft(id)
@@ -1438,6 +1550,14 @@ class SessionStore @Inject constructor(
                 if (type in LIVE_DRAFT_CLEARS) clearDraft(sessionId)
                 if (type == "session/title") data.s("title")?.let { onEngineTitle(sessionId, it) }
                 if (type == "assistant/message" || type == "assistant/attempt") recordUsage(data)
+                when (type) {
+                    "tool/call" -> Feedback.play(Feedback.Cue.Step)
+                    // A stop the user asked for is its own feedback; only a real ending speaks.
+                    "turn/end" -> when (data.o("reason")?.s("kind")) {
+                        "completed", "max-tokens" -> Feedback.play(Feedback.Cue.Done)
+                        "error" -> Feedback.play(Feedback.Cue.Error)
+                    }
+                }
             }
             "session.status" -> {
                 // A torn-down generation's status (its tail drained after the loss) is not this run's.
@@ -1447,6 +1567,7 @@ class SessionStore @Inject constructor(
                 if (!running && flowOf(sessionId).value.waitingForNetwork) return
                 dao.setRunning(sessionId, running)
                 mutate(sessionId) { it.copy(running = running, startingEngine = false, runStartedAt = if (running) (it.runStartedAt ?: System.currentTimeMillis()) else null) }
+                if (running) Feedback.play(Feedback.Cue.Start)
                 if (!running) clearDraft(sessionId)
                 if (!running) onTurnFinished(sessionId)
             }
@@ -1570,7 +1691,7 @@ class SessionStore @Inject constructor(
         // (AllowSession) use that result to keep the grant consistent with its ledger entry.
         suspend fun audit(scope: String, result: String, risk: Risk?, outward: Boolean?, preset: String,
                           source: String = ApprovalAudit.SOURCE_ENGINE, ruleId: String? = null,
-                          rejectReason: String? = null): Boolean = try {
+                          rejectReason: String? = null, intentDigest: String? = null): Boolean = try {
             appendLocal(sessionId, ApprovalAudit.TYPE, ApprovalAudit.record(
                 tool = tool,
                 scope = scope,
@@ -1591,6 +1712,7 @@ class SessionStore @Inject constructor(
                 fullCapability = ctx.fullCapability,
                 contentSource = ctx.contentSource,
                 rejectReason = rejectReason,
+                intentDigest = intentDigest,
             ), forcePersist = true)
         } catch (t: Throwable) {
             // A cancelled approval (engine exiting mid-write) must propagate cancellation, not be
@@ -1624,8 +1746,11 @@ class SessionStore @Inject constructor(
         val foreground = foregroundOf()
         val currentSettings = settings.current()
         val experienceOn = currentSettings.experienceEnabled
-        // One decision table owns the layer precedence (preset > session grant > ratified call > card).
+        // One decision table owns the layer precedence (preset > task grant > session grant > ratified call > card).
         // The side effects (audit, binding) stay here so every auto-allow leaves the same trace.
+        // Task-scoped grant lookup reuses the same delegation predicate as the session grant: a call
+        // that could never receive "always allow" cannot ride an earlier task grant either.
+        val intentHit = if (ctx.canDelegate) intentGrants.allows(sessionId, ctx.scope) else null
         val gate = PermissionGate.decide(tool, PermissionGate.Query(
             preset = live.preset,
             risk = ctx.risk,
@@ -1636,6 +1761,7 @@ class SessionStore @Inject constructor(
             canDelegate = ctx.canDelegate,
             // Evaluated lazily: Full/Ask preset fast paths never need a grant or ratified-call scan.
             sessionGranted = ctx.canDelegate && sessionGrants.allows(sessionId, ctx.scope) != null,
+            intentGranted = intentHit != null,
             approvedCallMatched = experienceOn && ctx.canDelegate && !ctx.outward && ApprovedCalls.matches(
                 currentSettings.approvedCalls, ctx, foreground,
                 appVersion = io.github.jackwener.dsh.BuildConfig.VERSION_CODE,
@@ -1646,11 +1772,13 @@ class SessionStore @Inject constructor(
             is PermissionGate.Decision.Allow -> {
                 val scope = when (gate.source) {
                     PermissionGate.Source.PRESET -> ApprovalAudit.SCOPE_PRESET
+                    PermissionGate.Source.INTENT_GRANT -> ApprovalAudit.SCOPE_INTENT_GRANT
                     PermissionGate.Source.SESSION_GRANT -> ApprovalAudit.SCOPE_SESSION_GRANT
                     PermissionGate.Source.APPROVED_CALL -> ApprovalAudit.SCOPE_APPROVED_CALL
                     PermissionGate.Source.TRUSTED_SCREEN_TARGET -> ApprovalAudit.SCOPE_APPROVED_CALL
                 }
-                audit(scope, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, live.preset.id)
+                audit(scope, ApprovalAudit.RESULT_ALLOWED_ONCE, ctx.risk, ctx.outward, live.preset.id,
+                    intentDigest = intentHit?.takeIf { gate.source == PermissionGate.Source.INTENT_GRANT }?.digest)
                 bindApproved()
                 return "allowed-once"
             }
@@ -1678,6 +1806,11 @@ class SessionStore @Inject constructor(
         val scopeKey = if (unitEligible) "$tool\n$args\n${foreground.orEmpty()}" else key
         val arrival = approvalUnits.arrive(sessionId, scopeKey, key, unitEligible)
 
+        // What "allow this kind for the task" covers: the anchor scope plus the sibling folder
+        // writers that pass the tool-level guard. Computed once so the card's promise and the
+        // minted grant cannot drift apart.
+        val intentBundle = if (ctx.canDelegate) IntentScopes.bundle(ctx.scope, ::canBundleTool) else emptyList()
+
         // Every member records its own decision in the ledger; the unit only decides where it came from.
         suspend fun settle(outcome: ApprovalOutcome): String {
             android.util.Log.i(TAG, "approval $tool answered $outcome; preset now ${flowOf(sessionId).value.preset.id}")
@@ -1701,6 +1834,23 @@ class SessionStore @Inject constructor(
                         ctx.risk, ctx.outward, flowOf(sessionId).value.preset.id,
                     )
                     if (delegateNow && recorded) sessionGrants.grant(sessionId, ctx.scope).also { _grantsRevision.update { it + 1 } }
+                    bindApproved()
+                    "allowed-once"
+                }
+                ApprovalOutcome.IntentGrant -> {
+                    // Same re-check as AllowSession: the card may predate untrusted content, and a
+                    // grant whose ledger entry failed to persist is withheld (the call still runs once).
+                    val delegateNow = ctx.canGrantSession(flowOf(sessionId).value.untrustedSinceUser)
+                    val recorded = audit(
+                        if (delegateNow) ApprovalAudit.SCOPE_INTENT_GRANT else ApprovalAudit.SCOPE_CARD,
+                        if (delegateNow) ApprovalAudit.RESULT_ALLOW_INTENT else ApprovalAudit.RESULT_ALLOWED_ONCE,
+                        ctx.risk, ctx.outward, flowOf(sessionId).value.preset.id,
+                        intentDigest = if (delegateNow) IntentScopes.digestOf(intentBundle) else null,
+                    )
+                    if (delegateNow && recorded) {
+                        intentGrants.grant(sessionId, intentBundle)
+                        _grantsRevision.update { it + 1 }
+                    }
                     bindApproved()
                     "allowed-once"
                 }
@@ -1767,16 +1917,11 @@ class SessionStore @Inject constructor(
                 // preflight-verifiable: the approver sees what will happen without opening an
                 // activity that occludes the screen they were using. Dangerous, outward, unverified
                 // or truncated calls keep the full card.
-                val foregroundNow = AppVisibility.isForeground
-                val preview = if (foregroundNow) null else ApprovalIntent.notificationPreview(ctx.intent, tool)
-                val quickAnswer = if (!foregroundNow && preview != null && NotificationApproval.allowsQuickAnswer(
-                        tool, ctx.risk, ctx.outward, descriptor?.preflightVerifiable ?: false,
-                        ctx.intent.confidence, preview.endsWith("…"))) key else null
-                if (quickAnswer != null) quickAnswerBindings[key] = QuickAnswerBinding(foreground, System.currentTimeMillis())
                 try {
                     val canAlways = ctx.canDelegate
                     val shownScope = if (canAlways) ctx.scope else null
                     val outcome = awaitCard(sessionId, PendingApproval(key, sessionId, tool, callId, p.s("reason"), args, ctx.risk, canAlways, shownScope,
+                        intentScopes = if (intentBundle.size > 1) intentBundle else emptyList(),
                         untrusted = ctx.untrusted, outward = ctx.outward, unrestricted = ctx.unrestricted,
                         intent = ctx.intent, preflightVerifiable = descriptor?.preflightVerifiable ?: false,
                         finalitySink = ctx.finalitySink, ruleId = ruleId?.toString(),
@@ -1790,10 +1935,15 @@ class SessionStore @Inject constructor(
                         screenTrustKey = screenTrustKey,
                         canTrustScreenTarget = screenTrustKey != null,
                     ), key, approvals, deferred) {
-                        if (!foregroundNow) announceWaiting(
-                            sessionId, context.getString(R.string.notif_approval_title),
-                            context.getString(R.string.notif_approval_text,
-                                preview), requestKey = quickAnswer)
+                        if (cardUnseen(sessionId)) {
+                            val preview = ApprovalIntent.notificationPreview(ctx.intent, tool)
+                            val quickAnswer = if (ctx.quickAnswerEligible(preview.truncated)) key else null
+                            if (quickAnswer != null) quickAnswerBindings[key] = QuickAnswerBinding(foreground, System.currentTimeMillis())
+                            announceWaiting(
+                                sessionId, context.getString(R.string.notif_approval_title),
+                                context.getString(R.string.notif_approval_text,
+                                    preview.text), requestKey = quickAnswer)
+                        }
                     }
                     // Publish the single decision to every follower; each completes its own deferred.
                     approvalUnits.decide(key, outcome).forEach { (fk, fo) -> approvals[fk]?.complete(fo) }
@@ -1846,6 +1996,16 @@ class SessionStore @Inject constructor(
     }
 
     /**
+     * Tool-level guard for a sibling in a task-scoped bundle: the same criteria that make a call
+     * delegable, minus the per-call checks (unknown arguments, once-only call shapes) that only a
+     * concrete call can answer. Anything a card may not grant for a whole task stays out.
+     */
+    private fun canBundleTool(tool: String): Boolean {
+        val d = capabilities.descriptor(tool) ?: return false
+        return ApprovalPolicy.grantableTool(tool, d.risk, d.finalitySink, d.preflightVerifiable)
+    }
+
+    /**
      * Shows [card] in [owner]'s composer slot (queued behind earlier cards of its kind) until
      * [deferred] is answered, or the request is cancelled because its engine generation ended. The
      * card always leaves the slot, even when the waiting coroutine is cancelled.
@@ -1873,6 +2033,9 @@ class SessionStore @Inject constructor(
             }
         }
     }
+
+    /** The skill this turn loaded, if any: display-only provenance for a rule the turn writes. */
+    suspend fun recentSkill(sessionId: String): String? = SkillProvenance.recent(flowOf(sessionId).value.events)
 
     private suspend fun callArguments(root: String, own: String?, callId: String?): String? {
         callId ?: return null
@@ -1974,7 +2137,7 @@ class SessionStore @Inject constructor(
         val deferred = CompletableDeferred<JsonElement>()
         questions[key] = deferred
         return awaitCard(owner, PendingQuestion(key, owner, qs), key, questions, deferred) {
-            if (!AppVisibility.isForeground) announceWaiting(owner, context.getString(R.string.notif_question_title), qs.firstOrNull()?.text)
+            if (cardUnseen(owner)) announceWaiting(owner, context.getString(R.string.notif_question_title), qs.firstOrNull()?.text)
         }
     }
 
@@ -2010,7 +2173,7 @@ class SessionStore @Inject constructor(
         val deferred = CompletableDeferred<Boolean>()
         permissions[key] = deferred
         return awaitCard(owner, PendingPermission(key, owner, toolName, permissionIdFor(what), what), key, permissions, deferred) {
-            if (!AppVisibility.isForeground) announceWaiting(owner, context.getString(R.string.perm_card_strip), what)
+            if (cardUnseen(owner)) announceWaiting(owner, context.getString(R.string.perm_card_strip), what)
         }
     }
 
@@ -2042,7 +2205,7 @@ class SessionStore @Inject constructor(
         return try {
             val what = wanted ?: context.getString(R.string.saf_grant_any)
             awaitCard(owner, PendingPermission(key, owner, toolName, null, what, safPath = wanted ?: ""), key, storageGrants, deferred) {
-                if (!AppVisibility.isForeground) announceWaiting(owner, context.getString(R.string.perm_card_strip), what)
+                if (cardUnseen(owner)) announceWaiting(owner, context.getString(R.string.perm_card_strip), what)
             }
         } finally {
             storageGrantCtx.remove(key)
@@ -2152,9 +2315,12 @@ class SessionStore @Inject constructor(
     private suspend fun onTurnFinished(sessionId: String) {
         // Turn 根仅本轮有效：turn 结束即清理，expiresAt 只是时间兜底。
         safRootsStore.get().revokeSession(sessionId, setOf(io.github.jackwener.dsh.core.capability.tools.SafScope.Turn))
+        // 本任务内授权同理：回合结束即整组失效，TTL 只是兜底（与 Turn 根同一语义）。
+        if (intentGrants.revokeSession(sessionId) > 0) _grantsRevision.update { it + 1 }
         if (waitForNetwork(sessionId)) return
         val live = flowOf(sessionId).value
-        if (live.queue.isNotEmpty()) {
+        // 被本轮取消收尾的会话（stop/hold）：队列消息交回输入框（settleTurn 已清队列），不再自动发出。
+        if (live.queue.isNotEmpty() && sessionId !in stoppingTurns) {
             val next = live.queue.first()
             mutate(sessionId) { it.copy(queue = it.queue.drop(1)) }
             scope.launch { prompt(sessionId, next.text) }

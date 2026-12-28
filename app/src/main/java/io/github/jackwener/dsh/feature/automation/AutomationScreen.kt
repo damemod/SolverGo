@@ -218,6 +218,7 @@ private fun RuleCard(r: RuleRow, zh: Boolean, onClick: () -> Unit, onToggle: (Bo
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(r.spec?.name ?: "#${r.entity.id}", style = DshType.s14m, color = if (r.entity.enabled) c.labelPrimary else c.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             r.spec?.let { Text(describeTrigger(it.trigger, zh), style = DshType.xs13, color = c.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            r.spec?.sourceSkill?.let { Text(stringResource(R.string.rule_from_skill, it), style = DshType.xxs12, color = c.labelCaption, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 r.spec?.let { Tag(stringResource(if (it.action is RuleAction.Steps) R.string.rule_fixed_steps else R.string.rule_agent_run), if (it.action is RuleAction.Steps) Tone.Success else Tone.Info) }
                 Text(r.entity.lastFiredAt?.let { stringResource(R.string.rule_last_fired, Fmt.relative(context, it)) } ?: stringResource(R.string.rule_never_fired),
