@@ -59,6 +59,24 @@
 
 ## 已晋升（门禁 / AGENTS.md）
 
+## 审批、污化与设备读屏
+
+**新增或改名工具时必同批更新 `ToolSources.UNTRUSTED_TOOLS` 与 `ToolSourcesClassificationTest` 冻结清单，禁止把静态清单降格为纯展示元数据。**
+- `ToolSources.kt:57` 的 `if (!isUntrusted(tool)) return false` 让静态白名单成为结果驱动污化判定的前置闸门，漏标即 fail-open；`Slots.kt:576` 曾无参调用含 `%1$s` 的 `why_untrusted` 导致运行期 `MissingFormatArgumentException`；`22e04cb` 补齐原因参数与冻结 73 工具分类守卫。
+- Seen 1× (2026-12-28).
+
+**审批与状态提醒路径禁止抢占前台 Activity 或打断输入；非交互提醒走通知栏/悬浮窗内嵌，交互前必须保留当前输入焦点。**
+- `DshUi.kt` 的 `startActivity` 会把用户从前台应用拉出并打断输入，是「弹卡顶掉输入」「点悬浮窗被弹回 App」的共同根因；`22e04cb` 在 `NotificationApproval.allowsQuickAnswer`、`QuickActivity.kt` 与 `FloatingBallService.showQuickPanel` 收敛，并由 `TypingOcclusionTest` 锁定。
+- Seen 1× (2026-12-28).
+
+**来自外部内容或自由文本审批理由的摘要只能内存渲染，禁止落盘、写入审计或参与放行判定；结构化决策只用受控枚举与工具结果驱动信号。**
+- `MemoryLogic.kt:242-267` 的 `denialEpisode` 丢弃引擎/模型自由文本 `reason`，只存受控枚举；`SessionStore.kt:393-423` 的 `untrustedSummaries` 仅内存级，随本轮与 `clearUntrusted` 清零；`22e04cb` 由 `ApprovalExplanation.kt:55` 渲染摘要。
+- Seen 1× (2026-12-28).
+
+**涉及多 display 的 shell 输出解析禁止依赖压缩格式；必显式按 display id 选定唯一窗口，并在点击前校验节点身份与界面未变更。**
+- `ShellUiReader.kt:211-212` 的 `--compressed` 把多 display 压为单行，导致设备侧 line-address sed 无法唯一选定 display（报 `multiple displays; refusing to use the dump`）；`22e04cb` 移除该参数并在 `AgentScreen.kt:159-181`、`ScreenTools.kt:650-653` 绑定 display 与点击前身份校验（`screen_changed`）。
+- Seen 1× (2026-12-28).
+
 - **所有页面返回交由 `NavHost` 接管，`BackHandler` 仅允许用于白名单内的瞬态浮层** → `BackHandlerAllowlistTest`（`app/src/test/java/io/github/jackwener/dsh/nav/BackHandlerAllowlistTest.kt`）。
 - **已发布 Room 版本升级必提供原地 `Migration`，禁止静默清空用户会话** → `MigrationTest`（`app/src/test/java/io/github/jackwener/dsh/core/data/MigrationTest.kt`）+ `AGENTS.md` #3。
 - **所有已发语言必在 `locales_config.xml` 登记且与默认 `values/strings*.xml` 保持 key 与占位符完全一致，非中文语种禁残留中文**（`e6a4e9d`、`ae15320`）→ `LocalesConfigTest` + `StringsParityTest`（`app/src/test/java/io/github/jackwener/dsh/core/platform/`）。
