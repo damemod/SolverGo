@@ -356,6 +356,8 @@ private fun GeneralSection(vm: SettingsViewModel, onAddProvider: (String) -> Uni
         // switch stays in 入口点 because enabling it needs the overlay grant.
         if (s.floatingBall && canOverlay) SettingsRow(stringResource(R.string.ball_status_setting), stringResource(R.string.ball_status_setting_desc),
             trailing = { DSwitch(s.ballStatus, { vm.setBallStatus(it) }) })
+        if (s.floatingBall && canOverlay && s.agentScreen) SettingsRow(stringResource(R.string.ball_mini_setting), stringResource(R.string.ball_mini_setting_desc),
+            trailing = { DSwitch(s.ballMini, { vm.setBallMini(it) }) })
         if (s.floatingBall && canOverlay) SettingsRow(stringResource(R.string.ball_size_setting), stringResource(R.string.ball_size_setting_desc), stacked = true) {
             Segmented(listOf(stringResource(R.string.ball_size_small), stringResource(R.string.ball_size_medium), stringResource(R.string.ball_size_large)),
                 s.ballSize.ordinal, { vm.setBallSize(BallSize.entries[it]) })

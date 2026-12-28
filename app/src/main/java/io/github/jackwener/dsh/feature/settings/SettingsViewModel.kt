@@ -231,6 +231,7 @@ class SettingsViewModel @Inject constructor(
     val permissionTick = MutableStateFlow(0)
     fun setBall(on: Boolean) = viewModelScope.launch { repo.setFloatingBall(on); FloatingBallService.setEnabled(context, on) }
     fun setBallStatus(on: Boolean) = viewModelScope.launch { repo.setBallStatus(on) }
+    fun setBallMini(on: Boolean) = viewModelScope.launch { repo.setBallMini(on) }
     fun setBallSize(v: io.github.jackwener.dsh.core.data.BallSize) = viewModelScope.launch { repo.setBallSize(v) }
     fun setBallOpacity(v: io.github.jackwener.dsh.core.data.BallOpacity) = viewModelScope.launch { repo.setBallOpacity(v) }
     fun setLimits(daily: Long, session: Long) = viewModelScope.launch { repo.setLimits(daily, session) }

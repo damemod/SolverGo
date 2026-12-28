@@ -84,6 +84,7 @@ import javax.inject.Inject
 class QuickActivity : ComponentActivity() {
     @Inject lateinit var settingsRepo: SettingsRepository
     @Inject lateinit var store: SessionStore
+    @Inject lateinit var quickCapture: QuickScreenCapture
     private val vm: QuickViewModel by viewModels()
     private var useContext by mutableStateOf(false)
     /** Bumped when a summon asks to start listening (not saved: a rotation does not listen again). */
@@ -195,8 +196,7 @@ class QuickActivity : ComponentActivity() {
             val s = settingsRepo.currentCached() ?: kotlinx.coroutines.runBlocking { settingsRepo.current() }
             ScreenContext.applyPrivacy(s.screenBlocked, s.screenRedactionPatterns, s.screenRedactionByApp)
         } else if (!i.getBooleanExtra(EXTRA_SCREEN, false) && i.action != ACTION_RUN_TASK) {
-            val s = settingsRepo.currentCached() ?: kotlinx.coroutines.runBlocking { settingsRepo.current() }
-            ScreenContext.captureFromAccessibility(s.screenBlocked, s.screenRedactionPatterns, s.screenRedactionByApp)
+            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) { quickCapture.captureText() }
         }
     }
 
@@ -231,6 +231,7 @@ class QuickActivity : ComponentActivity() {
     }
 
     private fun handleIntent(i: Intent, freshPanel: Boolean, reopened: Boolean) {
+        if (i.getBooleanExtra(EXTRA_NEW_SESSION, false)) { vm.newSession(); return }
         // Ongoing notification tap: resolve the conversation that needs the user or runs right now.
         if (i.getBooleanExtra(EXTRA_OPEN_RUNNING, false)) {
             io.github.jackwener.dsh.service.TapTargets.running(store.status.value)?.let { vm.open(it) }
@@ -300,6 +301,8 @@ class QuickActivity : ComponentActivity() {
         const val EXTRA_SESSION = "session"
         /** Ongoing notification tap (Notifications.openRunning): resolve the running conversation at tap time. */
         const val EXTRA_OPEN_RUNNING = "open_running"
+        /** Start a fresh conversation from the floating menu without touching the current draft. */
+        const val EXTRA_NEW_SESSION = "new_session"
         private const val STATE_USE_CONTEXT = "use_context"
     }
 }

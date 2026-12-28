@@ -96,6 +96,7 @@ data class Settings(
     val floatingBall: Boolean = false,
     /** 操作时显示状态: the ball's status capsule, and the border while the agent operates the user's screen. */
     val ballStatus: Boolean = true,
+    val ballMini: Boolean = true,
     val ballSize: BallSize = BallSize.Medium,
     val ballOpacity: BallOpacity = BallOpacity.Medium,
     val dailyTokenLimit: Long = 0,
@@ -260,6 +261,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val safRoots = stringPreferencesKey("saf_roots_json")
         val ball = booleanPreferencesKey("floating_ball")
         val ballStatus = booleanPreferencesKey("ball_status")
+        val ballMini = booleanPreferencesKey("ball_mini")
         val ballSize = stringPreferencesKey("ball_size")
         val ballOpacity = stringPreferencesKey("ball_opacity")
         val dailyTokens = longPreferencesKey("daily_tokens")
@@ -353,6 +355,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         safRoots = this[K.safRoots]?.let { runCatching { json.decodeFromString(safRootList, it) }.getOrNull() } ?: emptyList(),
         floatingBall = this[K.ball] ?: false,
         ballStatus = this[K.ballStatus] ?: true,
+        ballMini = this[K.ballMini] ?: true,
         ballSize = this[K.ballSize]?.let { v -> BallSize.entries.firstOrNull { it.name == v } } ?: BallSize.Medium,
         ballOpacity = this[K.ballOpacity]?.let { v -> BallOpacity.entries.firstOrNull { it.name == v } } ?: BallOpacity.Medium,
         dailyTokenLimit = this[K.dailyTokens] ?: 0,
@@ -496,6 +499,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     }
     suspend fun setFloatingBall(on: Boolean) = context.store.edit { it[K.ball] = on }
     suspend fun setBallStatus(on: Boolean) = context.store.edit { it[K.ballStatus] = on }
+    suspend fun setBallMini(on: Boolean) = context.store.edit { it[K.ballMini] = on }
     suspend fun setBallSize(v: BallSize) = context.store.edit { it[K.ballSize] = v.name }
     suspend fun setBallOpacity(v: BallOpacity) = context.store.edit { it[K.ballOpacity] = v.name }
     suspend fun setLimits(daily: Long, session: Long) = context.store.edit {

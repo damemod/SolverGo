@@ -13,9 +13,7 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import io.github.jackwener.dsh.MainActivity
 import io.github.jackwener.dsh.R
-import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.platform.ActivityStarts
-import io.github.jackwener.dsh.service.DshAccessibilityService
 import kotlinx.coroutines.launch
 
 /**
@@ -35,16 +33,20 @@ class ShortcutActivity : Activity() {
         when (action) {
             ACTION_NEW -> startDirect(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_NEW_SESSION, true))
             ACTION_VOICE -> startDirect(Intent(this, QuickActivity::class.java).putExtra(QuickActivity.EXTRA_VOICE, true))
-            ACTION_SCREEN -> if (DshAccessibilityService.instance == null) {
-                Toast.makeText(app, R.string.ball_screen_needs_a11y, Toast.LENGTH_SHORT).show()
-                startDirect(Intent(this, QuickActivity::class.java))
-            } else ProcessLifecycleOwner.get().lifecycleScope.launch {
-                val s = EntryPointAccessors.fromApplication(app, ShortcutSettingsEntryPoint::class.java).settingsRepo().current()
-                if (ScreenContext.captureScreen(s.screenBlocked, s.screenRedactionPatterns, s.screenRedactionByApp))
+            ACTION_SCREEN -> ProcessLifecycleOwner.get().lifecycleScope.launch {
+                val ep = EntryPointAccessors.fromApplication(app, ShortcutSettingsEntryPoint::class.java)
+                val out = ep.quickCapture().capture()
+                if (out.ok) {
                     ActivityStarts.start(app, Intent(app, QuickActivity::class.java).putExtra(QuickActivity.EXTRA_SCREEN, true))
-                else {
-                    Toast.makeText(app, R.string.ball_screen_needs_a11y, Toast.LENGTH_SHORT).show()
-                    ActivityStarts.start(app, Intent(app, QuickActivity::class.java))
+                } else {
+                    val msg = when (out.failure) {
+                        QuickScreenCapture.Failure.Protected -> R.string.ball_screen_protected
+                        QuickScreenCapture.Failure.RedactionFailed -> R.string.ball_screen_redaction_failed
+                        QuickScreenCapture.Failure.ChannelUnavailable -> R.string.ball_screen_channel_unavailable
+                        else -> R.string.ball_screen_unavailable
+                    }
+                    Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                    if (out.failure != QuickScreenCapture.Failure.Protected) startDirect(Intent(app, QuickActivity::class.java))
                 }
             }
         }
@@ -72,5 +74,5 @@ class ShortcutActivity : Activity() {
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface ShortcutSettingsEntryPoint {
-    fun settingsRepo(): SettingsRepository
+    fun quickCapture(): QuickScreenCapture
 }

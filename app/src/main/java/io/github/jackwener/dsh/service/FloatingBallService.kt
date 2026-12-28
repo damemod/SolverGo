@@ -50,6 +50,7 @@ import io.github.jackwener.dsh.core.session.SessionStore
 import io.github.jackwener.dsh.feature.conversation.ToolPresentation
 import io.github.jackwener.dsh.feature.quick.QuickActivity
 import io.github.jackwener.dsh.feature.quick.ScreenContext
+import io.github.jackwener.dsh.feature.quick.QuickScreenCapture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -84,6 +85,7 @@ class FloatingBallService : Service() {
     @Inject lateinit var settings: SettingsRepository
     @Inject lateinit var hub: CapabilityHub
     @Inject lateinit var agentScreen: AgentScreen
+    @Inject lateinit var quickCapture: QuickScreenCapture
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var wm: WindowManager
     private var view: BallView? = null
@@ -93,10 +95,21 @@ class FloatingBallService : Service() {
     private var pulse: ObjectAnimator? = null
     private var capsule: TextView? = null
     /** Live miniature of the agent's background screen, shown beside the ball only while a display exists. */
-    private var mini: ImageView? = null
+    private var mini: MiniWindowView? = null
     private var activeDisplayId: Int? = null
     private var miniJob: Job? = null
     private var miniStamp = 0
+    /** The small window can be expanded and dragged independently; double-tapping its grip re-docks it. */
+    private var miniExpanded = false
+    private var miniDetached = false
+    private var miniFraction = 0.5f
+    private var miniFrameWidth = 240
+    private var miniOn = true
+    private var miniClosed = false
+    private var miniStill = 0
+    /** Single-tap fan menu; never shown while the ball is being dragged or our own UI is in front. */
+    private var menu: BallMenu? = null
+    private var menuOpen = false
     /** The conversation the capsule speaks for (tap opens it). */
     private var capsuleSession: String? = null
     private var border: ControlBorder? = null
@@ -135,6 +148,7 @@ class FloatingBallService : Service() {
             ballSize = settings.current().ballSize
             if (!destroyed) addBall()
         }
+        scope.launch { settings.settings.map { it.ballMini }.distinctUntilChanged().collect { miniOn = it; render() } }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -154,12 +168,13 @@ class FloatingBallService : Service() {
         }
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
         var lastTap = 0L
-        val singleTap = Runnable { if (!destroyed) open() }.also { singleTapCb = it }
+        val singleTap = Runnable { if (!destroyed) toggleMenu() }.also { singleTapCb = it }
         val doubleTapMs = ViewConfiguration.getDoubleTapTimeout().toLong()
         var lastMoveX = 0f; var lastMoveAt = 0L; var velocityX = 0f
         v.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
+                    v.removeCallbacks(singleTap)
                     downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y
                     lastMoveX = e.rawX; lastMoveAt = e.eventTime; velocityX = 0f
                     gesture.down(SystemClock.uptimeMillis(), canStop = running)
@@ -169,15 +184,18 @@ class FloatingBallService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     lp.x = startX + (e.rawX - downX).toInt(); lp.y = startY + (e.rawY - downY).toInt()
                     runCatching { wm.updateViewLayout(v, lp) }
+                    placeMini()
                     val dt = (e.eventTime - lastMoveAt).coerceAtLeast(1L)
                     velocityX = (e.rawX - lastMoveX) * 1000f / dt
                     lastMoveX = e.rawX; lastMoveAt = e.eventTime
                     if (!dragging && (abs(e.rawX - downX) >= BallGesture.SLOP_PX || abs(e.rawY - downY) >= BallGesture.SLOP_PX)) {
+                        v.removeCallbacks(singleTap); lastTap = 0L
                         dragging = true; holdJob?.cancel(); gesture.moved(); v.progress = 0f; render()
                     }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    v.removeCallbacks(singleTap); lastTap = 0L
                     holdJob?.cancel(); gesture.cancel(); v.progress = 0f; dragging = false; placeCapsule(); render(); true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -196,6 +214,7 @@ class FloatingBallService : Service() {
                             else { lastTap = e.eventTime; v.postDelayed(singleTap, doubleTapMs) }
                         }
                         else -> {
+                            v.removeCallbacks(singleTap); lastTap = 0L
                             // Re-read the screen on every drop; a deliberate fling crosses to the other edge.
                             val w = screenSize(wm).first
                             val onRight = BallGesture.flingSide(lp.x, geo.window, w, velocityX) ?: (lp.x + geo.window / 2 >= w / 2)
@@ -203,7 +222,7 @@ class FloatingBallService : Service() {
                             runCatching { wm.updateViewLayout(v, lp) }
                         }
                     }
-                    placeCapsule(); render()
+                    placeCapsule(); placeMini(); placeMenu(); render()
                     true
                 }
                 else -> false
@@ -232,7 +251,10 @@ class FloatingBallService : Service() {
         holdJob = scope.launch {
             while (true) {
                 val at = gesture.nextAt() ?: break
-                delay((at - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+                // Interpolate the 700 ms fill so the progress ring animates continuously, not in two jumps.
+                val step = if (gesture.state == BallGesture.State.Filling) 32L
+                    else (at - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+                delay(step)
                 if (gesture.tick(SystemClock.uptimeMillis())) {
                     v.progress = 1f
                     v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
@@ -250,9 +272,12 @@ class FloatingBallService : Service() {
         val shooting = shotHides > 0
         view?.visibility = when { inFront -> View.GONE; shooting -> View.INVISIBLE; else -> View.VISIBLE }
         view?.alpha = if (capsuleSession != null || running || dragging) 1f else idleOpacity
-        capsule?.visibility = if (statusOn && !inFront && !shooting && !dragging && capsuleSession != null) View.VISIBLE else View.GONE
-        mini?.visibility = if (statusOn && !inFront && !shooting && !dragging && activeDisplayId != null) View.VISIBLE else View.GONE
+        val showMini = miniOn && !miniClosed && !inFront && !shooting && activeDisplayId != null
+        mini?.visibility = if (showMini) View.VISIBLE else View.GONE
         placeMini()
+        capsule?.visibility = if (statusOn && !inFront && !shooting && !dragging && capsuleSession != null) View.VISIBLE else View.GONE
+        placeCapsule()
+        if (!showMini || !statusOn || dragging || inFront || shooting) closeMenu()
         val showBorder = statusOn && controlling && !shooting && (border != null || addBorder())
         border?.visibility = if (showBorder) View.VISIBLE else View.GONE
         if (showBorder && borderPulse == null) borderPulse = ObjectAnimator.ofFloat(border, View.ALPHA, 1f, 0.45f).apply {
@@ -262,18 +287,27 @@ class FloatingBallService : Service() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    /** One overlay window showing the background screen's live frame — SolverGo's unique remote affordance. */
+    /** One overlay window showing the background screen's live frame, with a grip header for size and close. */
     private fun addMini() {
-        val m = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            background = GradientDrawable().apply {
-                setColor(0xE60F1115.toInt()); setStroke(dp(1), 0x33FFFFFF.toInt()); cornerRadius = dp(10).toFloat()
-            }
-            contentDescription = getString(R.string.agent_preview_working)
+        val m = MiniWindowView(this).apply {
             visibility = View.GONE
-            setOnClickListener { open() }
+            onOpenPanel = { open() }
+            onToggleSize = { toggleMini() }
+            onClose = { miniClosed = true; render() }
+            onRedock = { miniDetached = false; placeMini() }
+            onDragStart = { miniDetached = true }
+            onDrag = { x, y ->
+                val (sw, sh) = screenSize(wm)
+                (layoutParams as? WindowManager.LayoutParams)?.let { mlp ->
+                    val (cx, cy) = MiniWindowGeometry.clamp(x, y, mlp.width, mlp.height, sw, sh)
+                    mlp.x = cx; mlp.y = cy
+                    miniFraction = MiniWindowGeometry.fraction(cy, mlp.height, sh)
+                    runCatching { wm.updateViewLayout(this@FloatingBallService.mini, mlp) }
+                }
+            }
         }
-        val lp = WindowManager.LayoutParams(dp(96), dp(176), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        val sizes = MiniWindowGeometry.sizes(resources.displayMetrics.density, 0, 0, ::dp)
+        val lp = WindowManager.LayoutParams(sizes.compactW, sizes.compactH, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
         if (runCatching { wm.addView(m, lp) }.isFailure) return
         mini = m
@@ -286,35 +320,68 @@ class FloatingBallService : Service() {
         val lp = v.layoutParams as? WindowManager.LayoutParams ?: return
         val mlp = m.layoutParams as? WindowManager.LayoutParams ?: return
         val (w, h) = screenSize(wm)
-        val onRight = lp.x + geo.window / 2 >= w / 2
-        val gap = dp(6)
-        mlp.x = (if (onRight) lp.x - mlp.width - gap else lp.x + geo.window + gap).coerceIn(0, (w - mlp.width).coerceAtLeast(0))
-        mlp.y = (lp.y + geo.window / 2 - mlp.height / 2).coerceIn(0, (h - mlp.height).coerceAtLeast(0))
+        val (x, y) = if (miniDetached) {
+            MiniWindowGeometry.clamp(mlp.x, MiniWindowGeometry.yOf(miniFraction, mlp.height, h), mlp.width, mlp.height, w, h)
+        } else {
+            MiniWindowGeometry.docked(lp.x, lp.y, lp.width, lp.height, mlp.width, mlp.height, w, h, dp(6))
+        }
+        mlp.x = x; mlp.y = y
         runCatching { wm.updateViewLayout(m, mlp) }
     }
 
-    /** Follows the background display; unchanged frames never redraw. */
+    /** Tap toggles compact/expanded around the window's center; drag detaches, double tap re-docks. */
+    private fun toggleMini() {
+        val m = mini ?: return
+        val mlp = m.layoutParams as? WindowManager.LayoutParams ?: return
+        val (w, h) = screenSize(wm)
+        val sizes = MiniWindowGeometry.sizes(resources.displayMetrics.density, w, h, ::dp)
+        miniExpanded = !miniExpanded
+        m.setExpanded(miniExpanded)
+        val centerX = mlp.x + mlp.width / 2
+        val centerY = mlp.y + mlp.height / 2
+        mlp.width = if (miniExpanded) sizes.expandedW else sizes.compactW
+        mlp.height = if (miniExpanded) sizes.expandedH else sizes.compactH
+        miniFraction = MiniWindowGeometry.fraction(centerY - mlp.height / 2, mlp.height, h)
+        if (miniDetached) {
+            val (x, y) = MiniWindowGeometry.clamp(centerX - mlp.width / 2, MiniWindowGeometry.yOf(miniFraction, mlp.height, h), mlp.width, mlp.height, w, h)
+            mlp.x = x; mlp.y = y
+            miniFraction = MiniWindowGeometry.fraction(y, mlp.height, h)
+            runCatching { wm.updateViewLayout(m, mlp) }
+        } else placeMini()
+        activeDisplayId?.let { followMini(it) }
+    }
+
+    /** Follows the background display; pauses while hidden and backs off on unchanged frames. */
     private fun followMini(displayId: Int?) {
-        if (displayId == activeDisplayId) return
+        val wantWidth = if (miniExpanded) 480 else 240
+        if (displayId == activeDisplayId && wantWidth == miniFrameWidth) return
         activeDisplayId = displayId
+        miniFrameWidth = wantWidth
         miniJob?.cancel(); miniJob = null
+        miniClosed = false
+        miniStill = 0
         if (displayId != null && mini == null) addMini()
         if (displayId != null) {
             miniJob = scope.launch {
                 while (true) {
-                    val jpeg = agentScreen.frame(displayId, 240)
+                    if (mini?.visibility != View.VISIBLE || !miniOn) { delay(500); continue }
+                    val jpeg = agentScreen.frame(displayId, miniFrameWidth)
                     if (jpeg != null) {
                         val stamp = jpeg.contentHashCode()
                         if (stamp != miniStamp) {
                             miniStamp = stamp
-                            val bmp = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) }
-                            mini?.setImageBitmap(bmp)
+                            miniStill = 0
+                            withContext(Dispatchers.Default) { mini?.setFrame(jpeg) }
                         }
-                    } else mini?.setImageDrawable(null)
+                    } else mini?.setFrame(null)
+                    if (mini?.visibility == View.VISIBLE && miniOn && miniStamp != 0) {
+                        miniStill++
+                        if (miniStill >= 4) { delay(1500); continue }
+                    }
                     delay(500)
                 }
             }
-        } else mini?.setImageDrawable(null)
+        } else mini?.setFrame(null)
         render()
     }
 
@@ -359,6 +426,7 @@ class FloatingBallService : Service() {
         runCatching { wm.updateViewLayout(v, lp) }
         capsule?.let { c -> (c.layoutParams as? WindowManager.LayoutParams)?.let { sizeCapsule(c, it) } }
         placeCapsule()
+        placeMini()
     }
 
     /** Beside the ball, on the side of the screen with room (the ball docks to an edge). */
@@ -366,14 +434,62 @@ class FloatingBallService : Service() {
         val c = capsule ?: return
         val ball = view?.layoutParams as? WindowManager.LayoutParams ?: return
         val lp = c.layoutParams as? WindowManager.LayoutParams ?: return
-        val w = screenSize(wm).first
+        val (w, h) = screenSize(wm)
         val gap = geo.capsuleGap
         val onRight = ball.x + ball.width / 2 >= w / 2
         lp.gravity = Gravity.TOP or if (onRight) Gravity.END else Gravity.START
         lp.x = if (onRight) w - ball.x + gap else ball.x + ball.width + gap
-        lp.y = ball.y + (ball.height - lp.height) / 2
+        // The mini window and the capsule share the ball's free side; stack them instead of overlapping.
+        val m = mini?.takeIf { it.visibility == View.VISIBLE }
+        val mlp = m?.layoutParams as? WindowManager.LayoutParams
+        lp.y = BallOverlayLayout.capsuleY(ball.y, ball.height, lp.height, mlp?.y, mlp?.height, dp(6), h)
         c.maxWidth = minOf(dp(240), w - ball.width - dp(32))
         runCatching { wm.updateViewLayout(c, lp) }
+    }
+
+    /** Icon-only quick actions on a single tap; NeedsYou still taps the capsule directly. */
+    private fun toggleMenu() {
+        if (menuOpen) { closeMenu(); return }
+        if (view == null || inFront || shotHides > 0 || dragging || !Settings.canDrawOverlays(this)) return
+        if (menu == null) {
+            val m = BallMenu(this, listOf(
+                Triple(R.drawable.dsw_panel_left_outline, R.string.ball_menu_open) { open() },
+                Triple(R.drawable.dsw_camera_outline, R.string.ball_menu_screen) { sendScreen() },
+                Triple(R.drawable.dsw_microphone_outline, R.string.ball_menu_voice) { openVoice() },
+                Triple(R.drawable.dsw_new_chat_outline, R.string.new_session) { openNewSession() },
+                Triple(R.drawable.dsw_close_outline, R.string.ball_menu_hide) { stopSelf() }
+            )) { closeMenu() }
+            val lp = WindowManager.LayoutParams(0, 0, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                PixelFormat.TRANSLUCENT).apply {
+                gravity = Gravity.TOP or Gravity.START
+                @SuppressLint("ClickableViewAccessibility")
+                m.setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE) m.onOutsideTouch() else false }
+            }
+            if (runCatching { wm.addView(m, lp) }.isFailure) return
+            menu = m
+        }
+        menuOpen = true
+        placeMenu()
+        menu?.visibility = View.VISIBLE
+    }
+
+    private fun closeMenu() {
+        if (!menuOpen) return
+        menuOpen = false
+        menu?.visibility = View.GONE
+    }
+
+    private fun placeMenu() {
+        val m = menu ?: return
+        val ball = view?.layoutParams as? WindowManager.LayoutParams ?: return
+        val lp = m.layoutParams as? WindowManager.LayoutParams ?: return
+        val (sw, sh) = screenSize(wm)
+        val (mw, mh) = m.size()
+        lp.width = mw; lp.height = mh
+        val (x, y) = BallMenu.position(ball.x, ball.y, ball.width, ball.height, mw, mh, sw, sh, dp(8))
+        lp.x = x; lp.y = y
+        runCatching { wm.updateViewLayout(m, lp) }
     }
 
     /** False when the overlay permission is gone: the service stops (the ball cannot be shown either). */
@@ -519,14 +635,22 @@ class FloatingBallService : Service() {
 
     /** Captures the main screen (screenshot without the ball, plus its text) and opens the quick panel with it attached. */
     private fun sendScreen() {
+        closeMenu()
         if (view == null) return
         scope.launch {
-            val s = settings.current()
-            if (!ScreenContext.captureScreen(s.screenBlocked, s.screenRedactionPatterns, s.screenRedactionByApp)) {
-                Toast.makeText(this@FloatingBallService, R.string.ball_screen_needs_a11y, Toast.LENGTH_SHORT).show()
-                return@launch open()
+            val out = quickCapture.capture()
+            if (out.ok) {
+                ActivityStarts.start(this@FloatingBallService, Intent(this@FloatingBallService, QuickActivity::class.java).putExtra(QuickActivity.EXTRA_SCREEN, true))
+                return@launch
             }
-            ActivityStarts.start(this@FloatingBallService, Intent(this@FloatingBallService, QuickActivity::class.java).putExtra(QuickActivity.EXTRA_SCREEN, true))
+            val msg = when (out.failure) {
+                QuickScreenCapture.Failure.Protected -> R.string.ball_screen_protected
+                QuickScreenCapture.Failure.RedactionFailed -> R.string.ball_screen_redaction_failed
+                QuickScreenCapture.Failure.ChannelUnavailable -> R.string.ball_screen_channel_unavailable
+                else -> R.string.ball_screen_unavailable
+            }
+            Toast.makeText(this@FloatingBallService, msg, Toast.LENGTH_SHORT).show()
+            if (out.failure != QuickScreenCapture.Failure.Protected) open()
         }
     }
 
@@ -545,13 +669,21 @@ class FloatingBallService : Service() {
     }
 
     /** A tap: the conversation waiting for the user or running in the quick panel (never a new one, #39), else the plain summon. */
-    private fun open() = go(TapTargets.ball(store.status.value, capsuleSession))
+    private fun open() { closeMenu(); go(TapTargets.ball(store.status.value, capsuleSession)) }
+
+    private fun openNewSession() {
+        closeMenu()
+        ActivityStarts.start(this, Intent(this, QuickActivity::class.java).putExtra(QuickActivity.EXTRA_NEW_SESSION, true))
+    }
 
     private fun go(target: TapTarget) = ActivityStarts.start(this, Intent(this, QuickActivity::class.java).apply {
         target.sessionId?.let { putExtra(QuickActivity.EXTRA_SESSION, it) }
     })
 
-    private fun openVoice() = ActivityStarts.start(this, Intent(this, QuickActivity::class.java).putExtra(QuickActivity.EXTRA_VOICE, true))
+    private fun openVoice() {
+        closeMenu()
+        ActivityStarts.start(this, Intent(this, QuickActivity::class.java).putExtra(QuickActivity.EXTRA_VOICE, true))
+    }
 
     override fun onDestroy() {
         destroyed = true
@@ -564,8 +696,8 @@ class FloatingBallService : Service() {
         borderPulse?.cancel(); borderPulse = null
         ProcessLifecycleOwner.get().lifecycle.removeObserver(appInFront)
         val wm = getSystemService(WindowManager::class.java)
-        listOfNotNull(view, capsule, mini, border).forEach { runCatching { wm.removeView(it) } }
-        view = null; capsule = null; mini = null; border = null
+        listOfNotNull(view, capsule, mini, menu, border).forEach { runCatching { wm.removeView(it) } }
+        view = null; capsule = null; mini = null; menu = null; border = null
         super.onDestroy()
     }
 
