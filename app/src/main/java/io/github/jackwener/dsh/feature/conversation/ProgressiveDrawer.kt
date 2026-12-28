@@ -28,7 +28,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -135,14 +134,15 @@ fun ProgressiveDrawer(
         val width = remember(metrics) { Animatable(targetPx) }
         var dragging by remember { mutableStateOf(false) }
         // Release velocity of the last drag (dp/s), handed to the settle so the drawer keeps moving
-        // the way the finger left it instead of restarting from rest.
-        var settleDp by remember { mutableFloatStateOf(0f) }
+        // the way the finger left it instead of restarting from rest. Plain holder: it is read only
+        // by the settle effect, never in composition, so it must not be Compose state.
+        val settleDp = remember { floatArrayOf(0f) }
         val c = Dsh.colors
         val reduced = LocalReducedMotion.current
         LaunchedEffect(stop, targetPx, dragging, reduced) {
             if (!dragging && width.value != targetPx) {
-                val vu = settleDp.coerceIn(-2500f, 2500f) * density.density
-                settleDp = 0f
+                val vu = settleDp[0].coerceIn(-2500f, 2500f) * density.density
+                settleDp[0] = 0f
                 if (reduced) width.snapTo(targetPx)
                 else width.animateTo(targetPx,
                     animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow, 1f),
@@ -181,7 +181,7 @@ fun ProgressiveDrawer(
                 width = width,
                 from = stop,
                 onStart = { dragging = true },
-                onEnd = { next, vel -> dragging = false; settleDp = vel; onStopChange(next) },
+                onEnd = { next, vel -> dragging = false; settleDp[0] = vel; onStopChange(next) },
             ),
         ) {
             // The page never shrinks below the remaining width: it is translated by at most the rail.

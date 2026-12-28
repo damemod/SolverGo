@@ -24,8 +24,9 @@ class DrawerPersistenceTest {
     @Test fun `animation never recomposes on width frames`() {
         val drawer = File("src/main/java/io/github/jackwener/dsh/feature/conversation/ProgressiveDrawer.kt").readText()
         assertTrue(drawer.contains("val width = remember(metrics) { Animatable(targetPx) }"))
-        assertTrue("drag frames must drive the single Animatable, not per-frame state",
-            drawer.contains("scope.launch { width.snapTo((width.value + dp).coerceIn(0f, metrics.full.value)) }"))
+        assertTrue("drag frames must accumulate outside Compose state and drive the single Animatable",
+            drawer.contains("dragWidth = (dragWidth + dp).coerceIn(0f, metrics.full.value)"))
+        assertTrue(drawer.contains("scope.launch { width.snapTo(dragWidth) }"))
         assertTrue(drawer.contains("return pointerInput(metrics) {"))
         assertFalse("no per-frame mutable float state", drawer.contains("mutableFloatStateOf"))
     }
