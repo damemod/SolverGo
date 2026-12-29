@@ -100,6 +100,7 @@ class ScreenAccess @Inject constructor(
                 lastError = null
                 return Outcome(Structure(a11ySnap, "accessibility"))
             }
+            val a11yEmpty = a11ySnap != null && a11ySnap.elements.isEmpty() && a11ySnap.packageName == null
             if (mode.shellScreen) {
                 val out = shellUi.read(displayId, forceFresh)
                 val parsed = out.dump
@@ -115,7 +116,9 @@ class ScreenAccess @Inject constructor(
                     lastError = null
                     return Outcome(Structure(ScreenSnapshot(displayId, parsed.packageName, parsed.elements, emptyList()), "shell uiautomator"))
                 }
-                if (out.error != null) lastError = out.error
+                if (out.error != null) lastError = if (a11yEmpty && displayId != Display.DEFAULT_DISPLAY)
+                    "accessibility has no window on display $displayId (the background screen may not be exposed to accessibility); ${out.error}"
+                else out.error
             }
             if (a11ySnap != null) {
                 lastError = null

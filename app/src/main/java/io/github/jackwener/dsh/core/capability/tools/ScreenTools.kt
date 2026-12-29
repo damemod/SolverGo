@@ -716,7 +716,10 @@ class ScreenTools @Inject constructor(
                     val text = args.reqStr("text")
                     val ascii = text.all { it.code in 0x20..0x7e }
                     if (!ascii && d != Display.DEFAULT_DISPLAY)
-                        return ToolResult.error("accessibility_required", "Typing non-ASCII text on the background screen needs accessibility; the input method only commits on the user's screen.")
+                        return ToolResult.error("accessibility_required",
+                            "Typing non-ASCII text on the background screen needs the DSH accessibility service: " +
+                                "switch the control channel to Accessibility or Auto in Settings → Phone control and enable DSH accessibility " +
+                                "(the shell channel and input methods can only type ASCII here). Nothing was typed.")
                     if (!deviceShell.available())
                         return ToolResult.error("accessibility_required", "No accessibility service and no Shizuku/ADB shell to type.")
                     val append = args.bool("append") == true

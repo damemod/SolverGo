@@ -9,8 +9,12 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Pure classification (no Android API, JVM-unit-testable): does a shared-storage write call move
- * data to ordinary shared storage, which other apps can read (i.e. an outward egress that Full/Ask
- * presets must confirm)?
+ * data to ordinary shared storage outside the user's granted folders, which other apps can read
+ * (i.e. an outward egress that Full/Ask presets must confirm)?
+ *
+ * A folder granted through the system SAF picker ([grantedRoots]) is the user's own choice of
+ * where the app may work: FileTools already refuses everything outside those roots, so a write
+ * inside one is a consented write, not an unasked egress. Ungranted shared targets stay outward.
  *
  * Fixes a review finding in SessionStore.isOutward, which used `args.contains("/sdcard")`:
  *  - a relative target such as `Download/a.txt` resolves into shared storage but never matched;
@@ -27,12 +31,17 @@ object SharedStorageEgress {
      * [argsJson] is the recorded call arguments; [externalRoot] is Environment.getExternalStorageDirectory().path.
      * Returns true when at least one target is NOT inside the private Android/data|obb scope.
      */
-    fun isOutward(tool: String, argsJson: String?, externalRoot: String): Boolean {
+    fun isOutward(tool: String, argsJson: String?, externalRoot: String, grantedRoots: Collection<String> = emptyList()): Boolean {
         if (tool !in WRITE_TOOLS) return false
         if (argsJson.isNullOrBlank()) return true // a write tool with no args: cannot classify -> ask
         val targets = parseTargets(tool, argsJson, externalRoot) ?: return true // unparseable -> ask
         if (targets.isEmpty() || targets.any { it.isBlank() }) return true
-        return targets.any { raw -> !PrivateStorage.isPrivate(canonicalize(raw, externalRoot)) }
+        // Alias folding (/sdcard, /storage/self/primary …) must match the SAF registry's own paths.
+        val roots = grantedRoots.map { ProtectedPaths.normalize(it, externalRoot).trimEnd('/').lowercase() }
+        return targets.any { raw ->
+            val path = ProtectedPaths.normalize(raw, externalRoot)
+            !PrivateStorage.isPrivate(path) && roots.none { r -> r.isNotEmpty() && (path.equals(r, ignoreCase = true) || path.lowercase().startsWith("$r/")) }
+        }
     }
 
     /** Real parameter names of each write tool, mirroring FileTools. Unknown tool -> null. */

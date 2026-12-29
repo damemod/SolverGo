@@ -174,7 +174,8 @@ fun HomeScreen(
                 onAutomation = onAutomation,
                 onOverview = onOverview,
                 onEngine = onEngine,
-                onSettings = { onSettings("Phone") },
+                onPlugins = { onSettings("Extensions") },
+                onSettings = { onSettings(null) },
             )
         },
     ) {

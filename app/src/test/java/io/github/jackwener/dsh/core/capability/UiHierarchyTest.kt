@@ -162,9 +162,10 @@ class UiHierarchyTest {
         val argv = ShellUiReader.windowDumpArgv()
         assertTrue("uiautomator --windows must emit line-structured XML", "--windows" in argv)
         assertTrue("--compressed minifies all displays onto one line and breaks sed", "--compressed" !in argv)
-        val script = ShellUiReader.displayFilterScript(7)
-        assertTrue("""<display id="7"""" in script)
-        assertTrue("</display>" in script.replace("\\/", "/"))
+        val start = ShellUiReader.displayStartScript(7)
+        assertTrue("""<display id="7"""" in start)
+        assertTrue(start.endsWith("="))
+        assertTrue("</display>" in ShellUiReader.displayCloseScript().replace("\\/", "/"))
 
         // The line-structured dump accepted by windowDumpArgv filters down to display 7 only.
         val slice = sedDisplaySlice(windowsXml, 7)

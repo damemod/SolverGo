@@ -82,7 +82,7 @@ App 还能驱动电脑或服务器上安装的 dsh（≥ 0.2.2）：用 SSH（Ap
 
 ## 能力层（core/capability/）
 
-- **SAF 授权边界**：当前用户的共享存储公有根（`/storage/emulated/<user>`，多用户下按 `externalRoot` 原样）与 `Download` 根不可通过 SAF 授予；其余已存在目录可经系统目录选择器授予。JIT 授权向上解析到最近一个真实存在且可授予的目录，选中目录必须覆盖该请求目录才登记根；没有可见根且猜测路径无法解析时改用与路径无关的通用授权卡，由系统选择器自选目录（仍拒绝公有根/Download 根），选中后登记本轮/本会话/全局根。SAF 拒绝错误会附带当前可见的已授权根，`file_list(roots=true)` 可只读列出。`file_read` 的 `expr/as` 可对 json/csv/lines/text 做纯有界 AST 查询（无 I/O/变量/函数/递归，节点/深度/步数/集合/字符串/文件大小硬限）；`file_write` 支持 `from/as/expr` 变换写回与 `old/all` 精确替换；每次调用仍走 `FileTools.resolve` 的 SAF/home 边界与既有审批口径。
+- **SAF 授权边界**：当前用户的共享存储公有根（`/storage/emulated/<user>`，多用户下按 `externalRoot` 原样）与 `Download` 根不可通过 SAF 授予；其余已存在目录可经系统目录选择器授予。JIT 授权向上解析到最近一个真实存在且可授予的目录，选中目录必须覆盖该请求目录才登记根；没有可见根且猜测路径无法解析时改用与路径无关的通用授权卡，由系统选择器自选目录（仍拒绝公有根/Download 根），选中后登记本轮/本会话/全局根。SAF 拒绝错误会附带当前可见的已授权根，`file_list(roots=true)` 可只读列出。用户已授权 SAF 根内的写入视为已同意的写入（不作为 outward egress），根外或无法解析的目标仍按 outward 处理（`SharedStorageEgress.isOutward` 带 `grantedRoots`）。`file_read` 的 `expr/as` 可对 json/csv/lines/text 做纯有界 AST 查询（无 I/O/变量/函数/递归，节点/深度/步数/集合/字符串/文件大小硬限）；`file_write` 支持 `from/as/expr` 变换写回与 `old/all` 精确替换；每次调用仍走 `FileTools.resolve` 的 SAF/home 边界与既有审批口径。
 
 `CapabilityHub` 是设备能力的唯一入口。它按顺序检查：工具组是否开启 → 无人值守会话的白名单 → 审批→执行绑定 → 屏幕隐私门 → 锁屏 → 执行。屏幕隐私按包名禁屏（`ScreenPrivacy.isBlocked`）在 `CapabilityHub.dispatch` 对所有桥调用生效，返回 `screen_blocked`；屏幕文本与 OCR 结果另按用户正则脱敏。工具缺权限时抛 `PermissionMissingException`：有人值守的会话在输入框位置显示授权卡片，用户授权后自动重试；无人值守的会话直接返回 `permission_missing`。截图类结果由 `ShotStore` 按会话保存，供界面显示。工具结果可以带一张只给用户看的卡片（`ToolResult.card`，[RESULT-CARDS.md](RESULT-CARDS.md)）：存成 `app/card` 本地事件，从不进入发给引擎的结果；引擎内置工具的卡片由 `CardDerivers` 在投影时推导；Change 卡的撤销由 `UndoLedger` 执行。
 

@@ -75,7 +75,7 @@ class ShellUserService : IShellService.Stub() {
             runCatching {
                 p.inputStream.bufferedReader().use { r ->
                     val buf = CharArray(8192)
-                    while (true) { val n = r.read(buf); if (n < 0) break; synchronized(out) { if (out.length < 64_000) out.append(buf, 0, minOf(n, 64_000 - out.length)) } }
+                    while (true) { val n = r.read(buf); if (n < 0) break; synchronized(out) { if (out.length < PROCESS_OUTPUT_CAP) out.append(buf, 0, minOf(n, PROCESS_OUTPUT_CAP - out.length)) } }
                 }
             }
         }.apply { isDaemon = true; start() }
@@ -387,6 +387,12 @@ class ShellUserService : IShellService.Stub() {
 
     private companion object {
         const val TAG = "DshShell"
+        /**
+         * A result crosses Binder back to the app as a UTF-16 String (2 bytes per char): stay well
+         * under the 1 MB transaction limit. Callers that need more (the UI reader) fetch bounded
+         * chunks over several calls.
+         */
+        const val PROCESS_OUTPUT_CAP = 256_000
         const val MAX_TASKS = 100
         const val FOCUS_POLL_MS = 300L
         val PKG = Regex("[A-Za-z0-9_.]+")

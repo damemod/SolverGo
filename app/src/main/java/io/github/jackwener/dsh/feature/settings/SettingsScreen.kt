@@ -220,9 +220,22 @@ private fun SettingsIndex(extUpdates: Int, onOpen: (SettingsSection) -> Unit) {
     DInput(query, { query = it }, placeholder = stringResource(R.string.settings_search))
     val context = LocalContext.current
     val filtered = SettingsSearch.filterGroups(groups, labelOf = { context.getString(it.label) }, query = query)
-    if (filtered.isEmpty()) {
+    val entries = if (query.isBlank()) emptyList()
+        else SettingsSearch.filterEntries(settingsEntries, { context.getString(it) }, query)
+    if (filtered.isEmpty() && entries.isEmpty()) {
         SettingsGroupTitle(stringResource(R.string.settings_search_empty))
         return
+    }
+    if (entries.isNotEmpty()) {
+        SettingsGroupTitle(stringResource(R.string.settings_search_items))
+        SettingsCard {
+            entries.forEachIndexed { i, e ->
+                SettingsRow(stringResource(e.title), stringResource(e.section.label), divider = i > 0,
+                    onClick = { onOpen(e.section) },
+                    leading = { DIcon(e.section.icon, size = 18.dp, tint = c.labelSecondary) },
+                    trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
+            }
+        }
     }
     filtered.forEach { (title, sections) ->
         SettingsGroupTitle(stringResource(title))

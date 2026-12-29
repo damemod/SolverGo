@@ -295,6 +295,7 @@
     <string name="tool_rejected_body">Not run: you rejected it, or the permission preset does not allow it.</string>
     <string name="tool_stopped">Stopped</string>
     <string name="col_in_short">IN</string>
+    <string name="tool_arguments">Arguments</string>
     <string name="col_out_short">OUT</string>
     <string name="col_output">Output</string>
     <string name="col_tools">Tools</string>
@@ -689,6 +690,7 @@
     <string name="ball_stop">Stop and hold the current task</string>
     <string name="hold_turn">Pause</string>
     <string name="settings_search">Search settings</string>
+    <string name="settings_search_items">Settings items</string>
     <string name="settings_search_empty">No matching settings</string>
     <string name="open_session">Open session</string>
     <string name="delete_rule">Delete automation</string>

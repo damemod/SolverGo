@@ -712,6 +712,7 @@ class SessionStore @Inject constructor(
      * turn with a retry affordance) and the session goes back to idle.
      */
     suspend fun prompt(sessionId: String, text: String, ruleId: Long? = null, images: List<Pair<String, String>> = emptyList(), attachments: List<JsonObject> = emptyList(), fromApp: Boolean = false) {
+        canceledTurns.remove(sessionId)
         val now = System.currentTimeMillis()
         val existing = dao.get(sessionId)
         val live = flowOf(sessionId).value
@@ -1028,6 +1029,9 @@ class SessionStore @Inject constructor(
     /** 正在被 per-session 取消的会话：它随后到达的 `session.status` 收尾不得自动发队列里的下一条消息。 */
     private val stoppingTurns = ConcurrentHashMap.newKeySet<String>()
 
+    /** 已被用户停止的回合：它迟到的审批一律拒绝，直到用户开启新回合。 */
+    private val canceledTurns = ConcurrentHashMap.newKeySet<String>()
+
     private suspend fun stopTurn(sessionId: String, held: Boolean) {
         val live = flowOf(sessionId).value
         if (!live.running) return
@@ -1048,6 +1052,7 @@ class SessionStore @Inject constructor(
 
     /** 一个会话的回合被取消后的本地收尾（只这一会话）：清卡片、记 StopSummary、落 app/stopped、置 idle/held。 */
     private suspend fun settleTurn(sessionId: String, held: Boolean) {
+        canceledTurns += sessionId
         cancelPendingOne(flowOf(sessionId).value)
         // A cancel can interrupt a batch of outward actions: record a deterministic account of
         // what already took effect before closing the turn, so the user does not have to dig
@@ -1651,7 +1656,7 @@ class SessionStore @Inject constructor(
         val argsObj = runCatching { RpcJson.parseToJsonElement(args.orEmpty()) as? JsonObject }.getOrNull()
         val descriptor = capabilities.descriptor(tool)
         val live = flowOf(sessionId).value
-        val outward = isOutward(tool, args)
+        val outward = isOutward(sessionId, tool, args)
         val scope = ScopeKey.derive(tool, args, externalRoot)
         val fullCapability = live.fullCapabilityOverride ?: settings.current().defaultFullCapability
         val targetFrame = if (tool == "screen_tap") {
@@ -1741,6 +1746,12 @@ class SessionStore @Inject constructor(
             audit(ApprovalAudit.SCOPE_UNATTENDED, if (allowed) ApprovalAudit.RESULT_ALLOWED_ONCE else ApprovalAudit.RESULT_REJECTED, null, null, ruleId.toString(),
                 source = ApprovalAudit.SOURCE_RULE_AGENT, ruleId = ruleId.toString())
             return if (allowed) "allowed-once" else "rejected"
+        }
+        if (sessionId in canceledTurns) {
+            // The turn this approval belongs to was stopped: refuse it so nothing runs on its behalf.
+            audit(ApprovalAudit.SCOPE_CARD, ApprovalAudit.RESULT_REJECTED, ctx.risk, ctx.outward, live.preset.id,
+                rejectReason = "turn-stopped")
+            return "rejected"
         }
         android.util.Log.i(TAG, "approval $tool (risk ${ctx.risk}, outward ${ctx.outward}, unrestricted ${ctx.unrestricted}) for $sessionId (from ${p.s("sessionId")}), preset ${live.preset.id}")
         val foreground = foregroundOf()
@@ -1982,15 +1993,18 @@ class SessionStore @Inject constructor(
      * presets confirm these before acting; a plain "2 messaging tools" list left share/clipboard/
      * browser-submit/shared-storage writes silently open in the default (Full) preset.
      */
-    private fun isOutward(tool: String, args: String?): Boolean {
+    private fun isOutward(sessionId: String, tool: String, args: String?): Boolean {
         if (OutwardClassification.isOutward(tool, args)) return true
         // Writes into shared storage are readable by other apps: data leaving the app's own sandbox.
         // Resolve each tool's real target paths (relative paths included) and classify them;
         // a mixed call with any shared-storage target is outward even if another target is private.
-        // Repeated approvals are suppressed by sessionGrants, not by mislabelling outward egress.
+        // The folder the user picked in the system SAF picker is the consent boundary: a write inside
+        // an active granted root is not an unasked egress (FileTools refuses anything outside them).
         if (tool in SHARED_STORAGE_WRITE_TOOLS) {
             return io.github.jackwener.dsh.core.capability.tools.SharedStorageEgress.isOutward(
-                tool, args, Environment.getExternalStorageDirectory().path)
+                tool, args, Environment.getExternalStorageDirectory().path,
+                safRootsStore.get().registry.visible(System.currentTimeMillis(), sessionId).map { it.path },
+            )
         }
         return false
     }

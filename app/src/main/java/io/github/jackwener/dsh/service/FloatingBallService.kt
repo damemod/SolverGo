@@ -298,7 +298,9 @@ class FloatingBallService : Service() {
             onToggleSize = { toggleMini() }
             onClose = { miniClosed = true; render() }
             onRedock = { miniDetached = false; placeMini() }
+            // A dragged window snaps back beside the ball on release, so it keeps following it.
             onDragStart = { miniDetached = true }
+            onDragEnd = { miniDetached = false; placeMini() }
             onDrag = { x, y ->
                 val (sw, sh) = screenSize(wm)
                 (layoutParams as? WindowManager.LayoutParams)?.let { mlp ->
@@ -332,7 +334,7 @@ class FloatingBallService : Service() {
         runCatching { wm.updateViewLayout(m, mlp) }
     }
 
-    /** Tap toggles compact/expanded around the window's center; drag detaches, double tap re-docks. */
+    /** Tap toggles compact/expanded around the window's center; drag moves it and release re-docks beside the ball. */
     private fun toggleMini() {
         val m = mini ?: return
         val mlp = m.layoutParams as? WindowManager.LayoutParams ?: return

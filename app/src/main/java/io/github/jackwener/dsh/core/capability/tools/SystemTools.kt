@@ -750,7 +750,7 @@ internal object AdbShell {
     const val NAME = "adb_shell"
     const val DEFAULT_TIMEOUT_S = 30
     const val MAX_TIMEOUT_S = 240
-    /** ShellUserService.exec keeps at most this many characters of output. */
+    /** Model-facing limit for `adb_shell` / `adb_op`: longer output is cut here, not by the channel. */
     const val OUTPUT_CAP = 64_000
     const val TIMED_OUT = 124
 
@@ -769,8 +769,7 @@ internal object AdbShell {
     fun format(code: Int, output: String, timeoutS: Int): String = buildString {
         append("exit ").append(code)
         if (code == TIMED_OUT) append(" (stopped after ${timeoutS}s, or the command itself exited 124)")
-        val out = output.trimEnd()
-        append('\n').append(out.ifEmpty { "(no output)" })
+        append('\n').append(output.trimEnd().take(OUTPUT_CAP).ifEmpty { "(no output)" })
         if (output.length >= OUTPUT_CAP) append("\n…(output cut at $OUTPUT_CAP characters; narrow the command, e.g. with grep or head)")
     }
 }

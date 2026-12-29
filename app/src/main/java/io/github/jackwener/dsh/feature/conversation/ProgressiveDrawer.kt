@@ -80,15 +80,19 @@ data class DrawerMetrics(val rail: Dp, val full: Dp) {
      */
     fun snap(width: Dp, velocityDpPerSec: Float = 0f, from: DrawerStop = DrawerStop.Closed): DrawerStop {
         if (velocityDpPerSec < -FLICK_DP_S) return DrawerStop.Closed
-        if (velocityDpPerSec > FLICK_DP_S) return DrawerStop.Full
         val w = width.value
         val r = rail.value
         val f = full.value
         // Closing needs the drawer nearly gone; opening commits once past the rail band; retracting
         // from Full only needs half the overlay travel.
         val park = (r + f) / 2f
+        // A rightward flick opens the full panel only past the rail: over the rail's narrow travel a
+        // release jitter can point right while the finger actually pulled the rail back.
+        if (velocityDpPerSec > FLICK_DP_S && w >= r) return DrawerStop.Full
         if (w < r * 0.5f) return DrawerStop.Closed
         if (from == DrawerStop.Full) return if (w < park) DrawerStop.Rail else DrawerStop.Full
+        // Pulling the rail closed is a short drag: a quarter of its travel is enough.
+        if (from == DrawerStop.Rail && w < r * 0.75f) return DrawerStop.Closed
         return if (w > r + COMMIT_DP.value) DrawerStop.Full else DrawerStop.Rail
     }
 
@@ -313,6 +317,7 @@ fun DrawerRail(
     onAutomation: () -> Unit,
     onOverview: () -> Unit = {},
     onEngine: () -> Unit = {},
+    onPlugins: () -> Unit = {},
     onSettings: () -> Unit,
 ) {
     val c = Dsh.colors
@@ -344,6 +349,10 @@ fun DrawerRail(
         Box(borderedTile.pressable(onEngine, circle), contentAlignment = Alignment.Center) {
             DIcon(R.drawable.dsw_gauge_outline, size = 18.dp, tint = c.labelSecondary,
                 contentDescription = stringResource(R.string.engine))
+        }
+        Box(borderedTile.pressable(onPlugins, circle), contentAlignment = Alignment.Center) {
+            DIcon(R.drawable.dsw_cordis_plugin_outline, size = 18.dp, tint = c.labelSecondary,
+                contentDescription = stringResource(R.string.drawer_plugins))
         }
         Spacer(Modifier.weight(1f))
         Box(borderedTile.pressable(onSettings, circle), contentAlignment = Alignment.Center) {

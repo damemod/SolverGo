@@ -78,4 +78,21 @@ class SharedStorageEgressTest {
     @Test fun `non-write tool is not outward`() {
         assertFalse(SharedStorageEgress.isOutward("file_read", """{"path":"/sdcard/a"}""", root))
     }
+
+    @Test fun `write inside a user-granted SAF root is not outward`() {
+        val granted = listOf("/storage/emulated/0/Documents/work")
+        assertFalse(SharedStorageEgress.isOutward("file_write",
+            """{"path":"/sdcard/Documents/work/a.txt","content":"x"}""", root, granted))
+        // Whole-segment boundary: a sibling folder sharing the prefix stays outward.
+        assertTrue(SharedStorageEgress.isOutward("file_write",
+            """{"path":"/sdcard/Documents/workshop/a.txt","content":"x"}""", root, granted))
+        // Escaping the granted root through '..' stays outward.
+        assertTrue(SharedStorageEgress.isOutward("file_write",
+            """{"path":"/sdcard/Documents/work/../other/a.txt","content":"x"}""", root, granted))
+        // A move is covered only when every target stays in granted/private scope.
+        assertFalse(SharedStorageEgress.isOutward("file_move",
+            """{"items":[{"from":"/sdcard/Documents/work/a","to":"/sdcard/Documents/work/b"}]}""", root, granted))
+        assertTrue(SharedStorageEgress.isOutward("file_move",
+            """{"items":[{"from":"/sdcard/Documents/work/a","to":"/sdcard/Download/b"}]}""", root, granted))
+    }
 }

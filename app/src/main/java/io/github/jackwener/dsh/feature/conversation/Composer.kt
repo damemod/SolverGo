@@ -840,7 +840,8 @@ fun SendButton(running: Boolean, empty: Boolean, onSend: () -> Unit, onStop: () 
                held: Boolean = false, onResume: () -> Unit = {}) {
     val c = Dsh.colors
     val stop = running && empty
-    val resume = held && !empty
+    // A held turn resumes whether or not there is a draft: the control must not hide behind text input.
+    val resume = held
     val enabled = stop || resume || !empty
     val label = stringResource(if (stop) R.string.stop_generating else if (resume) R.string.continue_task else R.string.send_message)
     val fg = io.github.jackwener.dsh.core.designsystem.ThemePacks.onAccent(c.info)

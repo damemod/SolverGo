@@ -295,6 +295,7 @@
     <string name="tool_rejected_body">工具未执行：你拒绝了这次操作，或当前权限预设不允许。</string>
     <string name="tool_stopped">已停止</string>
     <string name="col_in_short">输入</string>
+    <string name="tool_arguments">参数</string>
     <string name="col_out_short">输出</string>
     <string name="col_output">输出</string>
     <string name="col_tools">工具</string>
@@ -689,6 +690,7 @@
     <string name="ball_stop">停止并持有当前任务</string>
     <string name="hold_turn">暂停</string>
     <string name="settings_search">搜索设置</string>
+    <string name="settings_search_items">设置项</string>
     <string name="settings_search_empty">没有匹配的设置项</string>
     <string name="open_session">打开会话</string>
     <string name="delete_rule">删除自动化任务</string>

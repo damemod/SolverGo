@@ -291,7 +291,8 @@ class AdbConnection private constructor(private var socket: Socket, private val 
 
     companion object {
         const val SHELL_V2 = "shell_v2"
-        const val OUTPUT_CAP = 64_000
+        /** Per call: enough for one chunk of a multi-display dump; larger blocks are read in ranges. */
+        const val OUTPUT_CAP = 256_000
         const val TIMED_OUT = 124
         const val VIA = "ADB"
         private val LOST = AdbMessage(0, 0, 0)

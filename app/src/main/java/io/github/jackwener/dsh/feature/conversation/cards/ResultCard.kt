@@ -54,6 +54,7 @@ import io.github.jackwener.dsh.core.designsystem.Tag
 import io.github.jackwener.dsh.core.designsystem.Tone
 import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.session.Block
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -69,21 +70,21 @@ fun ResultCard(t: Block.Tool, turnEnd: Long?, modifier: Modifier = Modifier, und
 }
 
 /**
- * Unified result presentation: state changes start as a one-line bar and expand into a card on tap;
- * content products (file / media / list / link / place / screen) show the card directly.
- * Light and dark share the same structure.
+ * Unified result presentation: every result starts as a one-line bar and expands into a card on tap
+ * (docs/RESULT-CARDS.md §4). Light and dark share the same structure.
  */
 @Composable
 fun ResultEntry(t: Block.Tool, turnEnd: Long?, modifier: Modifier = Modifier, undo: Boolean = true) {
     val card = t.card ?: return
-    ResultEntry(card, t.callId, t.undone, turnEnd, modifier, undo)
+    ResultEntry(card, t.callId, t.undone, turnEnd, modifier, undo, args = t.args)
 }
 
 @Composable
-fun ResultEntry(card: Card, callId: String, undone: Boolean, turnEnd: Long?, modifier: Modifier = Modifier, undo: Boolean = true) {
-    val barKind = CardText.isBarKind(card)
-    var expanded by rememberSaveable(callId) { mutableStateOf(!barKind) }
-    if (expanded) ResultCard(card, callId, undone, turnEnd, modifier, undo, collapsible = barKind) { expanded = false }
+fun ResultEntry(card: Card, callId: String, undone: Boolean, turnEnd: Long?, modifier: Modifier = Modifier, undo: Boolean = true,
+                args: JsonObject? = null) {
+    var expanded by rememberSaveable(callId) { mutableStateOf(false) }
+    if (expanded) ResultCard(card, callId, undone, turnEnd, modifier, undo, collapsible = true, onCollapse = { expanded = false },
+        args = args)
     else ResultBar(card, callId, undone, modifier) { expanded = true }
 }
 
@@ -93,13 +94,7 @@ private fun ResultBar(card: Card, callId: String, undone: Boolean, modifier: Mod
     val c = Dsh.colors
     val context = LocalContext.current
     val description = remember(card, undone) { CardText.describe(context, card, undone) }
-    val title = when (card) {
-        is Card.Change -> card.item
-        is Card.Event -> card.title
-        is Card.Facts -> card.title
-        is Card.Message -> stringResource(R.string.card_message_to, card.to)
-        else -> CardText.summary(context, card)
-    }
+    val title = CardText.barTitle(context, card)
     val value = CardText.barValue(context, card)
     val status = CardText.barStatus(card, undone)
     Row(
@@ -126,11 +121,12 @@ private fun ResultBar(card: Card, callId: String, undone: Boolean, modifier: Mod
 
 @Composable
 fun ResultCard(card: Card, callId: String, undone: Boolean, turnEnd: Long?, modifier: Modifier = Modifier, undo: Boolean = true,
-               collapsible: Boolean = false, onCollapse: (() -> Unit)? = null) {
+               collapsible: Boolean = false, onCollapse: (() -> Unit)? = null, args: JsonObject? = null) {
     val c = Dsh.colors
     val context = LocalContext.current
     val description = remember(card, undone) { CardText.describe(context, card, undone) }
     var viewer by remember { mutableStateOf(false) }
+    var showArgs by rememberSaveable(callId) { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().widthIn(max = 520.dp)) {
     Column(Modifier.fillMaxWidth().clip(Radius.lg).background(c.bgLayer1).border(Hairline, c.borderL2, Radius.lg)
         .padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -149,6 +145,16 @@ fun ResultCard(card: Card, callId: String, undone: Boolean, turnEnd: Long?, modi
                 is Card.Message -> MessageCard(card)
                 is Card.Link -> LinkCard(card)
                 is Card.Screen -> ScreenCard(card)
+            }
+        }
+        if (args != null && args.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth().pressable({ showArgs = !showArgs }, Radius.sm).padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Chevron(open = showArgs, size = 12.dp, tint = c.labelTertiary)
+                    Text(stringResource(R.string.tool_arguments), style = DshType.xs13, color = c.labelSecondary)
+                }
+                if (showArgs) ToolArguments(args)
             }
         }
         CardActionRow(card, callId, undone, turnEnd, undo) { viewer = true }

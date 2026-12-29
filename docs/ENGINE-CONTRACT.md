@@ -329,7 +329,9 @@ an offset past its log (`LogSeqs`), never treating a seq as a cross-generation i
   auto-allows non-outward on-device reads and rejects the rest; `workspace-write` auto-allows non-outward `read`/`sensitive`
   and shows a card for writes, `dangerous` and outward calls; `danger-full-access` auto-allows non-outward, non-`dangerous`
   calls unless they are per-call-once or automation-authority writes; outward, `dangerous`, `rule_create`/`rule_update`/`rule_delete`
-  and per-call-once capabilities always need a card. 本会话允许 is app-side, non-outward and never covers automation writes:
+  and per-call-once capabilities always need a card. Shared-storage writes count as outward unless every target lies inside
+  a currently active SAF root the user granted (`SharedStorageEgress.isOutward(tool, args, root, grantedRoots)`); those
+  writes follow the normal preset/grant rules, and targets outside a granted root stay outward. 本会话允许 is app-side, non-outward and never covers automation writes:
   later requests for the same scope key in the same root session are answered `allowed-once` without a card. A user-ratified
   exact call (experience, default on, bound to tool + engine digest + displayed-intent digest + app-side local digest + foreground
   package + version + 30-day TTL) may skip the card only in non-`read-only` presets; a rejection suspends that exact rule and

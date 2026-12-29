@@ -292,6 +292,7 @@
     <string name="tool_rejected_body">Инструмент не выполнен: ты отклонил операцию или текущий режим доступа её не разрешает.</string>
     <string name="tool_stopped">Остановлено</string>
     <string name="col_in_short">Вход</string>
+    <string name="tool_arguments">Аргументы</string>
     <string name="col_out_short">Выход</string>
     <string name="col_output">Выход</string>
     <string name="col_tools">Инструменты</string>
@@ -686,6 +687,7 @@
     <string name="ball_stop">Остановить и удержать текущую задачу</string>
     <string name="hold_turn">Пауза</string>
     <string name="settings_search">Поиск настроек</string>
+    <string name="settings_search_items">Пункты настроек</string>
     <string name="settings_search_empty">Ничего не найдено</string>
     <string name="open_session">Открыть сессию</string>
     <string name="delete_rule">Удалить автоматизацию</string>

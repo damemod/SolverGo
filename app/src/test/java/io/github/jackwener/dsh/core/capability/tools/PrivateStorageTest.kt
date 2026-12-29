@@ -46,5 +46,10 @@ class PrivateStorageTest {
         assertEquals("exit 1\n(no output)", AdbShell.format(1, "", 30))
         assertTrue(AdbShell.format(124, "partial", 5).startsWith("exit 124 (stopped after 5s"))
         assertTrue(AdbShell.format(0, "x".repeat(AdbShell.OUTPUT_CAP), 30).endsWith("grep or head)"))
+        // The channel cap is no longer the model-facing limit: format cuts long output at OUTPUT_CAP.
+        assertEquals(
+            "exit 0\n" + "x".repeat(AdbShell.OUTPUT_CAP) + "\n…(output cut at ${AdbShell.OUTPUT_CAP} characters; narrow the command, e.g. with grep or head)",
+            AdbShell.format(0, "x".repeat(AdbShell.OUTPUT_CAP + 50), 30),
+        )
     }
 }

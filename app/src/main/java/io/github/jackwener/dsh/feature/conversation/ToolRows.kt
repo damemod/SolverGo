@@ -134,7 +134,9 @@ fun ToolRow(t: Block.Tool, sessionId: String, onInspect: (String) -> Unit, showC
             })
         ExpandBody(open) {
             DshFoldBody {
-                ToolBody(t, info.body)
+                // A result card already presents the outcome and carries the call's inputs folded
+                // inside itself; the expanded body keeps only captures and the inspector link.
+                if (!(showCard && t.card != null)) ToolBody(t, info.body)
                 shots.forEach { Screenshot(it) }
                 InspectPill { onInspect(t.callId) }
             }
@@ -201,8 +203,6 @@ fun AutoFoldRun(
                 blocks.forEach { StepBlock(it, isLiveBlock(it, live), sessionId, onInspect, cards, turnEnd) }
             }
         }
-        if (!expanded) blocks.filterIsInstance<Block.Tool>().filter { it.callId in cards && it.card != null }
-            .forEach { Box(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) { ResultEntry(it, turnEnd) } }
     }
 }
 
@@ -319,10 +319,6 @@ fun StepGroup(key: String, blocks: List<Block>, live: Boolean, sessionId: String
             DshFoldBody {
                 blocks.forEach { StepBlock(it, live, sessionId, onInspect, cards, turnEnd) }
             }
-        }
-        // Folded, the group still shows its calls' cards: they are what the steps produced.
-        if (!expanded) tools.filter { it.callId in cards && it.card != null }.forEach { t ->
-            Box(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp)) { ResultEntry(t, turnEnd) }
         }
     }
 }

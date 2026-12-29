@@ -21,8 +21,19 @@ object CardText {
         is Card.Screen -> R.drawable.dsw_user_outline
     }
 
-    /** Which cards start as a one-line bar (state changes) vs a full content card. */
-    fun isBarKind(card: Card): Boolean = card is Card.Change || card is Card.Event || card is Card.Message || card is Card.Facts
+    /** Title row of the folded one-line bar; every card kind starts folded (docs/RESULT-CARDS.md). */
+    fun barTitle(context: Context, card: Card): String = when (card) {
+        is Card.Change -> card.item
+        is Card.Event -> card.title
+        is Card.Facts -> card.title
+        is Card.Message -> context.getString(R.string.card_message_to, card.to)
+        is Card.File -> card.name
+        is Card.Items -> card.title
+        is Card.Media -> card.caption ?: context.getString(R.string.card_kind_media)
+        is Card.Place -> card.name ?: card.address ?: "%.5f, %.5f".format(card.lat, card.lng)
+        is Card.Link -> card.title ?: card.domain
+        is Card.Screen -> card.app ?: card.did
+    }
 
     /** Compact primary value shown on the folded bar (e.g. "关 → 开"). */
     fun barValue(context: Context, card: Card): String? = when (card) {
@@ -30,7 +41,12 @@ object CardText {
         is Card.Event -> card.time ?: whenOf(context, card)
         is Card.Facts -> card.emphasis
         is Card.Message -> card.text
-        else -> null
+        is Card.File -> card.detail ?: card.size?.let { size(context, it) }
+        is Card.Items -> context.getString(R.string.card_items_n, card.total)
+        is Card.Media -> null
+        is Card.Place -> card.address.takeIf { card.name != null }
+        is Card.Link -> card.domain.takeIf { card.title != null }
+        is Card.Screen -> card.did.takeIf { card.app != null }
     }
 
     /** Small status tag on the folded bar; null when neutral. */

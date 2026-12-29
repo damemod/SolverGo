@@ -35,6 +35,12 @@ class DrawerGestureTest {
         assertEquals(DrawerStop.Full, m.snap(f.dp, 0f, DrawerStop.Closed))
     }
 
+    @Test fun `pulling the rail closed is a short drag and release jitter does not reopen full`() {
+        assertEquals(DrawerStop.Closed, m.snap((r * 0.7f).dp, 0f, DrawerStop.Rail))
+        // Pulled left off the rail, lifted with a rightward jitter: stays at the rail, never snapped to Full.
+        assertEquals(DrawerStop.Rail, m.snap((r - 8f).dp, 400f, DrawerStop.Rail))
+    }
+
     @Test fun `retracting full past half the overlay parks at the rail`() {
         // Regression: Full used to hold until the drag passed rail + 24dp, so collapsing it took
         // nearly the whole panel width.
