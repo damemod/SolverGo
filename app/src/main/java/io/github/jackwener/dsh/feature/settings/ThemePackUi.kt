@@ -359,8 +359,10 @@ private fun ThemePackDialog(vm: SettingsViewModel, selectedId: String, custom: L
                         if (draftSpec != null) DButton(stringResource(R.string.theme_pack_contrast_fix), {
                             val fixed = ThemePacks.readableContrastFix(draftSpec)
                             accentText = ThemePacks.accentHex(fixed.accent)
-                            if (fixed.railDot != draftSpec.railDot && fixed.railDot != null) {
-                                colorTexts = colorTexts + ("railDot" to ThemePacks.accentHex(fixed.railDot))
+                            val before = parsedColors().orEmpty()
+                            colorTexts = colorTexts + listOf("text", "success", "warn", "error", "railDot").mapNotNull { key ->
+                                val after = specColor(fixed, key)
+                                if (after != null && after != before[key]) key to ThemePacks.accentHex(after) else null
                             }
                         }, size = BtnSize.Sm, variant = BtnVariant.Outline)
                     }

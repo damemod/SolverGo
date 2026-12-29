@@ -3,6 +3,7 @@ package io.github.jackwener.dsh.core.capability
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -46,5 +47,13 @@ class UndoLedgerTest {
         assertEquals(UndoLedger.Outcome.Gone, l.undo("s2", "c1", 0, 1))
         l.record(CallContext("", "c9", false), UndoLedger.Entry("x", "x", "a", "b", "b", { "b" }, {}))
         assertFalse(l.has("", "c9"))
+    }
+
+    @Test fun `remaining countdown matches the undo window boundaries`() {
+        assertNull(UndoLedger.remainingMs(null, 5_000))
+        assertEquals(UndoLedger.WINDOW_MS, UndoLedger.remainingMs(1_000, 1_000))
+        assertEquals(UndoLedger.WINDOW_MS - 4_000, UndoLedger.remainingMs(1_000, 5_000))
+        assertEquals(0L, UndoLedger.remainingMs(1_000, 1_000 + UndoLedger.WINDOW_MS))
+        assertNull(UndoLedger.remainingMs(1_000, 1_001 + UndoLedger.WINDOW_MS))
     }
 }

@@ -120,19 +120,20 @@ private fun bodyStyle(compact: Boolean, color: Color) = (if (compact) DshType.xs
 
 @Composable
 private fun MarkdownBody(text: String, modifier: Modifier, compact: Boolean, color: Color, breaks: Boolean, math: MathText? = null) {
+    val capped = ListIndent.cap(text)
     val c = Dsh.colors
     val body = bodyStyle(compact, color)
     fun h(size: Int, line: Int, w: Int) = body.copy(fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight(w))
     val code = DshType.mono12.copy(fontSize = 11.sp, lineHeight = 19.sp, color = c.labelPrimary)
-    val annotator = remember(math, breaks) {
+    val annotator = remember(math, breaks, capped) {
         val config = markdownAnnotatorConfig(eolAsNewLine = breaks)
         markdownAnnotator(config) { content, child ->
             if (math != null && annotateMath(content, child, math.math, math.formulas)) true
             else annotateHtml(content, child)
         }
     }
-    Markdown(
-        text,
+        Markdown(
+        capped,
         colors = markdownColor(text = color, codeBackground = c.codeBlock, inlineCodeBackground = c.inlineCode, dividerColor = c.borderL2, tableBackground = c.bgModule),
         typography = markdownTypography(
             h1 = if (compact) body.copy(fontWeight = FontWeight(600)) else h(21, 30, 700),
@@ -178,17 +179,83 @@ private fun MarkdownBody(text: String, modifier: Modifier, compact: Boolean, col
 fun CodeCard(text: String, modifier: Modifier = Modifier, label: String? = null, maxHeight: Dp = 260.dp, header: String? = null) {
     val c = Dsh.colors
     val context = LocalContext.current
+    // >=12 lines get a monospace gutter; alignment stays exact even when a line wraps. The copy
+    // button above always copies the raw text, never the gutter.
+    val (gutter, code) = remember(text) { CodeGutter.split(text) }
     Column(modifier.fillMaxWidth().clip(Radius.lg).background(c.codeBlock).border(Hairline, c.borderL1, Radius.lg)) {
-        Row(Modifier.fillMaxWidth().background(c.codeBanner).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().background(c.codeBanner).padding(start = DshSize.Touch, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label ?: "", Modifier.weight(1f), style = DshType.mono11, color = c.labelTertiary, maxLines = 1)
-            IconBtn(R.drawable.dsw_copy_outline, { copyText(context, text) }, size = 32.dp, iconSize = 14.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.copy))
+            IconBtn(R.drawable.dsw_copy_outline, { copyText(context, text) }, size = DshSize.Touch, iconSize = 20.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.copy))
         }
         if (header != null) Text(header, Modifier.padding(horizontal = 14.dp, vertical = 2.dp), style = DshType.mono11, color = c.labelPrimary)
         // Scrolling on the container rather than the selectable Text keeps long-press selection drags working.
-        SelectionContainer(Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())) {
-            Text(text, Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp),
-                style = DshType.mono11, color = c.labelSecondary)
+        Row(Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())
+            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)) {
+            if (gutter.isNotEmpty()) {
+                Text(gutter, style = DshType.mono11, color = c.labelCaption,
+                    modifier = Modifier.padding(end = 10.dp))
+            }
+            SelectionContainer(Modifier.weight(1f)) {
+                Text(code, style = DshType.mono11, color = c.labelSecondary)
+            }
         }
+    }
+}
+
+/** Pure gutter projection shared by code cards and tested for the >=12-line threshold. */
+internal object CodeGutter {
+    const val MIN_LINES = 12
+    fun format(text: String): String {
+        val (gutter, code) = split(text)
+        return if (gutter.isEmpty()) code
+        else gutter.lines().zip(code.lines()).joinToString("\n") { (g, c) -> "$g  $c" }
+    }
+
+    /** Gutter and code separately so copying never includes line numbers and wrapped code stays aligned. */
+    fun split(text: String): Pair<String, String> {
+        val lines = text.lines()
+        if (lines.size < MIN_LINES) return "" to text
+        val pad = maxOf(3, lines.size.toString().length)
+        val gutter = lines.indices.joinToString("\n") { "${(it + 1).toString().padStart(pad)}" }
+        return gutter to text
+    }
+}
+
+/**
+ * Caps Markdown list indentation at two levels so deeply nested source never squeezes a 320dp
+ * screen. Source text stays intact; only the leading whitespace of list lines is clamped.
+ */
+internal object ListIndent {
+    const val MAX_LEVELS = 2
+    private val MARKER = Regex("""^(?:[-*+]|\d+[.)])\s+""")
+    private fun leadingSpaces(line: String): Int {
+        var n = 0
+        for (ch in line) when (ch) {
+            ' ' -> n += 1
+            '\t' -> n += 4
+            else -> break
+        }
+        return n
+    }
+    private fun unit(lines: List<String>): Int =
+        lines.map(::leadingSpaces).firstOrNull { it > 0 }?.coerceIn(2, 4) ?: 2
+
+    fun cap(text: String): String {
+        val lines = text.lines()
+        val cap = unit(lines) * MAX_LEVELS
+        return lines.joinToString("\n") { line ->
+            val body = line.trimStart(' ', '\t')
+            if (!MARKER.containsMatchIn(body)) line
+            else {
+                val lead = leadingSpaces(line)
+                if (lead <= cap) line else " ".repeat(cap) + body
+            }
+        }
+    }
+
+    fun maxListIndent(text: String): Int = text.lines().maxOf { line ->
+        val body = line.trimStart(' ', '\t')
+        if (MARKER.containsMatchIn(body)) leadingSpaces(line) else 0
     }
 }
 

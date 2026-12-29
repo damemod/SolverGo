@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -51,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -84,6 +86,8 @@ import io.github.jackwener.dsh.core.designsystem.DButton
 import io.github.jackwener.dsh.core.designsystem.DIcon
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshMarkdown
+import io.github.jackwener.dsh.core.designsystem.DshSpace
+import io.github.jackwener.dsh.core.designsystem.DshSize
 import io.github.jackwener.dsh.core.designsystem.ExpandBody
 import io.github.jackwener.dsh.core.designsystem.LocalImageScope
 import io.github.jackwener.dsh.core.session.ImageScope
@@ -240,9 +244,10 @@ fun ChatStream(
         LocalOverscrollFactory provides null,
     ) { androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
         val metrics = remember(maxWidth) { ConversationMetrics.of(maxWidth) }
+        val edge = ((maxWidth - 640.dp) / 2).coerceAtLeast(metrics.gutter)
         val c = Dsh.colors
         LazyColumn(Modifier.fillMaxSize().tailFollowGuard(tailFollow, listState),
-            state = listState, contentPadding = PaddingValues(horizontal = metrics.gutter, vertical = 16.dp)) {
+            state = listState, contentPadding = PaddingValues(horizontal = edge, vertical = 16.dp)) {
             if (!lineage.isEmpty) item(key = "lineage") { LineageRow(lineage, onOpenSession) }
             // Forking needs the conversation at rest (no turn running, no fork being made).
             val turnActions = actions?.takeIf { !live.running }
@@ -316,9 +321,9 @@ private fun TurnView(
     LaunchedEffect(running) { if (!running && !userToggled) open = defaultOpen }
     var infoOpen by rememberSaveable("${turn.key}/info") { mutableStateOf(false) }
     turn.command?.let { cmd ->
-        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).onSizeChanged { onContentGrowth() }) {
+        Column(Modifier.fillMaxWidth().padding(bottom = DshSpace.x4).onSizeChanged { onContentGrowth() }) {
             turn.user?.let { UserMessage(it, compact, null) }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(DshSpace.x2))
             CommandResult(cmd, live = isLast && (live.running || live.runningCommand))
         }
         return
@@ -326,19 +331,20 @@ private fun TurnView(
     // Result cards (docs/RESULT-CARDS.md §4): under their calls while the turn runs; then the outcomes gather under the answer.
     val inlineCards = remember(turn) { CardRules.inline(turn) }
     val outcomes = remember(turn) { CardRules.outcomes(turn) }
+    val digest = remember(turn, outcomes) { ProcessDigest.of(turn, outcomes) }
     val turnEnd = turn.endTime.takeIf { !running }
-    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).onSizeChanged { onContentGrowth() }) {
+    Column(Modifier.fillMaxWidth().padding(bottom = DshSpace.x4).onSizeChanged { onContentGrowth() }) {
         turn.user?.let { if (DshNotice.isNotice(it.text)) DshNoticeRow(it.text) else UserMessage(it, compact, actions?.takeIf { _ -> it.messageId != null }) }
         if (process.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            TurnHeader(turn, ProcessDigest.of(turn, outcomes), open) { userToggled = true; open = !open }
+            Spacer(Modifier.height(DshSpace.x2))
+            TurnHeader(turn, digest, open) { userToggled = true; open = !open }
             ExpandBody(open) {
-                Spacer(Modifier.height(if (running) 0.dp else 12.dp))
+                Spacer(Modifier.height(if (running) 0.dp else DshSpace.x2))
                 ProcessBlocks(turn.key, process, running, live.sessionId, onInspect, inlineCards, turnEnd, autoFoldProcess)
             }
         }
         turn.reply?.let { reply ->
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(if (process.isNotEmpty()) DshSpace.x1_5 else DshSpace.x2))
             Box(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = { infoOpen = !infoOpen }) }) {
                 AssistantText(reply, selectable = true)
             }
@@ -351,7 +357,7 @@ private fun TurnView(
         // below it instead of appearing to emerge upward from the thinking line. The durable
         // assistant/message replaces this block on settlement (SessionStore clears liveDraft).
         if (isLast && running && turn.reply == null) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(if (process.isNotEmpty()) DshSpace.x1_5 else DshSpace.x2))
             RunningIndicator(live, turn)
             if (draftFlow != null) {
                 Spacer(Modifier.height(6.dp))
@@ -359,6 +365,7 @@ private fun TurnView(
             }
         }
         if (outcomes.isNotEmpty()) TurnResults(outcomes, turnEnd, metrics.resultMaxWidth)
+        if (!running) TurnSummaryRow(turn, digest) { userToggled = true; open = true }
         val end = turn.endReason
         if (turn.status == TurnStatus.Stopped && turn.error == null && !running && end != EndReason.Budget) {
             Spacer(Modifier.height(8.dp)); Tag(stringResource(R.string.stopped), Tone.Neutral)
@@ -502,8 +509,14 @@ private fun UserMessage(u: UserMsg, compact: Boolean, actions: TurnActions?) {
                 }
                 if (u.text.isNotBlank()) Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     // The bubble itself stays free for long-press text selection; the ellipsis opens message actions.
-                    UserBubble(u.text, Modifier.widthIn(max = maxW),
-                        stamp = if (compact) null else Fmt.stamp(context, u.time))
+                    val quote = u.text.lineSequence().count() > 3 || u.text.contains("```")
+                    if (quote) {
+                        UserQuote(u.text, Modifier.weight(1f, fill = false),
+                            stamp = if (compact) null else Fmt.stamp(context, u.time))
+                    } else {
+                        UserBubble(u.text, Modifier.widthIn(max = maxW),
+                            stamp = if (compact) null else Fmt.stamp(context, u.time))
+                    }
                     if (actions != null) DIcon(R.drawable.dsw_ellipsis_outline, size = 16.dp,
                         tint = c.labelTertiary, modifier = Modifier.clip(Radius.sm)
                             .pressable({ menu = true }, Radius.sm)
@@ -528,6 +541,19 @@ private fun UserMessage(u: UserMsg, compact: Boolean, actions: TurnActions?) {
 /** A long press (no ripple, no tap action): the message menu. */
 private fun Modifier.longPress(onLongPress: () -> Unit): Modifier =
     pointerInput(onLongPress) { detectTapGestures(onLongPress = { onLongPress() }) }
+
+/** Multi-line or code-bearing user input joins the assistant's reading column instead of swelling a right-aligned bubble. */
+@Composable
+private fun UserQuote(text: String, modifier: Modifier = Modifier, stamp: String? = null) {
+    val c = Dsh.colors
+    Column(modifier.clip(Radius.md).background(c.selector).border(1.dp, c.borderL1, Radius.md)
+        .drawBehind { drawRect(color = c.brandPrimary, size = androidx.compose.ui.geometry.Size(2.dp.toPx(), size.height)) }
+        .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
+        .padding(start = 12.dp)) {
+        SelectionContainer { DshMarkdown(text, breaks = true) }
+        if (stamp != null) Text(stamp, Modifier.align(Alignment.End).padding(top = 4.dp), style = DshType.tiny10, color = c.labelTertiary)
+    }
+}
 
 /**
  * The user's words in a bubble, as markdown (#85) with every line break kept: what was typed or pasted
@@ -753,6 +779,37 @@ private fun ErrorRow(e: TurnError, onRetry: (TurnError) -> Unit, onOpenSettings:
 }
 
 /**
+ * One-line settled-turn summary from the same [ProcessDigest] as the folded process header
+ * (§16.3 / AD-45): elapsed time, steps, results and a highlighted alert link. Never invents counts.
+ */
+@Composable
+private fun TurnSummaryRow(turn: Turn, digest: ProcessDigest, onInspectAlerts: () -> Unit) {
+    if (digest.steps == 0 && digest.results == 0 && digest.alerts == 0) return
+    val c = Dsh.colors
+    val elapsed = (turn.endTime ?: turn.startTime) - turn.startTime
+    val duration = if (elapsed > 0) Fmt.shortDuration(elapsed) else "0s"
+    Row(
+        Modifier.fillMaxWidth().padding(top = DshSpace.x1).heightIn(min = DshSize.Touch)
+            .clip(Radius.sm).background(c.bgModule.copy(alpha = 0.7f))
+            .padding(horizontal = DshSpace.x1_5, vertical = DshSpace.half),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.turn_summary, duration, digest.steps, digest.results),
+            style = DshType.xxs12, color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false))
+        if (digest.alerts > 0) {
+            Spacer(Modifier.width(DshSpace.x1))
+            Text(stringResource(R.string.turn_summary_alerts, digest.alerts),
+                style = DshType.xxs12.copy(fontWeight = FontWeight(600)), color = c.error, maxLines = 1,
+                modifier = Modifier.heightIn(min = DshSize.Touch)
+                    .wrapContentSize(Alignment.Center)
+                    .pressable(onInspectAlerts, Radius.sm)
+                    .padding(horizontal = DshSpace.x1, vertical = DshSpace.half))
+        }
+    }
+}
+
+/**
  * A turn that ended with work left (#37): why it stopped, the todo progress, what is next, and 继续
  * (only on the last turn while nothing runs). Never looks like a normal reply.
  */
@@ -830,7 +887,11 @@ fun RunningIndicator(live: SessionLive, lastTurn: Turn?) {
         else -> {
             working = true
             when (val phase = RunPhase.of(lastTurn)) {
-                RunPhase.Thinking -> stringResource(R.string.run_thinking)
+                // AD-46: after one second with no first token or tool, name the wait honestly.
+                RunPhase.Thinking -> stringResource(
+                    if (lastTurn?.blocks?.isEmpty() == true && now - start > 1_000) R.string.run_connecting
+                    else R.string.run_thinking,
+                )
                 is RunPhase.NextStep -> stringResource(R.string.run_next_step, phase.done)
                 is RunPhase.Tool -> {
                     val activity = stringResource(ToolPresentation.info(phase.tool.name).activity.live)
@@ -842,7 +903,7 @@ fun RunningIndicator(live: SessionLive, lastTurn: Turn?) {
     }
     Column(Modifier.padding(top = 4.dp)) {
         if (lastTurn?.blocks?.isNotEmpty() == true) HDivider(Modifier.padding(bottom = 4.dp))
-        Row(Modifier.height(28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SwimmingWhale(14.dp, c.deepDiving)
             ShimmerText(text, DshType.xxs12.copy(lineHeight = DshType.xxs12.lineHeight), c.deepDiving, true, Modifier.weight(1f, fill = false), highlight = c.deepDivingShimmer)
             if (working) Text(stringResource(R.string.run_elapsed, Fmt.duration(context, now - start)), style = DshType.xxs12, color = c.labelTertiary, maxLines = 1)

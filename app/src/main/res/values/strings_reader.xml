@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_on_computer">文件在电脑上</string>
+    <string name="reader_system_only">用系统应用打开</string>
+    <string name="reader_lines">行</string>
+    <string name="reader_outline">目录</string>
+    <string name="reader_open_external">用系统应用打开</string>
+    <string name="copy_path">复制路径</string>
+    <string name="reader_remote_hint">文件在电脑上，本地无法读取内容。可复制路径，在电脑侧查看。</string>
+    <string name="reader_system_hint">此格式由系统查看器打开；如无可用应用，可复制路径或分享文件。</string>
+    <string name="reader_loading">正在读取…</string>
+    <string name="reader_search_hint">搜索已加载内容</string>
+    <string name="reader_no_hits">无命中</string>
+    <string name="reader_progress">%1$d / %2$d 行</string>
+    <string name="reader_more_pages">已读取到本批安全上限，未截断其余页面</string>
+    <string name="reader_no_text_layer">此页无可提取文字；可在系统查看器打开或让智能体识图</string>
+    <string name="reader_encrypted">文件已加密或需要密码，无法读取文本内容</string>
+    <string name="reader_text_limit">已读取到安全上限，可外部打开原文件</string>
+    <string name="reader_continue">继续读取下一批</string>
+    <string name="reader_share_confirm">分享前请确认已脱敏；外发仍受权限门禁约束</string>
+</resources>

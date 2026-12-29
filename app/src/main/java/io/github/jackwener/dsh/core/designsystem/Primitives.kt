@@ -40,7 +40,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -85,6 +87,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
@@ -126,7 +129,7 @@ fun Modifier.pressable(onClick: () -> Unit, shape: Shape = Radius.md, enabled: B
         onClick = { Feedback.haptic(view); onClick() })
 }
 
-/** Compact icon button (dsh R8 icon button): a 40 dp box; Compose extends the touch target to 48 dp. */
+/** Compact icon button: 40 dp visual box inside the shared 48 dp touch target. */
 @Composable
 fun IconBtn(
     @DrawableRes res: Int,
@@ -142,19 +145,17 @@ fun IconBtn(
     capsule: Boolean = false,
 ) {
     val c = Dsh.colors
+    val touch = modifier.sizeIn(minWidth = DshSize.Touch, minHeight = DshSize.Touch)
+        .alpha(if (enabled) 1f else 0.4f).pressable(onClick, shape, enabled)
     if (capsule) {
-        // Keep the 40+ dp touch target but draw a compact capsule matching the composer surface:
-        // inputMajor fill + borderL2 ring reads as part of the page in both light and dark.
-        Box(modifier.size(size).alpha(if (enabled) 1f else 0.4f).pressable(onClick, CircleShape, enabled),
-            contentAlignment = Alignment.Center) {
+        Box(touch, contentAlignment = Alignment.Center) {
             Box(Modifier.size(size - 6.dp).clip(CircleShape).background(c.inputMajor)
                 .border(Hairline, c.borderL2, CircleShape), contentAlignment = Alignment.Center) {
                 DIcon(res, size = iconSize, tint = tint, contentDescription = contentDescription)
             }
         }
     } else {
-        Box(modifier.size(size).alpha(if (enabled) 1f else 0.4f).pressable(onClick, shape, enabled),
-            contentAlignment = Alignment.Center) {
+        Box(touch, contentAlignment = Alignment.Center) {
             DIcon(res, size = iconSize, tint = tint, contentDescription = contentDescription)
         }
     }
@@ -183,34 +184,52 @@ fun DButton(
         BtnVariant.Ghost -> Color.Transparent to c.labelSecondary
         BtnVariant.Danger -> c.hoverDanger to c.error
     }
-    Row(
-        modifier.heightIn(min = size.height).alpha(if (enabled) 1f else 0.4f)
-            .then(if (variant == BtnVariant.Primary) Modifier.glow(size.shape, c.glow) else Modifier)
-            .clip(size.shape).background(bg)
-            .then(if (variant == BtnVariant.Outline) Modifier.border(Hairline, c.borderL3, size.shape) else Modifier)
-            .pressable(onClick, size.shape, enabled)
-            .padding(horizontal = size.hPad),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-    ) {
-        if (icon != null) DIcon(icon, size = 14.dp, tint = fg)
-        Text(text, style = size.style, color = fg, maxLines = 1)
+    // Keep the visual pill at its size while the outer layout owns the 48dp touch target.
+    // Measuring the child from the outer constraints also preserves fillMaxWidth/width callers.
+    Layout(
+        modifier = modifier.heightIn(min = DshSize.Touch).alpha(if (enabled) 1f else 0.4f)
+            .pressable(onClick, size.shape, enabled),
+        content = {
+            Row(
+                Modifier.heightIn(min = size.height)
+                    .then(if (variant == BtnVariant.Primary) Modifier.glow(size.shape, c.glow) else Modifier)
+                    .clip(size.shape).background(bg)
+                    .then(if (variant == BtnVariant.Outline) Modifier.border(Hairline, c.borderL3, size.shape) else Modifier)
+                    .padding(horizontal = size.hPad),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            ) {
+                if (icon != null) DIcon(icon, size = 14.dp, tint = fg)
+                Text(text, style = size.style, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        },
+    ) { measurables, constraints ->
+        val child = measurables.first().measure(
+            constraints.copy(
+                minWidth = if (constraints.hasFixedWidth) constraints.maxWidth else 0,
+                minHeight = 0,
+            )
+        )
+        val height = maxOf(child.height, DshSize.Touch.roundToPx())
+        layout(child.width, height) {
+            child.place(0, (height - child.height) / 2)
+        }
     }
 }
 
-/** dsh Switch: 36×20 track, 16 dp thumb, 120 ms. */
+/** Switch: 50×32 track, 24 dp thumb, inside a 48 dp row target. */
 @Composable
 fun DSwitch(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
     val c = Dsh.colors
     val view = LocalView.current
-    val x by animateFloatAsState(if (checked) 1f else 0f, tween(120), label = "switch")
+    val x by animateFloatAsState(if (checked) 1f else 0f, tween(DshMotion.micro), label = "switch")
     Box(
-        Modifier.size(48.dp, 40.dp).alpha(if (enabled) 1f else 0.5f)
+        Modifier.size(DshSize.SwitchTrackW, DshSize.Touch).alpha(if (enabled) 1f else 0.5f)
             .toggleable(checked, remember { MutableInteractionSource() }, null, enabled = enabled, role = Role.Switch, onValueChange = { Feedback.haptic(view); onChange(it) }),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(36.dp, 20.dp).clip(CircleShape).background(if (checked) c.info else c.labelDimmed)) {
-            Box(Modifier.offset(x = 2.dp + 16.dp * x, y = 2.dp).size(16.dp).shadow(1.dp, CircleShape).clip(CircleShape)
+        Box(Modifier.size(DshSize.SwitchTrackW, DshSize.SwitchTrackH).clip(CircleShape).background(if (checked) c.info else c.labelDimmed)) {
+            Box(Modifier.offset(x = 4.dp + 18.dp * x, y = 4.dp).size(DshSize.SwitchThumb).shadow(1.dp, CircleShape).clip(CircleShape)
                 .background(if (checked) Color.White else c.switchThumbOff))
         }
     }
@@ -255,7 +274,7 @@ fun StateDot(kind: DotKind, size: Dp = 6.dp) {
 fun Spinner(size: Dp = 14.dp, color: Color = Dsh.colors.labelTertiary, stroke: Dp = 1.5.dp) {
     val reduced = LocalReducedMotion.current
     val angle = if (reduced) 0f else rememberInfiniteTransition(label = "spin")
-        .animateFloat(0f, 360f, infiniteRepeatable(tween(1500, easing = LinearEasing)), label = "a").value
+        .animateFloat(0f, 360f, infiniteRepeatable(tween(DshMotion.loop, easing = LinearEasing)), label = "a").value
     Canvas(Modifier.size(size).rotate(angle)) {
         val w = stroke.toPx()
         drawCircle(color.copy(alpha = 0.25f), style = Stroke(w), radius = this.size.minDimension / 2 - w)
@@ -283,7 +302,7 @@ fun ShimmerText(
         return
     }
     val t by rememberInfiniteTransition(label = "shimmer").animateFloat(
-        -1f, 2f, infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart, StartOffset(300)), label = "s")
+        -1f, 2f, infiniteRepeatable(tween(DshMotion.loop, easing = LinearEasing), RepeatMode.Restart, StartOffset(DshMotion.micro * 3)), label = "s")
     BoxWithConstraints(modifier) {
         val w = constraints.maxWidth.toFloat().coerceAtMost(1200f).coerceAtLeast(200f)
         val hl = if (highlight.alpha < 1f) lerpOver(color, highlight) else highlight
@@ -319,13 +338,13 @@ fun DisclosureRow(
 ) {
     val c = Dsh.colors
     Row(
-        modifier.fillMaxWidth().heightIn(min = 36.dp)
+        modifier.fillMaxWidth().heightIn(min = DshSize.Touch)
             .then(if (onToggle != null) Modifier.pressable(onToggle, Radius.sm) else Modifier)
             .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-            Crossfade(expanded, animationSpec = tween(100), label = "icon") { open ->
+            Crossfade(expanded, animationSpec = tween(DshMotion.micro), label = "icon") { open ->
                 if (open) DIcon(R.drawable.dsw_chevron_down_outline, size = 14.dp, tint = c.labelTertiary)
                 else DIcon(icon, size = 14.dp, tint = c.labelTertiary)
             }
@@ -345,8 +364,9 @@ fun ExpandBody(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
     if (LocalReducedMotion.current) {
         if (visible) Column(content = content)
     } else {
-        AnimatedVisibility(visible, enter = fadeIn(tween(140)) + androidx.compose.animation.expandVertically(tween(140)),
-            exit = fadeOut(tween(100)) + androidx.compose.animation.shrinkVertically(tween(140))) {
+        AnimatedVisibility(visible,
+            enter = fadeIn(tween(DshMotion.exit)) + androidx.compose.animation.expandVertically(tween(DshMotion.exit)),
+            exit = fadeOut(tween(DshMotion.micro)) + androidx.compose.animation.shrinkVertically(tween(DshMotion.exit))) {
             Column(content = content)
         }
     }
@@ -376,10 +396,12 @@ fun Tag(text: String, tone: Tone = Tone.Neutral, modifier: Modifier = Modifier, 
 @Composable
 fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
     val c = Dsh.colors
-    Text(text, Modifier.clip(CircleShape).background(if (selected) c.buttonPrimaryDimmed else Color.Transparent)
-        .border(Hairline, if (selected) Color.Transparent else c.borderL2, CircleShape)
-        .pressable(onClick, CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
-        style = DshType.xs13m, color = if (selected) c.labelPrimary else c.labelSecondary)
+    Box(Modifier.heightIn(min = DshSize.Touch).pressable(onClick, CircleShape), contentAlignment = Alignment.Center) {
+        Text(text, Modifier.clip(CircleShape).background(if (selected) c.buttonPrimaryDimmed else Color.Transparent)
+            .border(Hairline, if (selected) Color.Transparent else c.borderL2, CircleShape)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+            style = DshType.xs13m, color = if (selected) c.labelPrimary else c.labelSecondary)
+    }
 }
 
 /** dsh SegmentedControl: R12 track, 4 dp inset, R8 sliding segment. */
@@ -390,12 +412,17 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
         options.forEachIndexed { i, label ->
             val on = i == selected
             Box(
-                (if (compact) Modifier else Modifier.weight(1f)).clip(Radius.sm)
-                    .then(if (on) Modifier.shadow(1.dp, Radius.sm).background(if (c.isDark) c.bgLayer3 else Color.White) else Modifier)
-                    .selectable(on, role = Role.Tab) { onSelect(i) }
-                    .padding(horizontal = if (compact) 12.dp else 6.dp, vertical = if (compact) 3.dp else 6.dp),
+                (if (compact) Modifier else Modifier.weight(1f)).heightIn(min = DshSize.Touch)
+                    .selectable(on, role = Role.Tab) { onSelect(i) },
                 contentAlignment = Alignment.Center,
-            ) { Text(label, style = DshType.xs13m.copy(textAlign = TextAlign.Center), color = if (on) c.labelPrimary else c.labelTertiary, maxLines = 2) }
+            ) {
+                Box(
+                    Modifier.clip(Radius.sm)
+                        .then(if (on) Modifier.shadow(1.dp, Radius.sm).background(if (c.isDark) c.bgLayer3 else Color.White) else Modifier)
+                        .padding(horizontal = if (compact) 12.dp else 6.dp, vertical = if (compact) 3.dp else 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(label, style = DshType.xs13m.copy(textAlign = TextAlign.Center), color = if (on) c.labelPrimary else c.labelTertiary, maxLines = 2) }
+            }
         }
     }
 }
@@ -474,7 +501,7 @@ fun MenuItem(
     val c = Dsh.colors
     val fg = if (danger) c.error else c.labelPrimary
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).alpha(if (enabled) 1f else 0.4f).pressable(onClick, Radius.md, enabled).padding(horizontal = 8.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().heightIn(min = DshSize.Touch).alpha(if (enabled) 1f else 0.4f).pressable(onClick, Radius.md, enabled).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (icon != null) DIcon(icon, size = 16.dp, tint = if (danger) c.error else c.menuIcon)
@@ -556,7 +583,7 @@ fun DInput(
     singleLine: Boolean = true,
     secret: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
-    minHeight: Dp = 40.dp,
+    minHeight: Dp = DshSize.InputMin,
 ) {
     val c = Dsh.colors
     val state = rememberSyncedTextFieldState(value, onChange)
@@ -647,7 +674,8 @@ fun SettingsRow(
     val c = Dsh.colors
     Column {
         if (divider) Box(Modifier.padding(start = 36.dp).fillMaxWidth().height(Hairline).background(c.borderL2))
-        val base = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 12.dp)
+        val base = Modifier.fillMaxWidth().heightIn(min = DshSize.Touch)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 12.dp)
         if (stacked) Column(base, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = DshType.s14, color = titleColor)
@@ -686,9 +714,10 @@ fun DshSheet(
     ModalBottomSheet(onDismiss, sheetState = sheet, containerColor = c.bgLayer2,
         shape = Radius.panel.copy(bottomStart = CornerSize(0.dp), bottomEnd = CornerSize(0.dp)),
         scrimColor = c.scrim, tonalElevation = 0.dp) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             val maxSheetHeight = maxHeight * 0.85f
-            Column(Modifier.fillMaxWidth().heightIn(max = maxSheetHeight).navigationBarsPadding()
+            Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().heightIn(max = maxSheetHeight)
+                .navigationBarsPadding().imePadding()
                 .padding(horizontal = 16.dp).padding(bottom = 16.dp).then(contentModifier),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (title != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -703,18 +732,18 @@ fun DshSheet(
 
 @Composable
 fun Chevron(modifier: Modifier = Modifier, open: Boolean = false, size: Dp = 14.dp, tint: Color = Dsh.colors.labelTertiary) {
-    val r by animateFloatAsState(if (open) 180f else 0f, tween(200), label = "chev")
+    val r by animateFloatAsState(if (open) 180f else 0f, tween(DshMotion.standard), label = "chev")
     DIcon(R.drawable.dsw_chevron_down_outline, modifier.rotate(r), size = size, tint = tint)
 }
 
 /** Small top-bar for secondary screens (back · title · actions). */
 @Composable
 fun DTopBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
-    Row(modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().heightIn(min = DshSize.TopBar).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) IconBtn(R.drawable.dsw_chevron_left_outline, onBack, size = 40.dp, iconSize = 18.dp, tint = Dsh.colors.labelPrimary,
             contentDescription = androidx.compose.ui.res.stringResource(R.string.back))
         else Spacer(Modifier.width(8.dp))
-        Text(title, Modifier.weight(1f).padding(horizontal = 4.dp), style = DshType.base16m, color = Dsh.colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, Modifier.weight(1f).padding(horizontal = 4.dp), style = DshType.base16m, color = Dsh.colors.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         actions()
     }
 }

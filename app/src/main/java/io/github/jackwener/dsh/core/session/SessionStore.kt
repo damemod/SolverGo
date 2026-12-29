@@ -2026,13 +2026,17 @@ class SessionStore @Inject constructor(
      */
     private suspend fun <T> awaitCard(owner: String, card: Any, key: String, registry: MutableMap<String, CompletableDeferred<T>>,
                                       deferred: CompletableDeferred<T>, announce: suspend () -> Unit): T {
+        val arrivedAt = System.currentTimeMillis()
         try {
+            io.github.jackwener.dsh.core.platform.DshUi.awaitInputBoundary(arrivedAt) { deferred.isActive }
             mutate(owner) { it.withPending(card) }
             // Settle burst before alerting: a run that queues several calls behind one user action
             // must not fire a stack of notifications, and a composer that just took focus is never
             // interrupted by an alert for a card that is already answered inline.
             delay(800)
-            if (deferred.isActive && !io.github.jackwener.dsh.core.platform.DshUi.isUserTyping) announce()
+            // Only active typing suppresses the alert: an unsent draft left unfocused must never
+            // silently swallow a pending approval's notification.
+            if (deferred.isActive && !io.github.jackwener.dsh.core.platform.DshUi.isInputActive()) announce()
             return deferred.await()
         } finally {
             registry.remove(key)
@@ -2274,8 +2278,11 @@ class SessionStore @Inject constructor(
         val owner = rootOf(sessionId)
         val key = UUID.randomUUID().toString()
         var card = PendingTakeover(key, owner, toolName, reason, kind)
+        var deferred = CompletableDeferred<TakeoverAnswer>().also { takeovers[key] = it }
+        val arrivedAt = System.currentTimeMillis()
         try {
-            var deferred = CompletableDeferred<TakeoverAnswer>().also { takeovers[key] = it }
+            io.github.jackwener.dsh.core.platform.DshUi.awaitInputBoundary(arrivedAt) { deferred.isActive }
+            if (!deferred.isActive) return TakeoverAnswer.Abort
             mutate(owner) { it.withPending(card) }
             announceWaiting(owner, context.getString(R.string.takeover_title), reason, Notifications.ID_SESSION_TAKEOVER)
             val first = deferred.await()

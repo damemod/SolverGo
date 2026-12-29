@@ -490,6 +490,14 @@ class ScreenTools @Inject constructor(
             // An explicitly selected channel never falls back to another channel: report it as
             // unavailable (the user can switch or set it up); Auto keeps the priority chain.
             screenAccess.channelError()?.let { return ToolResult.error("channel_unavailable", it) }
+            // A screen action must never take over while the user is composing in DSH (focus or an
+            // unsent draft). Bounded by the call's own deadline; reads keep running.
+            if (risk != Risk.read && t.displayId == Display.DEFAULT_DISPLAY) {
+                val idle = call.waitFor("finish typing in the composer") {
+                    io.github.jackwener.dsh.core.platform.DshUi.awaitInputIdle(call.deadlineMs - SystemClock.elapsedRealtime())
+                }
+                if (!idle) return ToolResult.error("waiting_for_user", "Still composing; nothing was done.")
+            }
             // The approval / quick panel is an Activity: if it is still in front, it owns the next tap.
             // Get DSH out of the way before resolving the target app; the user's screen underneath is
             // the only screen this call may read or act on.

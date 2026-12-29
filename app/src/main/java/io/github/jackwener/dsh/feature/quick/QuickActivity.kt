@@ -25,8 +25,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,9 +48,13 @@ import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.core.designsystem.dshBackground
 import io.github.jackwener.dsh.core.designsystem.DIcon
+import io.github.jackwener.dsh.core.designsystem.DButton
+import io.github.jackwener.dsh.core.designsystem.BtnSize
+import io.github.jackwener.dsh.core.designsystem.BtnVariant
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshTheme
 import io.github.jackwener.dsh.core.designsystem.DshType
+import io.github.jackwener.dsh.core.designsystem.DshSize
 import io.github.jackwener.dsh.core.designsystem.IconBtn
 import io.github.jackwener.dsh.core.designsystem.Radius
 import io.github.jackwener.dsh.core.designsystem.Whale
@@ -118,12 +124,14 @@ class QuickActivity : ComponentActivity() {
                 val conv by vm.conversation.collectAsStateWithLifecycle()
                 val composer = rememberComposerState(live.sessionId)
                 val list = rememberLazyListState()
+                var confirmStop by remember { mutableStateOf(false) }
+                LaunchedEffect(live.running, live.held) { if (!live.running && !live.held) confirmStop = false }
                 // A tap on the dim area dismisses, unless that would drop a draft or hide a run in progress.
                 val dismissable = composer.isEmpty && !live.running
                 Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { if (dismissable) finish() }
                     .statusBarsPadding(), contentAlignment = Alignment.BottomCenter) {
                     Column(
-                        Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(8.dp)
+                        Modifier.widthIn(max = 600.dp).fillMaxWidth().imePadding().navigationBarsPadding().padding(8.dp)
                             .elevated(Radius.panel, c.borderL2, 12.dp).clip(Radius.panel).dshBackground()
                             .clickable(remember { MutableInteractionSource() }, null) {}.padding(bottom = 8.dp),
                     ) {
@@ -133,12 +141,22 @@ class QuickActivity : ComponentActivity() {
                             Text(live.title.ifBlank { stringResource(R.string.app_name) }, Modifier.weight(1f), style = DshType.s14m, color = c.labelPrimary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             // A continued conversation is one tap from a fresh one (not while it runs: #39).
-                            if (!conv.isEmpty && !live.running && !live.held) IconBtn(R.drawable.dsw_new_chat_outline, { vm.newSession() }, size = 40.dp, contentDescription = stringResource(R.string.new_session))
-                            if (live.held) IconBtn(R.drawable.dsw_play_outline, { vm.resume() }, size = 40.dp, contentDescription = stringResource(R.string.continue_task))
-                            if (live.running) IconBtn(R.drawable.dsw_pause_outline, { vm.hold() }, size = 40.dp, contentDescription = stringResource(R.string.hold_turn))
-                            if (live.running) IconBtn(R.drawable.dsw_stop_fill, { vm.stop() }, size = 40.dp, contentDescription = stringResource(R.string.ball_stop))
-                            IconBtn(R.drawable.dsw_right_up_outline, { open(vm.id) }, size = 40.dp, contentDescription = stringResource(R.string.open_in_app))
-                            IconBtn(R.drawable.dsw_close_outline, { finish() }, size = 40.dp, contentDescription = stringResource(R.string.close))
+                            if (!conv.isEmpty && !live.running && !live.held) IconBtn(R.drawable.dsw_new_chat_outline, { vm.newSession() }, size = DshSize.Touch, contentDescription = stringResource(R.string.new_session))
+                            if (live.held) IconBtn(R.drawable.dsw_play_outline, { vm.resume() }, size = DshSize.Touch, contentDescription = stringResource(R.string.continue_task))
+                            if (live.running) IconBtn(R.drawable.dsw_pause_outline, { vm.hold() }, size = DshSize.Touch, contentDescription = stringResource(R.string.hold_turn))
+                            if (live.running) IconBtn(R.drawable.dsw_stop_fill, { confirmStop = true }, size = DshSize.Touch, contentDescription = stringResource(R.string.ball_stop))
+                            IconBtn(R.drawable.dsw_right_up_outline, { open(vm.id) }, size = DshSize.Touch, contentDescription = stringResource(R.string.open_in_app))
+                            IconBtn(R.drawable.dsw_close_outline, { finish() }, size = DshSize.Touch, contentDescription = stringResource(R.string.close))
+                        }
+                        // Destructive stop needs an explicit second step (§16.4); an inline bar keeps focus/IME untouched.
+                        if (confirmStop && live.running) Row(
+                            Modifier.fillMaxWidth().heightIn(min = DshSize.Touch).padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(stringResource(R.string.stop_confirm), Modifier.weight(1f), style = DshType.xs13, color = c.labelSecondary, maxLines = 2)
+                            DButton(stringResource(R.string.ball_mini_stop), { confirmStop = false; vm.stop() }, size = BtnSize.Sm, variant = BtnVariant.Danger)
+                            DButton(stringResource(R.string.cancel), { confirmStop = false }, size = BtnSize.Sm, variant = BtnVariant.Outline)
                         }
                         if (useContext && ScreenContext.packageName != null) Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp).clip(Radius.sm).background(c.selector)
                             .pressable({ useContext = false }, Radius.sm).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,

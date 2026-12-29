@@ -47,6 +47,7 @@ import io.github.jackwener.dsh.core.designsystem.DIcon
 import io.github.jackwener.dsh.core.designsystem.DshTile
 import io.github.jackwener.dsh.core.designsystem.Dsh
 import io.github.jackwener.dsh.core.designsystem.DshType
+import io.github.jackwener.dsh.core.designsystem.DshSize
 import io.github.jackwener.dsh.core.designsystem.Hairline
 import io.github.jackwener.dsh.core.designsystem.Radius
 import io.github.jackwener.dsh.core.designsystem.Chevron
@@ -85,20 +86,35 @@ fun ResultEntry(card: Card, callId: String, undone: Boolean, turnEnd: Long?, mod
     var expanded by rememberSaveable(callId) { mutableStateOf(false) }
     if (expanded) ResultCard(card, callId, undone, turnEnd, modifier, undo, collapsible = true, onCollapse = { expanded = false },
         args = args)
-    else ResultBar(card, callId, undone, modifier) { expanded = true }
+    else ResultBar(card, callId, undone, turnEnd, modifier) { expanded = true }
 }
 
 /** Default folded state for a state-change result: one quiet row with title, value, status and chevron. */
 @Composable
-private fun ResultBar(card: Card, callId: String, undone: Boolean, modifier: Modifier = Modifier, onExpand: () -> Unit) {
+private fun ResultBar(card: Card, callId: String, undone: Boolean, turnEnd: Long?, modifier: Modifier = Modifier, onExpand: () -> Unit) {
     val c = Dsh.colors
     val context = LocalContext.current
     val description = remember(card, undone) { CardText.describe(context, card, undone) }
     val title = CardText.barTitle(context, card)
     val value = CardText.barValue(context, card)
     val status = CardText.barStatus(card, undone)
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    if (turnEnd != null) LaunchedEffect(turnEnd) {
+        val limit = turnEnd + 7 * 24 * 60 * 60_000L
+        while (System.currentTimeMillis() < limit) {
+            // Tick only as fast as the displayed unit changes: seconds/minutes, hours, then days.
+            val elapsed = (System.currentTimeMillis() - turnEnd).coerceAtLeast(0L)
+            val unitMs = when (CardTime.bucket(elapsed)) {
+                CardTime.Bucket.JustNow, CardTime.Bucket.Minutes -> 60_000L
+                CardTime.Bucket.Hours -> 3_600_000L
+                CardTime.Bucket.Days -> 86_400_000L
+            }
+            delay((unitMs - elapsed % unitMs).coerceAtLeast(1_000L))
+            now = System.currentTimeMillis()
+        }
+    }
     Row(
-        modifier.fillMaxWidth().widthIn(max = 520.dp).heightIn(min = 40.dp)
+        modifier.fillMaxWidth().widthIn(max = 600.dp).heightIn(min = DshSize.Touch)
             .pressable(onExpand, Radius.md).background(c.hoverSolid)
             .semantics { contentDescription = description }
             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -107,14 +123,19 @@ private fun ResultBar(card: Card, callId: String, undone: Boolean, modifier: Mod
     ) {
         DshTile(CardText.icon(card), tint = if (status == CardText.Status.Done) c.success else c.labelSecondary,
             background = if (status == CardText.Status.Done) c.successTertiary else c.selector)
-        Text(title, style = DshType.xs13m, color = c.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (value != null) Text(value, style = DshType.xs13, color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, Modifier.weight(1f, fill = false), style = DshType.xs13m, color = c.labelPrimary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (value != null) Text(value, Modifier.weight(1f, fill = false), style = DshType.xs13,
+                color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         when (status) {
             CardText.Status.Done -> Tag(stringResource(R.string.card_bar_done), Tone.Success)
             CardText.Status.Warn -> Tag(if (undone) stringResource(R.string.card_undone) else stringResource(R.string.card_msg_failed), Tone.Warn)
             CardText.Status.None -> Unit
         }
-        Spacer(Modifier.weight(1f))
+        if (turnEnd != null) Text(CardTime.relative(context, (now - turnEnd).coerceAtLeast(0L)),
+            style = DshType.xxs12, color = c.labelTertiary, maxLines = 1)
         Chevron(open = false, size = 12.dp, tint = c.labelTertiary)
     }
 }
@@ -127,7 +148,7 @@ fun ResultCard(card: Card, callId: String, undone: Boolean, turnEnd: Long?, modi
     val description = remember(card, undone) { CardText.describe(context, card, undone) }
     var viewer by remember { mutableStateOf(false) }
     var showArgs by rememberSaveable(callId) { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().widthIn(max = 520.dp)) {
+    Box(Modifier.fillMaxWidth().widthIn(max = 600.dp)) {
     Column(Modifier.fillMaxWidth().clip(Radius.lg).background(c.bgLayer1).border(Hairline, c.borderL2, Radius.lg)
         .padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // The body reads as one description; the actions below stay separate buttons. A list keeps its rows
@@ -193,7 +214,11 @@ private fun CardActionRow(card: Card, callId: String, undone: Boolean, turnEnd: 
     val wantsUndo = CardAction.Undo in card.actions && undoAllowed && host != null && !undone && host.canUndo(callId)
     // The window closes by itself: look again now and then while the button shows.
     if (wantsUndo && turnEnd != null) LaunchedEffect(turnEnd) {
-        while (UndoLedger.window(turnEnd, System.currentTimeMillis()) == UndoLedger.Window.Open) { delay(15_000); now = System.currentTimeMillis() }
+        // One-second ticks only in the final two minutes where mm:ss changes every second.
+        while (UndoLedger.window(turnEnd, System.currentTimeMillis()) == UndoLedger.Window.Open) {
+            delay(1_000L)
+            now = System.currentTimeMillis()
+        }
         now = System.currentTimeMillis()
     }
     val window = UndoLedger.window(turnEnd, now)
@@ -202,17 +227,19 @@ private fun CardActionRow(card: Card, callId: String, undone: Boolean, turnEnd: 
             is CardAction.Open -> CardActions.opens(a.target, host)
             is CardAction.Share -> a.path == null || host?.remote != true
             is CardAction.Ask -> host?.ask != null
-            CardAction.Undo -> wantsUndo && window != UndoLedger.Window.Closed
+            CardAction.Undo -> wantsUndo
             else -> true
         }
     }
     if (actions.isEmpty()) return
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val actionsLabel = stringResource(R.string.card_actions_label)
+    FlowRow(Modifier.semantics { contentDescription = actionsLabel },
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         actions.forEach { a ->
             when (a) {
-                is CardAction.Open -> Btn(R.string.card_open, R.drawable.dsw_right_up_outline) { scope.launch { CardActions.open(context, a.target, host) } }
-                is CardAction.Copy -> Btn(R.string.copy, R.drawable.dsw_copy_outline) { CardActions.copy(context, a.text) }
-                is CardAction.Share -> Btn(R.string.share, R.drawable.dsw_share_outline) {
+                is CardAction.Open -> Btn(stringResource(R.string.card_open), R.drawable.dsw_right_up_outline) { scope.launch { CardActions.open(context, a.target, host) } }
+                is CardAction.Copy -> Btn(stringResource(R.string.copy), R.drawable.dsw_copy_outline) { CardActions.copy(context, a.text) }
+                is CardAction.Share -> Btn(stringResource(R.string.share), R.drawable.dsw_share_outline) {
                     scope.launch {
                         val media = card as? Card.Media
                         if (a.path == null && a.text == null && media != null && host != null) mediaSource(context, host.sessionId, media)?.let {
@@ -220,21 +247,32 @@ private fun CardActionRow(card: Card, callId: String, undone: Boolean, turnEnd: 
                         } else CardActions.share(context, a.path, a.text)
                     }
                 }
-                CardAction.Play -> Btn(R.string.card_view, R.drawable.dsw_fullscreen_outline, onClick = onPlay)
-                is CardAction.Navigate -> Btn(R.string.card_navigate, R.drawable.dsw_right_up_outline) { CardActions.navigate(context, a) }
-                is CardAction.Ask -> Btn(R.string.card_ask, R.drawable.dsw_question_outline) { host?.ask?.invoke(a.prompt) }
-                CardAction.Undo -> Btn(if (window == UndoLedger.Window.Running) R.string.card_undo_after_turn else R.string.card_undo, R.drawable.dsw_refresh_outline,
-                    enabled = window == UndoLedger.Window.Open) {
-                    scope.launch {
-                        val outcome = host!!.undo(callId)
-                        CardActions.undoMessage(context, outcome)?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
-                    }
-                }
+                CardAction.Play -> Btn(stringResource(R.string.card_view), R.drawable.dsw_fullscreen_outline, onClick = onPlay)
+                is CardAction.Navigate -> Btn(stringResource(R.string.card_navigate), R.drawable.dsw_right_up_outline) { CardActions.navigate(context, a) }
+                is CardAction.Ask -> Btn(stringResource(R.string.card_ask), R.drawable.dsw_question_outline) { host?.ask?.invoke(a.prompt) }
+                CardAction.Undo -> UndoBtn(window, turnEnd, now, host, callId, context, scope)
             }
         }
     }
 }
 
 @Composable
-private fun Btn(label: Int, @DrawableRes icon: Int, enabled: Boolean = true, onClick: () -> Unit) =
-    DButton(stringResource(label), onClick, variant = BtnVariant.Outline, size = BtnSize.Sm, enabled = enabled, icon = icon)
+private fun Btn(label: String, @DrawableRes icon: Int, enabled: Boolean = true, onClick: () -> Unit) =
+    DButton(label, onClick, variant = BtnVariant.Outline, size = BtnSize.Sm, enabled = enabled, icon = icon)
+
+/** Undo shows the remaining window and its expired state; the action itself stays guarded by the ledger. */
+@Composable
+private fun UndoBtn(window: UndoLedger.Window, turnEnd: Long?, now: Long, host: CardHost?, callId: String,
+                    context: android.content.Context, scope: kotlinx.coroutines.CoroutineScope) {
+    val label = when (window) {
+        UndoLedger.Window.Running -> stringResource(R.string.card_undo_after_turn)
+        UndoLedger.Window.Open -> stringResource(R.string.card_undo_countdown, CardTime.countdown(UndoLedger.remainingMs(turnEnd, now) ?: 0L))
+        UndoLedger.Window.Closed -> stringResource(R.string.card_undo_expired_short)
+    }
+    Btn(label, R.drawable.dsw_refresh_outline, enabled = window == UndoLedger.Window.Open) {
+        scope.launch {
+            val outcome = host!!.undo(callId)
+            CardActions.undoMessage(context, outcome)?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+        }
+    }
+}

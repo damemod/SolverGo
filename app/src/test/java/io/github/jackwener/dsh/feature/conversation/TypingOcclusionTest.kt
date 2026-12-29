@@ -28,9 +28,10 @@ class TypingOcclusionTest {
 
         val home = File("src/main/java/io/github/jackwener/dsh/feature/conversation/HomeScreen.kt").readText()
         assertTrue("composer focus must publish the typing flag",
-            home.contains("DshUi.setUserTyping(focused)"))
+            home.contains("DshUi.setUserTyping(focused, inputOwner)"))
         assertTrue("typing flag must be cleared when the composer leaves",
-            home.contains("onDispose { io.github.jackwener.dsh.core.platform.DshUi.setUserTyping(false) }"))
+            home.contains("onDispose { io.github.jackwener.dsh.core.platform.DshUi.clearInput(inputOwner) }") &&
+                home.contains("DshUi.setUserTyping(false, inputOwner)"))
         assertTrue("cards must not replace the composer",
             home.contains("Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp))") &&
                 home.contains("val editorExpanded = expanded || composerFocused || !composer.isEmpty || cardShown"))

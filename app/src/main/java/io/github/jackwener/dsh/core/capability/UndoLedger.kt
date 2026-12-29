@@ -84,5 +84,9 @@ class UndoLedger @Inject constructor() {
             now - turnEnd > WINDOW_MS -> Window.Closed
             else -> Window.Open
         }
+
+        /** Milliseconds left to undo, or null while the turn runs / after the window closed. */
+        fun remainingMs(turnEnd: Long?, now: Long): Long? =
+            if (window(turnEnd, now) != Window.Open) null else (WINDOW_MS - (now - turnEnd!!)).coerceIn(0L, WINDOW_MS)
     }
 }

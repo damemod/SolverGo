@@ -45,6 +45,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -201,6 +203,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     var auditOpen by remember { mutableStateOf(false) }
     var grantsOpen by remember { mutableStateOf(false) }
     val composer = rememberComposerState(live.sessionId)
+    val inputOwner = "composer@${System.identityHashCode(composer)}"
     // Focus state lives here so tapping outside the composer can collapse it back to the thin
     // capsule. The composer's window bounds decide whether a tap belongs to it.
     var composerFocused by remember { mutableStateOf(false) }
@@ -208,8 +211,10 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
     var paneCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     LaunchedEffect(live.sessionId, view) {
         composerFocused = false
+        io.github.jackwener.dsh.core.platform.DshUi.setUserTyping(false, inputOwner)
         focusManager.clearFocus()
     }
+    DisposableEffect(inputOwner) { onDispose { io.github.jackwener.dsh.core.platform.DshUi.clearInput(inputOwner) } }
     // 编辑 / 重试 / 从这里分叉 (#2): each makes a new conversation (dsh's fork), shown right away.
     val actions = remember(vm, composer) {
         MessageActions(
@@ -249,6 +254,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                         val window = paneCoordinates?.localToWindow(up) ?: up
                         if (!composerBounds.contains(window)) {
                             composerFocused = false
+                            io.github.jackwener.dsh.core.platform.DshUi.setUserTyping(false, inputOwner)
                             focusManager.clearFocus()
                         }
                     }
@@ -311,7 +317,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                 when {
                     v == SessionView.Trajectory -> TrajectoryView(vm)
                     isEmpty -> EmptyHero(vm, composer, settings, live, conv, onAutomation, onSettings,
-                        focused = composerFocused, onFocusChange = { composerFocused = it }, onComposerBounds = { composerBounds = it })
+                            focused = composerFocused, onFocusChange = { composerFocused = it; io.github.jackwener.dsh.core.platform.DshUi.setUserTyping(it, inputOwner) }, onComposerBounds = { composerBounds = it })
                     // One list state per session, so positions never leak across sessions.
                     else -> streams.SaveableStateProvider("chat/$sid") {
                         // Freeze outgoing pane's snapshot during crossfade so switching sessions never overwrites its saved scroll state (#76).
@@ -334,7 +340,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
             }
         }
         if (!empty && view == SessionView.Chat) BottomDock(vm, composer, settings, live, conv, onAutomation, onSettings,
-            focused = composerFocused, onFocusChange = { composerFocused = it }, onComposerBounds = { composerBounds = it })
+            focused = composerFocused, onFocusChange = { composerFocused = it; io.github.jackwener.dsh.core.platform.DshUi.setUserTyping(it, inputOwner) }, onComposerBounds = { composerBounds = it })
         else if (view == SessionView.Trajectory) {
             // Trajectory has no composer: keep the run stoppable from here.
             if (live.running) Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp), contentAlignment = Alignment.Center) {
@@ -433,7 +439,10 @@ private fun BottomDock(vm: HomeViewModel, composer: ComposerState, settings: Set
         val metrics = remember(maxWidth) { io.github.jackwener.dsh.core.designsystem.ConversationMetrics.of(maxWidth) }
         val width by animateDpAsState(
             metrics.composerWidth(maxWidth, expanded, restFraction = 0.92f),
-            tween(220, easing = FastOutSlowInEasing), label = "composer-width",
+            tween(if (io.github.jackwener.dsh.core.designsystem.LocalReducedMotion.current)
+                io.github.jackwener.dsh.core.designsystem.DshMotion.instant
+            else io.github.jackwener.dsh.core.designsystem.DshMotion.standard, easing = FastOutSlowInEasing),
+            label = "composer-width",
         )
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (live.running) TodoDock(conv.todos, writtenThisTurn = conv.turns.lastOrNull()?.let { it.status == io.github.jackwener.dsh.core.session.TurnStatus.Running && it.todos != null } == true)
@@ -502,8 +511,17 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
                  onFocusChange: (Boolean) -> Unit = {},
                  onBounds: (Rect) -> Unit = {},
                  /** More settings appear only while the editor is active or holds a draft. */
-                 expanded: Boolean = true) {
+                  expanded: Boolean = true) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val inputOwner = "composer@${System.identityHashCode(composer)}"
+    // An unsent draft is input state even after focus leaves; observe Compose state directly so
+    // programmatic text/attachment edits (voice, prefill, restored draft) count too.
+    LaunchedEffect(composer) {
+        snapshotFlow { Triple(composer.editor.text.toString(), composer.images.size, composer.files.size) }
+            .collect { (text, images, files) ->
+                io.github.jackwener.dsh.core.platform.DshUi.setDraft(inputOwner, text.isNotBlank() || images > 0 || files > 0)
+            }
+    }
     val modelChangePending by vm.modelChangePending.collectAsStateWithLifecycle()
     val model by vm.model.collectAsStateWithLifecycle()
     // Models only the engine's directory lists (a plugin's adapters): the composer's menu shows them read-only.
@@ -539,6 +557,7 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
         val images = composer.images.map { it.mime to it.base64 }
         val editing = composer.editing
         composer.clear()
+        io.github.jackwener.dsh.core.platform.DshUi.clearInput(inputOwner)
         // 编辑 (#2): the edited message goes to a new version of the conversation.
         if (editing != null) vm.resend(editing.messageId, io.github.jackwener.dsh.core.session.ForkKind.Edit, text, images, editing.attachments)
         else vm.send(text, images, now = mode == io.github.jackwener.dsh.core.data.BusySend.Steer,
@@ -561,7 +580,7 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
     var composerFocused by remember { mutableStateOf(false) }
     // A card arriving mid-draft must not collapse the editor or dismiss the IME.
     val editorExpanded = expanded || composerFocused || !composer.isEmpty || cardShown
-    DisposableEffect(Unit) { onDispose { io.github.jackwener.dsh.core.platform.DshUi.setUserTyping(false) } }
+    DisposableEffect(inputOwner) { onDispose { io.github.jackwener.dsh.core.platform.DshUi.clearInput(inputOwner) } }
     // A summon can land just before the panel switches to its recent session (a new composer, so a new
     // VoiceInput): a request taken in the last moment is replayed on the new one.
     var handled by remember { mutableIntStateOf(0) }
@@ -602,7 +621,7 @@ fun ComposerSlot(vm: ConversationController, composer: ComposerState, settings: 
             onSendWith = { voice.cancel(); send(it) },
             onFocusChange = { focused ->
                 composerFocused = focused
-                io.github.jackwener.dsh.core.platform.DshUi.setUserTyping(focused)
+                io.github.jackwener.dsh.core.platform.DshUi.setUserTyping(focused, inputOwner)
                 onFocusChange(focused)
             },
             expanded = editorExpanded,

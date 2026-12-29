@@ -63,13 +63,13 @@ fun AssistantText(b: Block.Text, selectable: Boolean) {
  */
 @Composable
 fun LiveAssistantPreview(draftFlow: StateFlow<LiveDraft?>) {
-    // Deltas can arrive many times per frame; layout/recompose at a steady cadence (~20 fps) and
+    // Deltas can arrive many times per frame; layout/recompose at a bounded ≥100 ms cadence and
     // always take the newest draft, so the preview stays line-stable instead of shaking per chunk.
     var draft by remember(draftFlow) { mutableStateOf(draftFlow.value) }
     LaunchedEffect(draftFlow) {
         draftFlow.collect {
             draft = it
-            delay(48)
+            delay(100)
         }
     }
     val reasoning = remember(draft?.reasoning) {

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_on_computer">File is on your computer</string>
+    <string name="reader_system_only">Open with system app</string>
+    <string name="reader_lines">lines</string>
+    <string name="reader_outline">Outline</string>
+    <string name="reader_open_external">Open with system app</string>
+    <string name="copy_path">Copy path</string>
+    <string name="reader_remote_hint">This file is on your computer and cannot be read locally. Copy the path to view it there.</string>
+    <string name="reader_system_hint">This format opens in a system viewer; if none is available, copy the path or share the file.</string>
+    <string name="reader_loading">Reading…</string>
+    <string name="reader_search_hint">Search loaded text</string>
+    <string name="reader_no_hits">No matches</string>
+    <string name="reader_progress">%1$d / %2$d lines</string>
+    <string name="reader_more_pages">Reached this batch\'s safe limit; remaining pages were not silently dropped</string>
+    <string name="reader_no_text_layer">No extractable text on this page; open in a system viewer or let the agent read the screen</string>
+    <string name="reader_encrypted">This file is encrypted or password-protected; text cannot be read</string>
+    <string name="reader_text_limit">Reached the safe reading limit; open the original file externally</string>
+    <string name="reader_continue">Read next batch</string>
+    <string name="reader_share_confirm">Check redaction before sharing; outbound access still follows permission gates</string>
+</resources>

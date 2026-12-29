@@ -26,10 +26,19 @@ class BallOverlayLayoutTest {
 
     @Test
     fun menuStaysInsideScreenOnBothEdges() {
-        val right = BallMenu.position(900, 400, 56, 56, 52, 220, 960, 900, 8)
+        val bounds = MiniWindowGeometry.Bounds(0, 0, 960, 900)
+        val right = BallMenu.position(900, 400, 56, 56, 52, 220, bounds, 8)
         assertEquals(840, right.first)
         assertTrue(right.second >= 0 && right.second + 220 <= 900)
-        val left = BallMenu.position(0, 400, 56, 56, 52, 220, 960, 900, 8)
+        val left = BallMenu.position(0, 400, 56, 56, 52, 220, bounds, 8)
         assertEquals(64, left.first)
+    }
+
+    @Test
+    fun capsuleRespectsSafeInsetsOnBothSides() {
+        val bounds = MiniWindowGeometry.Bounds(40, 30, 840, 800)
+        assertEquals(704, BallOverlayLayout.capsuleX(830, 56, 120, 6, bounds))
+        assertEquals(720, BallOverlayLayout.capsuleX(900, 56, 120, 6, bounds))
+        assertEquals(40, BallOverlayLayout.capsuleX(-100, 56, 120, 6, bounds))
     }
 }

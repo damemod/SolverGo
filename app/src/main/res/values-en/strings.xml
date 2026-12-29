@@ -14,6 +14,13 @@
     <string name="ball_screen_protected">This page blocks screenshots; nothing was sent</string>
     <string name="ball_screen_redaction_failed">The screen privacy check did not finish; nothing was sent</string>
     <string name="ball_mini_title">Agent screen</string>
+    <string name="ball_mini_idle">No background task · tap to open the panel</string>
+    <string name="ball_mini_ready">Preparing live view · tap to open the panel</string>
+    <string name="ball_mini_ended">Task finished · tap to see the process</string>
+    <string name="ball_mini_stop">Stop</string>
+    <string name="ball_mini_stop_confirm">Tap again to confirm</string>
+    <string name="ball_mini_input_hint">Tap to add or change a request…</string>
+    <string name="ball_mini_zoom_back">Tap to return to the small window</string>
     <string name="ball_mini_expand">Expand agent screen</string>
     <string name="ball_mini_collapse">Collapse agent screen</string>
     <string name="ball_mini_close">Close agent screen window</string>
@@ -277,6 +284,9 @@
     <string name="run_next_step">Working out the next step (%1$d done)</string>
     <string name="run_tool">%1$s: %2$s</string>
     <string name="run_elapsed">%1$s ···</string>
+    <string name="run_connecting">Connecting to the model…</string>
+    <string name="turn_summary">Elapsed %1$s · %2$d steps · %3$d results</string>
+    <string name="turn_summary_alerts">%1$d alerts · tap to inspect</string>
     <string name="user_msg_expand">Show more</string>
     <string name="user_msg_collapse">Show less</string>
     <string name="starting_engine">Starting the agent engine…</string>
@@ -688,6 +698,7 @@
     <string name="perm_used_hour">%1$d h ago</string>
     <string name="perm_used_day">%1$d d ago</string>
     <string name="ball_stop">Stop and hold the current task</string>
+    <string name="stop_confirm">Stop this task? Completed steps are kept</string>
     <string name="hold_turn">Pause</string>
     <string name="settings_search">Search settings</string>
     <string name="settings_search_items">Settings items</string>
@@ -785,7 +796,7 @@
     <string name="theme_pack_import_placeholder">Paste theme pack JSON…</string>
     <string name="theme_pack_import_invalid">Cannot import: invalid JSON, unsupported version or size limit exceeded</string>
     <string name="set_font_size">Font size</string>
-    <string name="set_font_size_desc">Adjust UI text size without changing layout or theme colors</string>
+    <string name="set_font_size_desc">Adjust in-app text size; it combines with the system font size without changing layout or theme colors</string>
     <string name="font_size_small">Small</string>
     <string name="font_size_standard">Standard</string>
     <string name="font_size_large">Large</string>

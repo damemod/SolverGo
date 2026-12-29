@@ -321,6 +321,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val engineCatalog = stringPreferencesKey("engine_catalog_json")
         val deepseekPrices = stringPreferencesKey("deepseek_prices_json")
         val securityChanges = stringPreferencesKey("security_changes")
+        val docPositions = stringPreferencesKey("doc_positions_json")
     }
 
     @Volatile private var cached: Settings? = null
@@ -373,7 +374,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         customThemePacks = runCatching {
             this[K.customThemePacks]?.let { json.decodeFromString(customPackList, it) }
         }.getOrNull()?.let(ThemePacks::sanitizeCustom) ?: emptyList(),
-        fontScale = (this[K.fontScale]?.toFloatOrNull() ?: 1f).coerceIn(0.85f, 1.35f),
+        fontScale = (this[K.fontScale]?.toFloatOrNull() ?: 1f).coerceIn(0.85f, 2f),
         workDetails = this[K.workDetails]?.let { v -> WorkDetails.entries.firstOrNull { it.name == v } } ?: WorkDetails.Standard,
         busySend = this[K.busySend]?.let { v -> BusySend.entries.firstOrNull { it.name == v } } ?: BusySend.Steer,
         plainApprovals = this[K.plainApprovals] ?: false,
@@ -520,7 +521,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setCustomThemePacks(packs: List<CustomThemePack>) = context.store.edit {
         it[K.customThemePacks] = json.encodeToString(customPackList, ThemePacks.sanitizeCustom(packs))
     }
-    suspend fun setFontScale(scale: Float) = context.store.edit { it[K.fontScale] = scale.coerceIn(0.85f, 1.35f).toString() }
+    suspend fun setFontScale(scale: Float) = context.store.edit { it[K.fontScale] = scale.coerceIn(0.85f, 2f).toString() }
     suspend fun setWorkDetails(v: WorkDetails) = context.store.edit { it[K.workDetails] = v.name }
     suspend fun setBusySend(v: BusySend) = context.store.edit { it[K.busySend] = v.name }
     suspend fun setPlainApprovals(on: Boolean) = context.store.edit { it[K.plainApprovals] = on }
@@ -613,7 +614,23 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun deleteMcpServer(id: String) = context.store.edit {
         it[K.mcpServers] = json.encodeToString(mcpList, decodeMcp(it[K.mcpServers]).filter { c -> c.id != id })
     }
+
+    /** Last visible line per reader path (bounded to 64 entries); restores reading position across revisits. */
+    suspend fun docPosition(path: String): Int =
+        decodeDocPositions(context.store.data.first()[K.docPositions].orEmpty())[path] ?: 0
+
+    suspend fun saveDocPosition(path: String, line: Int) = context.store.edit { prefs ->
+        val next = (decodeDocPositions(prefs[K.docPositions].orEmpty()) + (path to line.coerceAtLeast(0))).let {
+            if (it.size <= 64) it else it.toList().takeLast(64).toMap()
+        }
+        prefs[K.docPositions] = json.encodeToString(docPositionMap, next)
+    }
 }
+
+private val docPositionMap = MapSerializer(String.serializer(), Int.serializer())
+
+internal fun decodeDocPositions(raw: String?): Map<String, Int> =
+    raw?.let { runCatching { json.decodeFromString(docPositionMap, it) }.getOrNull() } ?: emptyMap()
 
 internal fun decodeChoices(raw: String?): Map<String, String> =
     raw?.let { runCatching { json.decodeFromString(choiceMap, it) }.getOrNull() } ?: emptyMap()

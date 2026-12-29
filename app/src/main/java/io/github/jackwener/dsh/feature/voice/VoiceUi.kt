@@ -38,7 +38,7 @@ import io.github.jackwener.dsh.feature.settings.PermissionCatalog
 fun MicButton(voice: VoiceInput) {
     val c = Dsh.colors
     val listening = voice.state as? VoiceState.Listening
-    val level by animateFloatAsState(listening?.level ?: 0f, tween(90), label = "mic")
+    val level by animateFloatAsState(listening?.level ?: 0f, tween(io.github.jackwener.dsh.core.designsystem.DshMotion.micro), label = "mic")
     val label = stringResource(if (listening != null) R.string.voice_stop else R.string.voice_input)
     Box(Modifier.size(36.dp).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         if (listening != null) Box(Modifier.size(36.dp).scale(0.8f + 0.2f * level).clip(CircleShape).background(c.businessTertiary))

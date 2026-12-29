@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_on_computer">Файл на компьютере</string>
+    <string name="reader_system_only">Открыть системным приложением</string>
+    <string name="reader_lines">строк</string>
+    <string name="reader_outline">Содержание</string>
+    <string name="reader_open_external">Открыть системным приложением</string>
+    <string name="copy_path">Копировать путь</string>
+    <string name="reader_remote_hint">Файл находится на компьютере и не может быть прочитан локально. Скопируйте путь для просмотра.</string>
+    <string name="reader_system_hint">Этот формат открывается системным просмотрщиком; если его нет, скопируйте путь или поделитесь файлом.</string>
+    <string name="reader_loading">Чтение…</string>
+    <string name="reader_search_hint">Поиск по загруженному тексту</string>
+    <string name="reader_no_hits">Совпадений нет</string>
+    <string name="reader_progress">%1$d / %2$d строк</string>
+    <string name="reader_more_pages">Достигнут безопасный предел порции; остальные страницы не отброшены молча</string>
+    <string name="reader_no_text_layer">На этой странице нет извлекаемого текста; откройте в системном приложении или попросите агента распознать экран</string>
+    <string name="reader_encrypted">Файл зашифрован или требует пароль; текст недоступен</string>
+    <string name="reader_text_limit">Достигнут безопасный предел чтения; откройте исходный файл внешне</string>
+    <string name="reader_continue">Читать следующую порцию</string>
+    <string name="reader_share_confirm">Перед отправкой проверьте маскирование; доступ к экспорту ограничен разрешениями</string>
+</resources>

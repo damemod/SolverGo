@@ -17,6 +17,7 @@
     <string name="card_undo_changed">Настройку с тех пор меняли, отменить нельзя</string>
     <string name="card_undo_failed">Не удалось отменить: %1$s</string>
     <string name="card_open_failed">Нет приложения, чтобы открыть это</string>
+    <string name="card_open_failed_next">Нет приложения для открытия; путь скопирован</string>
     <string name="card_items_n">Элементов: %1$d</string>
     <string name="card_more_n">Ещё %1$d</string>
     <string name="card_show_all">Показать ещё %1$d</string>
@@ -112,4 +113,29 @@
     <string name="card_takeover_done">вы закончили сами</string>
     <string name="card_takeover_skipped">пропущено</string>
     <string name="card_takeover_declined">отказ</string>
+    <string name="card_items_shown">Показано %1$d из %2$d</string>
+    <string name="card_list_search">Поиск по списку…</string>
+    <string name="card_list_no_match">Совпадений нет</string>
+    <string name="card_undo_countdown">Отменить · %1$s</string>
+    <string name="card_undo_expired_short">Время отмены истекло</string>
+    <string name="card_relative_just_now">Только что</string>
+    <plurals name="card_relative_minutes">
+        <item quantity="one">%1$d минуту назад</item>
+        <item quantity="few">%1$d минуты назад</item>
+        <item quantity="many">%1$d минут назад</item>
+        <item quantity="other">%1$d минуты назад</item>
+    </plurals>
+    <plurals name="card_relative_hours">
+        <item quantity="one">%1$d час назад</item>
+        <item quantity="few">%1$d часа назад</item>
+        <item quantity="many">%1$d часов назад</item>
+        <item quantity="other">%1$d часа назад</item>
+    </plurals>
+    <plurals name="card_relative_days">
+        <item quantity="one">%1$d день назад</item>
+        <item quantity="few">%1$d дня назад</item>
+        <item quantity="many">%1$d дней назад</item>
+        <item quantity="other">%1$d дня назад</item>
+    </plurals>
+    <string name="card_actions_label">Действия результата</string>
 </resources>

@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlin.math.roundToInt
 
 /**
  * A user-defined theme pack: a name, an accent seed and optional 24-bit color overrides.
@@ -133,10 +134,10 @@ object ThemePacks {
         spec.text?.let { raw ->
             val ink = readableOn(out.bgBase, argb(raw))
             out = out.copy(
-                labelPrimary = ink,
-                labelSecondary = lerp(ink, out.bgBase, 0.28f),
-                labelTertiary = lerp(ink, out.bgBase, 0.48f),
-                labelCaption = lerp(ink, out.bgBase, 0.62f),
+                labelPrimary = readableOn(out.bgBase, ink),
+                labelSecondary = readableOn(out.bgBase, lerp(ink, out.bgBase, 0.28f)),
+                labelTertiary = readableOn(out.bgBase, lerp(ink, out.bgBase, 0.48f)),
+                labelCaption = readableOn(out.bgBase, lerp(ink, out.bgBase, 0.62f)),
             )
         }
         spec.bubble?.let { raw -> out = out.copy(bubble = argb(raw)) }
@@ -152,7 +153,12 @@ object ThemePacks {
         spec.success?.let { raw -> out = out.copy(success = argb(raw)) }
         spec.warn?.let { raw -> out = out.copy(warn = argb(raw), warnLabel = argb(raw)) }
         spec.error?.let { raw -> out = out.copy(error = argb(raw), errorSecondary = argb(raw)) }
-        return out
+        return out.copy(
+            labelPrimary = readableOn(out.bgBase, out.labelPrimary),
+            labelSecondary = readableOn(out.bgBase, out.labelSecondary),
+            labelTertiary = readableOn(out.bgBase, out.labelTertiary),
+            labelCaption = readableOn(out.bgBase, out.labelCaption),
+        )
     }
 
     private fun withAccent(base: DshColors, accent: Color, dark: Boolean): DshColors = base.copy(
@@ -238,11 +244,12 @@ object ThemePacks {
     fun readableOn(fill: Color, preferred: Color): Color {
         val key = fill to preferred
         readableInk[key]?.let { return it }
-        val target = if (fill.luminance() > 0.5f) Color.Black else Color.White
+        // Contrast is minimax-optimal at one of the pure extremes, not at the 0.5 luminance midpoint.
+        val target = if (contrast(Color.Black, fill) >= contrast(Color.White, fill)) Color.Black else Color.White
         var ink = preferred
         var step = 0
         while (contrast(ink, fill) < 4.5f && step < 4) {
-            ink = lerp(ink, target, 0.25f)
+            ink = if (step == 3) target else lerp(ink, target, 0.25f)
             step++
         }
         return ink.also { readableInk[key] = it }
@@ -255,24 +262,63 @@ object ThemePacks {
         return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
     }
 
+    private fun colorLong(color: Color): Long =
+        ((color.red * 255f).roundToInt().coerceIn(0, 255).toLong() shl 16) or
+            ((color.green * 255f).roundToInt().coerceIn(0, 255).toLong() shl 8) or
+            (color.blue * 255f).roundToInt().coerceIn(0, 255).toLong()
+
     /** Custom-theme keys whose contrast against their surface is below the legibility floor. */
     fun contrastIssues(spec: CustomThemePack): List<String> {
+        val pack = custom(spec)
         val surface = spec.surface?.let(::argb) ?: MinimalLight.bgBase
         val darkSurface = spec.surface?.let(::argb) ?: MinimalDark.bgBase
         return buildList {
+            val light = pack.light
+            val dark = pack.dark
+            val textRoles = listOf(
+                "labelPrimary" to (light.labelPrimary to dark.labelPrimary),
+                "labelSecondary" to (light.labelSecondary to dark.labelSecondary),
+                "labelTertiary" to (light.labelTertiary to dark.labelTertiary),
+                "labelCaption" to (light.labelCaption to dark.labelCaption),
+                "warnLabel" to (light.warnLabel to dark.warnLabel),
+                "link" to (light.link to dark.link),
+            )
+            textRoles.forEach { (name, pair) ->
+                val (lightColor, darkColor) = pair
+                if (contrast(lightColor, surface) < 4.5f || contrast(lightColor, light.bgLayer1) < 4.5f ||
+                    contrast(lightColor, light.bgLayer2) < 4.5f ||
+                    contrast(darkColor, darkSurface) < 4.5f || contrast(darkColor, dark.bgLayer1) < 4.5f ||
+                    contrast(darkColor, dark.bgLayer2) < 4.5f) add(name)
+            }
+            listOf(
+                "success" to (light.success to dark.success),
+                "warn" to (light.warn to dark.warn),
+                "error" to (light.error to dark.error),
+            ).forEach { (name, pair) ->
+                val (lightColor, darkColor) = pair
+                if (contrast(lightColor, surface) < 3f || contrast(darkColor, darkSurface) < 3f) add(name)
+            }
             if (contrast(argb(spec.accent), surface) < 3f) add("accent")
             if (spec.railDot != null && contrast(argb(spec.railDot), surface) < 3f) add("railDot")
             if (spec.railLine != null && contrast(argb(spec.railLine), darkSurface) < 1.6f) add("railLine")
         }
     }
 
-    /** One-tap contrast repair: replace only low-contrast accent / rail-dot with readable ink. */
+    /** One-tap contrast repair: move low-contrast labels/status/accent ink until it reads on its surface. */
     fun readableContrastFix(spec: CustomThemePack): CustomThemePack {
         val surface = spec.surface?.let(::argb) ?: MinimalLight.bgBase
         val ink = if (surface.luminance() > 0.5f) 0x14171CL else 0xFFFFFFL
+        val repair = { raw: Long, floor: Float ->
+            val color = argb(raw)
+            if (contrast(color, surface) >= floor) raw else colorLong(readableOn(surface, color))
+        }
         return spec.copy(
             accent = if (contrast(argb(spec.accent), surface) < 3f) ink else spec.accent,
-            railDot = if (spec.railDot != null && contrast(argb(spec.railDot), surface) < 3f) ink else spec.railDot,
+            text = spec.text?.let { repair(it, 4.5f) },
+            success = spec.success?.let { repair(it, 4.5f) },
+            warn = spec.warn?.let { repair(it, 4.5f) },
+            error = spec.error?.let { repair(it, 4.5f) },
+            railDot = spec.railDot?.let { repair(it, 3f) },
         )
     }
 }

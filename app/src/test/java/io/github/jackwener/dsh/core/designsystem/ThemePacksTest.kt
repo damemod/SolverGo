@@ -151,6 +151,46 @@ class ThemePacksTest {
         }
     }
 
+    @Test fun `built-in packs keep labels and status readable on their surfaces`() {
+        ThemePacks.builtIns().forEach { pack ->
+            listOf(pack.light to "light", pack.dark to "dark").forEach { (colors, mode) ->
+                listOf(colors.bgBase, colors.bgLayer1, colors.bgLayer2).forEach { surface ->
+                    listOf(
+                        "labelPrimary" to colors.labelPrimary,
+                        "labelSecondary" to colors.labelSecondary,
+                        "labelTertiary" to colors.labelTertiary,
+                        "labelCaption" to colors.labelCaption,
+                        "warnLabel" to colors.warnLabel,
+                        "link" to colors.link,
+                    ).forEach { (name, foreground) ->
+                        assertTrue(
+                            "${pack.id}/$mode/$name on $surface",
+                            contrast(foreground, surface) >= 4.5f,
+                        )
+                    }
+                }
+                listOf("success" to colors.success, "warn" to colors.warn, "error" to colors.error).forEach { (name, foreground) ->
+                    assertTrue("${pack.id}/$mode/$name", contrast(foreground, colors.bgBase) >= 3f)
+                }
+            }
+        }
+    }
+
+    @Test fun `custom contrast check and repair cover text and status roles`() {
+        val spec = CustomThemePack(
+            "custom-1", "Contrast", 0x3F6FE0, surface = 0xFFFFFF, panel = 0x111111,
+            success = 0xFFFF00, warn = 0xFFFF00, error = 0xFFFF00,
+        )
+        val issues = ThemePacks.contrastIssues(spec)
+        assertTrue(issues.contains("labelPrimary"))
+        assertTrue(issues.contains("success"))
+        assertTrue(issues.contains("warn"))
+        assertTrue(issues.contains("error"))
+        val fixed = ThemePacks.readableContrastFix(spec)
+        val remaining = ThemePacks.contrastIssues(fixed)
+        assertTrue(remaining.none { it == "success" || it == "warn" || it == "error" })
+    }
+
     private fun contrast(a: Color, b: Color): Float {
         val la = a.luminance(); val lb = b.luminance()
         return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)

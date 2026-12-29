@@ -2,4 +2,13 @@
     <color name="launcher_bg">#FF4176E6</color>
     <!-- Splash follows the app's theme; the night variant is dark so launching at night is not a blue flash. -->
     <color name="splash_bg">#FF4176E6</color>
+    <color name="overlay_mini_background">#E60F1115</color>
+    <color name="overlay_mini_stroke">#33FFFFFF</color>
+    <color name="overlay_mini_header">#CC1A1D24</color>
+    <color name="overlay_mini_icon">#E6FFFFFF</color>
+    <color name="overlay_mini_grip">#99FFFFFF</color>
+    <color name="overlay_mini_warn">#FFFFC266</color>
+    <color name="overlay_mini_done">#FF7AD9A7</color>
+    <color name="overlay_mini_working">#FF6BB6FF</color>
+    <color name="overlay_mini_step">#FFC8CDD6</color>
 </resources>

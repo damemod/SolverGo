@@ -33,6 +33,8 @@ class MiniWindowGeometryTest {
     }
 
     @Test fun `expanded size is bounded by the screen and never smaller than compact`() {
+        assertEquals(288, sizes.compactW)
+        assertEquals(352, sizes.compactH)
         assertTrue(sizes.expandedW >= sizes.compactW)
         assertTrue(sizes.expandedH >= sizes.compactH)
         assertTrue(sizes.expandedW <= 1080 * 3f / 5f + 1)
@@ -50,5 +52,17 @@ class MiniWindowGeometryTest {
         assertTrue(rotatedY in 0..(1000 - sizes.compactH))
         assertEquals(0f, MiniWindowGeometry.fraction(-50, sizes.compactH, 500))
         assertEquals(1f, MiniWindowGeometry.fraction(500, sizes.compactH, 500))
+    }
+
+    @Test fun `safe bounds keep the mini inside cutout and navigation insets`() {
+        val bounds = MiniWindowGeometry.Bounds(0, 80, 1080, 2320)
+        val (x, y) = MiniWindowGeometry.clamp(9999, 9999, sizes.expandedW, sizes.expandedH, bounds)
+        assertEquals(1080 - sizes.expandedW, x)
+        assertEquals(2320 - sizes.expandedH, y)
+        val (x0, y0) = MiniWindowGeometry.clamp(-50, -50, sizes.compactW, sizes.compactH, bounds)
+        assertEquals(0, x0)
+        assertEquals(80, y0)
+        val f = MiniWindowGeometry.fraction(1000, sizes.compactH, bounds)
+        assertEquals(1000, MiniWindowGeometry.yOf(f, sizes.compactH, bounds))
     }
 }

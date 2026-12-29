@@ -17,6 +17,7 @@
     <string name="card_undo_changed">这项设置之后又被改过，不能撤销</string>
     <string name="card_undo_failed">撤销失败：%1$s</string>
     <string name="card_open_failed">没有可以打开它的应用</string>
+    <string name="card_open_failed_next">没有可以打开它的应用；已复制路径</string>
     <string name="card_items_n">%1$d 项</string>
     <string name="card_more_n">还有 %1$d 项</string>
     <string name="card_show_all">展开其余 %1$d 项</string>
@@ -112,4 +113,14 @@
     <string name="card_takeover_done">你自己完成了</string>
     <string name="card_takeover_skipped">已跳过</string>
     <string name="card_takeover_declined">已放弃</string>
+    <string name="card_items_shown">显示 %1$d / 共 %2$d 项</string>
+    <string name="card_list_search">筛选列表…</string>
+    <string name="card_list_no_match">没有匹配项</string>
+    <string name="card_undo_countdown">撤销 · %1$s</string>
+    <string name="card_undo_expired_short">已过撤销时限</string>
+    <string name="card_relative_just_now">刚刚</string>
+    <plurals name="card_relative_minutes"><item quantity="other">%1$d 分钟前</item></plurals>
+    <plurals name="card_relative_hours"><item quantity="other">%1$d 小时前</item></plurals>
+    <plurals name="card_relative_days"><item quantity="other">%1$d 天前</item></plurals>
+    <string name="card_actions_label">结果操作</string>
 </resources>

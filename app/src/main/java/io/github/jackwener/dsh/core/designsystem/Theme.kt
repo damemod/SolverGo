@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.TextStyle
@@ -103,6 +104,10 @@ val LocalReducedMotion = staticCompositionLocalOf { false }
 data class ThemeBackdrop(val image: ImageBitmap?, val dim: Float)
 val LocalThemeBackdrop = staticCompositionLocalOf { ThemeBackdrop(null, 0.55f) }
 
+/** System text size and the in-app text size multiply, capped so fixed-height rows never clip. */
+internal fun combinedFontScale(systemFontScale: Float, appFontScale: Float): Float =
+    (systemFontScale.coerceAtLeast(0.01f) * appFontScale.coerceAtLeast(0.01f)).coerceIn(0.85f, 2.5f)
+
 @Composable
 fun DshTheme(
     mode: ThemeMode = ThemeMode.System,
@@ -118,7 +123,8 @@ fun DshTheme(
     val selection = remember(colors) { TextSelectionColors(colors.business, Color(0x663B82F6)) }
     val context = LocalContext.current
     val density = LocalDensity.current
-    val effectiveFontScale = fontScale.coerceIn(0.85f, 1.35f)
+    val systemFontScale = LocalConfiguration.current.fontScale
+    val effectiveFontScale = combinedFontScale(systemFontScale, fontScale)
     val scaledDensity = remember(density, effectiveFontScale) { Density(density.density, effectiveFontScale) }
     val backdrop by produceState(initialValue = ThemeBackdrop(null, pack.backgroundDim), pack.background, pack.backgroundDim) {
         val name = pack.background

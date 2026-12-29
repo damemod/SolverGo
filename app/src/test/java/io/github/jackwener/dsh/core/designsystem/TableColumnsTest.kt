@@ -2,6 +2,7 @@ package io.github.jackwener.dsh.core.designsystem
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,5 +39,14 @@ class TableColumnsTest {
 
     @Test fun `unknown width uses what the content wants`() {
         assertArrayEquals(intArrayOf(60, 320), widths(intArrayOf(40, 14), intArrayOf(60, 1400), avail = 0))
+    }
+
+    @Test fun `blank cells get an em dash and short tables never need to scroll`() {
+        assertEquals("—", DshTableCells.display("  "))
+        assertEquals(" a ", DshTableCells.display(" a "))
+        val short4 = widths(intArrayOf(20, 20, 20, 20), intArrayOf(30, 30, 30, 30), avail = 272)
+        assertTrue(short4.sum() <= 272)
+        val wide2 = widths(intArrayOf(200, 200), intArrayOf(300, 300), avail = 272)
+        assertTrue(wide2.sum() > 272)
     }
 }

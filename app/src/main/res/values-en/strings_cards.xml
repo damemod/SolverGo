@@ -17,6 +17,7 @@
     <string name="card_undo_changed">This setting was changed again since, so it cannot be undone</string>
     <string name="card_undo_failed">Undo failed: %1$s</string>
     <string name="card_open_failed">No app can open this</string>
+    <string name="card_open_failed_next">No app can open this; path copied</string>
     <string name="card_items_n">%1$d items</string>
     <string name="card_more_n">%1$d more</string>
     <string name="card_show_all">Show %1$d more</string>
@@ -112,4 +113,23 @@
     <string name="card_takeover_done">you finished it yourself</string>
     <string name="card_takeover_skipped">skipped</string>
     <string name="card_takeover_declined">declined</string>
+    <string name="card_items_shown">Showing %1$d of %2$d</string>
+    <string name="card_list_search">Filter list…</string>
+    <string name="card_list_no_match">No matches</string>
+    <string name="card_undo_countdown">Undo · %1$s</string>
+    <string name="card_undo_expired_short">Undo expired</string>
+    <string name="card_relative_just_now">Just now</string>
+    <plurals name="card_relative_minutes">
+        <item quantity="one">%1$d minute ago</item>
+        <item quantity="other">%1$d minutes ago</item>
+    </plurals>
+    <plurals name="card_relative_hours">
+        <item quantity="one">%1$d hour ago</item>
+        <item quantity="other">%1$d hours ago</item>
+    </plurals>
+    <plurals name="card_relative_days">
+        <item quantity="one">%1$d day ago</item>
+        <item quantity="other">%1$d days ago</item>
+    </plurals>
+    <string name="card_actions_label">Result actions</string>
 </resources>

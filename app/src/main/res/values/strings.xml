@@ -14,6 +14,13 @@
     <string name="ball_screen_protected">当前页面禁止截屏，已跳过发送</string>
     <string name="ball_screen_redaction_failed">屏幕隐私检查未完成，已跳过发送</string>
     <string name="ball_mini_title">后台屏</string>
+    <string name="ball_mini_idle">暂无后台任务 · 点开面板开始</string>
+    <string name="ball_mini_ready">实时画面准备中 · 点开查看过程</string>
+    <string name="ball_mini_ended">任务已结束 · 点开查看过程</string>
+    <string name="ball_mini_stop">停止</string>
+    <string name="ball_mini_stop_confirm">再点一次确认停止</string>
+    <string name="ball_mini_input_hint">点此补充或改要求…</string>
+    <string name="ball_mini_zoom_back">点一下回到小窗</string>
     <string name="ball_mini_expand">放大后台屏</string>
     <string name="ball_mini_collapse">缩小后台屏</string>
     <string name="ball_mini_close">关闭后台屏小窗</string>
@@ -277,6 +284,9 @@
     <string name="run_next_step">思考下一步（已完成 %1$d 步）</string>
     <string name="run_tool">%1$s：%2$s</string>
     <string name="run_elapsed">用时 %1$s ···</string>
+    <string name="run_connecting">正在连接模型…</string>
+    <string name="turn_summary">用时 %1$s · 步骤 %2$d · 结果 %3$d</string>
+    <string name="turn_summary_alerts">告警 %1$d · 点开查看</string>
     <string name="user_msg_expand">展开全部</string>
     <string name="user_msg_collapse">收起</string>
     <string name="starting_engine">正在启动智能体引擎…</string>
@@ -688,6 +698,7 @@
     <string name="perm_used_hour">%1$d 小时前</string>
     <string name="perm_used_day">%1$d 天前</string>
     <string name="ball_stop">停止并持有当前任务</string>
+    <string name="stop_confirm">停止当前任务？已完成的步骤会保留</string>
     <string name="hold_turn">暂停</string>
     <string name="settings_search">搜索设置</string>
     <string name="settings_search_items">设置项</string>
@@ -785,7 +796,7 @@
     <string name="theme_pack_import_placeholder">粘贴主题包 JSON…</string>
     <string name="theme_pack_import_invalid">无法导入：JSON 无效、版本不支持或尺寸超限</string>
     <string name="set_font_size">字体大小</string>
-    <string name="set_font_size_desc">调整界面文字大小，不改布局与主题配色</string>
+    <string name="set_font_size_desc">调整应用内文字大小，与系统字号叠加，不改布局与主题配色</string>
     <string name="font_size_small">小</string>
     <string name="font_size_standard">标准</string>
     <string name="font_size_large">大</string>

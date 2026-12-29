@@ -14,6 +14,13 @@
     <string name="ball_screen_protected">Эта страница запрещает снимки экрана; ничего не отправлено</string>
     <string name="ball_screen_redaction_failed">Проверка приватности экрана не завершилась; ничего не отправлено</string>
     <string name="ball_mini_title">Фоновый экран</string>
+    <string name="ball_mini_idle">Нет фоновой задачи · откройте панель</string>
+    <string name="ball_mini_ready">Подготовка живого вида · откройте панель</string>
+    <string name="ball_mini_ended">Задача завершена · откройте процесс</string>
+    <string name="ball_mini_stop">Остановить</string>
+    <string name="ball_mini_stop_confirm">Нажмите ещё раз для подтверждения</string>
+    <string name="ball_mini_input_hint">Нажмите, чтобы добавить или изменить запрос…</string>
+    <string name="ball_mini_zoom_back">Нажмите, чтобы вернуться в окно</string>
     <string name="ball_mini_expand">Увеличить фоновый экран</string>
     <string name="ball_mini_collapse">Уменьшить фоновый экран</string>
     <string name="ball_mini_close">Закрыть окно фонового экрана</string>
@@ -274,6 +281,9 @@
     <string name="run_next_step">Обдумываю следующий шаг (готово: %1$d)</string>
     <string name="run_tool">%1$s: %2$s</string>
     <string name="run_elapsed">%1$s ···</string>
+    <string name="run_connecting">Подключение к модели…</string>
+    <string name="turn_summary">Время %1$s · шагов %2$d · результатов %3$d</string>
+    <string name="turn_summary_alerts">Предупреждений: %1$d · открыть</string>
     <string name="user_msg_expand">Показать полностью</string>
     <string name="user_msg_collapse">Свернуть</string>
     <string name="starting_engine">Запуск движка агента…</string>
@@ -685,6 +695,7 @@
     <string name="perm_used_hour">%1$d ч назад</string>
     <string name="perm_used_day">%1$d дн назад</string>
     <string name="ball_stop">Остановить и удержать текущую задачу</string>
+    <string name="stop_confirm">Остановить задачу? Выполненные шаги сохранятся</string>
     <string name="hold_turn">Пауза</string>
     <string name="settings_search">Поиск настроек</string>
     <string name="settings_search_items">Пункты настроек</string>
@@ -782,7 +793,7 @@
     <string name="theme_pack_import_placeholder">Вставьте JSON темы…</string>
     <string name="theme_pack_import_invalid">Не удалось импортировать: неверный JSON, версия или размер</string>
     <string name="set_font_size">Размер шрифта</string>
-    <string name="set_font_size_desc">Размер текста интерфейса без изменения раскладки и цветов темы</string>
+    <string name="set_font_size_desc">Размер текста в приложении складывается с системным размером шрифта, не меняя раскладку и цвета темы</string>
     <string name="font_size_small">Мелкий</string>
     <string name="font_size_standard">Стандартный</string>
     <string name="font_size_large">Крупный</string>

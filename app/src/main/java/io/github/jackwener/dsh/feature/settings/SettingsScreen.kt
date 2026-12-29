@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -146,10 +147,13 @@ fun SettingsPage(title: String, onBack: () -> Unit, content: @Composable () -> U
     Column(Modifier.fillMaxSize().dshBackground().statusBarsPadding()) {
         DTopBar(title, onBack)
         // IME insets first so focused fields and their buttons stay above the keyboard.
-        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding()
-            .padding(horizontal = 16.dp).padding(top = 12.dp).padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            content()
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().imePadding()
+                .verticalScroll(rememberScrollState()).navigationBarsPadding()
+                .padding(horizontal = 16.dp).padding(top = 12.dp).padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                content()
+            }
         }
     }
 }

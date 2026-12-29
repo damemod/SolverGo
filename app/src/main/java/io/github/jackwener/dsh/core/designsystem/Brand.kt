@@ -39,7 +39,7 @@ fun Whale(modifier: Modifier = Modifier, width: Dp = 34.dp, tint: Color = Dsh.co
 fun SwimmingWhale(width: Dp = 14.dp, tint: Color = Dsh.colors.deepDiving) {
     if (LocalReducedMotion.current) { Whale(width = width, tint = tint); return }
     val t = rememberInfiniteTransition(label = "whale")
-    val bob by t.animateFloat(-1f, 1f, infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "bob")
+    val bob by t.animateFloat(-1f, 1f, infiniteRepeatable(tween(DshMotion.bob, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "bob")
     Whale(Modifier.wrapContentSize().graphicsLayer { translationY = bob * 1.2f * density; rotationZ = bob * 6f }, width, tint)
 }
 

@@ -47,31 +47,32 @@ object CardActions {
 
     suspend fun open(context: Context, target: String, host: CardHost?) {
         if (target == AUTOMATION) { host?.openAutomation?.invoke(); return }
-        if (!allowed(target)) return failed(context)
+        if (!allowed(target)) return failed(context, null)
         val intent = when {
-            target.startsWith("/") -> fileIntent(context, File(target)) ?: return failed(context)
-            target.startsWith("app:") -> context.packageManager.getLaunchIntentForPackage(target.removePrefix("app:")) ?: return failed(context)
+            target.startsWith("/") -> fileIntent(context, File(target)) ?: return failed(context, target)
+            target.startsWith("app:") -> context.packageManager.getLaunchIntentForPackage(target.removePrefix("app:")) ?: return failed(context, null)
             target.startsWith("action:") -> Intent(target.removePrefix("action:"))
             target.startsWith("category:") -> Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, target.removePrefix("category:"))
             target.startsWith("tel:") -> Intent(Intent.ACTION_DIAL, Uri.parse(target))
             target.startsWith("sms:") -> Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + target.removePrefix("sms:")))
             else -> Intent(Intent.ACTION_VIEW, Uri.parse(target))
         }
-        start(context, intent)
+        // Copy-on-failure only applies to local paths; URLs/intents get the plain failure message.
+        start(context, intent, target.takeIf { it.startsWith("/") })
     }
 
     suspend fun share(context: Context, path: String?, text: String?) {
         val send = Intent(Intent.ACTION_SEND)
         if (path != null) {
-            val uri = withContext(Dispatchers.IO) { shareable(context, File(path)) } ?: return failed(context)
+            val uri = withContext(Dispatchers.IO) { shareable(context, File(path)) } ?: return failed(context, path)
             send.setType(mimeOf(File(path)) ?: "application/octet-stream").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } else send.setType("text/plain").putExtra(Intent.EXTRA_TEXT, text.orEmpty())
-        start(context, Intent.createChooser(send, null))
+        start(context, Intent.createChooser(send, null), null)
     }
 
     fun navigate(context: Context, a: CardAction.Navigate) {
         val q = "${a.lat},${a.lng}" + (a.label?.let { "(${Uri.encode(it)})" } ?: "")
-        start(context, Intent(Intent.ACTION_VIEW, Uri.parse("geo:${a.lat},${a.lng}?q=$q")))
+        start(context, Intent(Intent.ACTION_VIEW, Uri.parse("geo:${a.lat},${a.lng}?q=$q")), null)
     }
 
     /** The undo outcome as the user reads it (null: it worked, the card says so). */
@@ -94,13 +95,18 @@ object CardActions {
     fun allowed(target: String): Boolean = PREFIXES.any { target.startsWith(it) } ||
         target.substringBefore(':', "").lowercase() in SCHEMES
 
-    private fun start(context: Context, intent: Intent) {
+    private fun start(context: Context, intent: Intent, target: String? = null) {
         try { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        catch (e: ActivityNotFoundException) { failed(context) }
-        catch (e: SecurityException) { failed(context) }
+        catch (e: ActivityNotFoundException) { failed(context, target) }
+        catch (e: SecurityException) { failed(context, target) }
     }
 
-    private fun failed(context: Context) = Toast.makeText(context, R.string.card_open_failed, Toast.LENGTH_SHORT).show()
+    /** Failure states the reason and leaves a usable next step instead of a dead-end toast. */
+    private fun failed(context: Context, target: String?) {
+        if (target != null) copyText(context, target)
+        Toast.makeText(context, if (target != null) R.string.card_open_failed_next else R.string.card_open_failed,
+            Toast.LENGTH_SHORT).show()
+    }
 
     private fun mimeOf(f: File) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase())
 

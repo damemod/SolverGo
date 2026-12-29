@@ -102,7 +102,7 @@ data class DrawerMetrics(val rail: Dp, val full: Dp) {
         fun of(windowWidth: Dp): DrawerMetrics {
             val rail = (windowWidth * 0.18f).coerceIn(64.dp, 80.dp)
             val full = (windowWidth * 0.85f).coerceIn(240.dp, 300.dp)
-                .coerceAtMost((windowWidth - 40.dp).coerceAtLeast(0.dp))
+                .coerceAtMost((windowWidth - 48.dp).coerceAtLeast(rail))
             return DrawerMetrics(rail, full)
         }
     }

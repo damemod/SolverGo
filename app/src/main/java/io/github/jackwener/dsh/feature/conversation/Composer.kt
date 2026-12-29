@@ -538,15 +538,19 @@ fun Composer(
         if (expanded) {
             BasicTextField(
                 state.editor,
-                Modifier.fillMaxWidth().heightIn(min = if (hero) 52.dp else 44.dp, max = 216.dp)
+                Modifier.fillMaxWidth().heightIn(min = 52.dp, max = 216.dp)
                     .padding(start = 14.dp, end = 8.dp, top = 4.dp).focusRequester(focus)
                     .onFocusChanged { onFocusChange(it.isFocused) },
                 textStyle = DshType.base16.copy(color = c.labelPrimary),
                 cursorBrush = SolidColor(c.business),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 onTextLayout = { getLayout -> textLayout = getLayout() },
-                // Typing while voice writes into the draft takes over from it (programmatic edits don't pass here).
-                inputTransformation = voice?.let { v -> InputTransformation { if (v.active && !asCharSequence().contentEquals(originalText)) v.onUserEdit() } },
+                // Programmatic edits don't pass here: this marks real keystrokes so a pending card can
+                // wait for the user to finish the draft instead of stealing the composer mid-typing.
+                inputTransformation = InputTransformation {
+                    io.github.jackwener.dsh.core.platform.DshUi.noteTyping("composer@${System.identityHashCode(state)}")
+                    if (voice != null && voice.active && !asCharSequence().contentEquals(originalText)) voice.onUserEdit()
+                },
                 decorator = { inner ->
                     Box(Modifier.onGloballyPositioned { editorOrigin = it.positionInRoot() - columnOrigin }) {
                         if (state.editor.text.isEmpty()) Text(placeholder, style = DshType.base16, color = c.labelCaption, maxLines = 2, overflow = TextOverflow.Ellipsis)
