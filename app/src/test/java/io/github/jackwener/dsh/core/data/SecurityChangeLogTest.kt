@@ -16,6 +16,14 @@ class SecurityChangeLogTest {
         assertEquals("k${SecurityChangeLog.MAX + 4}", entries.last().key)
     }
 
+    @Test fun recordSkipsRestatingThePreviousValue() {
+        val first = SecurityChange(1L, "shadowMode", "on")
+        val entries = SecurityChangeLog.record(SecurityChangeLog.record(emptyList(), first), SecurityChange(2L, "shadowMode", "on"))
+        assertEquals(1, entries.size)
+        val changed = SecurityChangeLog.record(entries, SecurityChange(3L, "shadowMode", "off"))
+        assertEquals(listOf(first, SecurityChange(3L, "shadowMode", "off")), changed)
+    }
+
     @Test fun malformedOrOldDataReadsAsEmpty() {
         assertEquals(emptyList<SecurityChange>(), SecurityChangeLog.parse(null))
         assertEquals(emptyList<SecurityChange>(), SecurityChangeLog.parse("not-json"))

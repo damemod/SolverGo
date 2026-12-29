@@ -1004,13 +1004,16 @@ suspend fun addFile(context: Context, state: ComposerState, uri: Uri) {
 
 private suspend fun loadImage(context: Context, uri: Uri): ImageAttachment? = withContext(Dispatchers.IO) {
     runCatching {
+        // One provider read for bounds, pixels and EXIF: re-opening a cloud/gallery document three
+        // times made taking a photo feel slow.
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         if (opts.outWidth <= 0 || opts.outHeight <= 0) return@runCatching null
         var sample = 1
         while (maxOf(opts.outWidth, opts.outHeight) / sample > 1600) sample *= 2
-        val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) } ?: return@runCatching null
-        val orientation = context.contentResolver.openInputStream(uri)?.use { runCatching { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }.getOrNull() }
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@runCatching null
+        val orientation = runCatching { ExifInterface(java.io.ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }.getOrNull()
         val oriented = upright(bmp, orientation ?: ExifInterface.ORIENTATION_NORMAL)
         if (oriented !== bmp) bmp.recycle()
         try { encodeImage(oriented) } finally { oriented.recycle() }
@@ -1035,7 +1038,8 @@ internal fun upright(bmp: Bitmap, orientation: Int): Bitmap {
 
 /** A new file in the cache for the camera app to write (#96); photos of earlier shots are dropped. */
 private fun newPhotoFile(context: Context): File {
-    val dir = File(context.cacheDir, "camera").apply { deleteRecursively(); mkdirs() }
+    // Do not wipe the folder here: a previous photo may still be loading when the next shot starts.
+    val dir = File(context.cacheDir, "camera").apply { mkdirs() }
     return File(dir, "photo_${System.currentTimeMillis()}.jpg")
 }
 

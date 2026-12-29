@@ -24,6 +24,12 @@ object SecurityChangeLog {
     fun append(current: List<SecurityChange>, entry: SecurityChange): List<SecurityChange> =
         (current + entry).takeLast(MAX)
 
+    /** Writes that restate the previous value (same key and summary) add no new information. */
+    fun record(current: List<SecurityChange>, entry: SecurityChange): List<SecurityChange> {
+        val last = current.lastOrNull()
+        return if (last != null && last.key == entry.key && last.summary == entry.summary) current else append(current, entry)
+    }
+
     /** Unreadable or future-format data reads as empty; the setting write itself is never blocked. */
     fun parse(raw: String?): List<SecurityChange> =
         raw?.let { runCatching { json.decodeFromString(list, it) }.getOrNull() }?.takeLast(MAX) ?: emptyList()

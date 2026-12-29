@@ -422,7 +422,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     )
 
     private fun MutablePreferences.recordSecurity(key: String, summary: String) {
-        val next = SecurityChangeLog.append(
+        val next = SecurityChangeLog.record(
             SecurityChangeLog.parse(this[K.securityChanges]),
             SecurityChange(System.currentTimeMillis(), key, summary),
         )

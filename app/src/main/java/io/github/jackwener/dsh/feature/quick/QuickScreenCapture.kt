@@ -9,6 +9,8 @@ import io.github.jackwener.dsh.core.capability.ScreenTarget
 import io.github.jackwener.dsh.core.data.SettingsRepository
 import io.github.jackwener.dsh.service.DshAccessibilityService
 import io.github.jackwener.dsh.service.FloatingBallService
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -52,9 +54,13 @@ class QuickScreenCapture @Inject constructor(
                 return@withoutOverlays Outcome(failure = Failure.Protected, reason = screenAccess.lastError)
             }
             // Always run the secret-label / regex check, even when the user configured no patterns.
-            val safe = runCatching { ocr.redact(bmp, effective) }.getOrNull()
-                ?: return@withoutOverlays Outcome(failure = Failure.RedactionFailed)
-            val text = readText(pkg, effective, s.screenBlocked)
+            // Redaction OCR and the text read are independent, so run them together.
+            val (safe, text) = coroutineScope {
+                val safeDeferred = async { runCatching { ocr.redact(bmp, effective) }.getOrNull() }
+                val textDeferred = async { readText(pkg, effective, s.screenBlocked) }
+                safeDeferred.await() to textDeferred.await()
+            }
+            if (safe == null) return@withoutOverlays Outcome(failure = Failure.RedactionFailed)
             ScreenContext.set(pkg, text, safe)
             Outcome(safe, text, pkg)
         }

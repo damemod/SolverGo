@@ -50,11 +50,30 @@ internal fun SecurityChangeLogRow(vm: SettingsViewModel = hiltViewModel()) {
                     items(s.securityChanges.asReversed(), key = { "${it.time}-${it.key}" }) { change ->
                         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                             Text(Fmt.dateTime(change.time), style = DshType.xs13, color = c.labelTertiary)
-                            Text("${change.key} · ${change.summary}", style = DshType.s14, color = c.labelPrimary)
+                            Text("${securityChangeLabel(change.key)} · ${change.summary}", style = DshType.s14, color = c.labelPrimary)
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** Readable name for a logged security setting; unknown keys stay verbatim so nothing is hidden. */
+@Composable
+private fun securityChangeLabel(key: String): String = when (key) {
+    "notificationBlocked" -> stringResource(R.string.security_change_notification_blocked)
+    "screenBlocked" -> stringResource(R.string.security_change_screen_blocked)
+    "screenRedaction" -> stringResource(R.string.security_change_screen_redaction)
+    "screenRedactionByApp" -> stringResource(R.string.security_change_screen_redaction_by_app)
+    "safRoots" -> stringResource(R.string.security_change_saf_roots)
+    "isolationMode" -> stringResource(R.string.security_change_isolation_mode)
+    "defaultFullCapability" -> stringResource(R.string.security_change_default_full_capability)
+    "defaultPreset" -> stringResource(R.string.security_change_default_preset)
+    "shadowMode" -> stringResource(R.string.security_change_shadow_mode)
+    "automationPaused" -> stringResource(R.string.security_change_automation_paused)
+    "memoryEnabled" -> stringResource(R.string.security_change_memory_enabled)
+    "experienceEnabled" -> stringResource(R.string.security_change_experience_enabled)
+    "pluginRegistry" -> stringResource(R.string.security_change_plugin_registry)
+    else -> key
 }
