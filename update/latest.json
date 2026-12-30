@@ -1,15 +1,15 @@
 {
   "format": 1,
   "packageName": "io.github.jackwener.dsh",
-  "versionCode": 42,
-  "versionName": "0.5.3",
+  "versionCode": 43,
+  "versionName": "0.5.4",
   "minSdk": 29,
   "apk": {
     "name": "app-release.apk",
-    "size": 119266636,
-    "sha256": "4b1f1d885ecb5c77f40de0f1d20a78384925e04acf8aa62dbef617ba247672b3",
+    "size": 119558900,
+    "sha256": "881f22633e248d56ed2880220fcb0807340889542e1143fa4f2a0cb3585f3977",
     "urls": [
-      "https://github.com/damemod/SolverGo/releases/download/v0.5.3/app-release.apk"
+      "https://github.com/damemod/SolverGo/releases/download/v0.5.4/app-release.apk"
     ]
   },
   "signerSha256": "5ac4d5d3c3564247cf8ee0a93eee14ca033e6f8eb368f816e7bf751ef73a927e",
@@ -17,5 +17,5 @@
     "zh": "- 审批与交互重构：一次授权按作用域生效，任务计划可整批预授权，先证后问减少重复弹卡；审批单元、通知快答与逐次确认共用同一判定链，危险调用仍逐次确认\n- 交互反馈：新增提示音与触感（可独立关闭），设备静音或勿扰时自动静音，连续操作有节奏抑制；设置项可直接调整\n- 界面与手势：抽屉、快捷面板与流式对话体验细化，长按发送用于暂停/继续，错误与审计展示更完整\n- 技能来源标注：规则页显示规则来源的技能；新增产品方向文档说明取舍边界",
     "en": "- Approval and interaction rework: a single grant applies by scope, a task plan can pre-authorize a batch, and the ask-after-evidence flow cuts repeated cards; approval units, notification quick answers and per-call confirmation share one decision chain, dangerous calls still ask every time\n- Feedback: new cue sounds and haptics (each independent), auto-mute under silent/do-not-disturb, paced suppression for repeated actions; both are adjustable in settings\n- UI and gestures: expanded drawer, quick panel and streaming conversation details; hold-to-send pauses/resumes, richer error and audit display\n- Skill provenance: rules show the skill they came from; new product-direction doc documents the trade-off boundaries"
   },
-  "publishedAt": "2026-12-28T16:25:39Z"
+  "publishedAt": "2026-12-29T15:37:14Z"
 }
