@@ -1,21 +1,21 @@
 {
   "format": 1,
   "packageName": "io.github.jackwener.dsh",
-  "versionCode": 43,
-  "versionName": "0.5.4",
+  "versionCode": 44,
+  "versionName": "0.6.0",
   "minSdk": 29,
   "apk": {
     "name": "app-release.apk",
-    "size": 119558900,
-    "sha256": "881f22633e248d56ed2880220fcb0807340889542e1143fa4f2a0cb3585f3977",
+    "size": 119640367,
+    "sha256": "f4a5f9bd57ff29d8054e1985dc25b79519e9198fe8c2d0ba53c5761421f8ec6a",
     "urls": [
-      "https://github.com/damemod/SolverGo/releases/download/v0.5.4/app-release.apk"
+      "https://github.com/damemod/SolverGo/releases/download/v0.6.0/app-release.apk"
     ]
   },
   "signerSha256": "5ac4d5d3c3564247cf8ee0a93eee14ca033e6f8eb368f816e7bf751ef73a927e",
   "notes": {
-    "zh": "- 审批与交互重构：一次授权按作用域生效，任务计划可整批预授权，先证后问减少重复弹卡；审批单元、通知快答与逐次确认共用同一判定链，危险调用仍逐次确认\n- 交互反馈：新增提示音与触感（可独立关闭），设备静音或勿扰时自动静音，连续操作有节奏抑制；设置项可直接调整\n- 界面与手势：抽屉、快捷面板与流式对话体验细化，长按发送用于暂停/继续，错误与审计展示更完整\n- 技能来源标注：规则页显示规则来源的技能；新增产品方向文档说明取舍边界",
-    "en": "- Approval and interaction rework: a single grant applies by scope, a task plan can pre-authorize a batch, and the ask-after-evidence flow cuts repeated cards; approval units, notification quick answers and per-call confirmation share one decision chain, dangerous calls still ask every time\n- Feedback: new cue sounds and haptics (each independent), auto-mute under silent/do-not-disturb, paced suppression for repeated actions; both are adjustable in settings\n- UI and gestures: expanded drawer, quick panel and streaming conversation details; hold-to-send pauses/resumes, richer error and audit display\n- Skill provenance: rules show the skill they came from; new product-direction doc documents the trade-off boundaries"
+    "zh": "- 能力与边界：权限、能力组、引擎与手机操控授权入口整合为清晰的单一入口，重复的能力与自检项已移除\n- 后台小窗：按屏幕自适应尺寸，拖动、吸附与贴回球更稳；无画面时明确显示等待状态，不伪装实时\n- 侧栏导航：抽屉三档不再误回弹，返回与档位可记忆；横屏和短屏下会话列表与全部入口可达\n- 权限与审批：权限档改为真实名称「自动执行」；授权面板按作用域展示并支持全部撤销，期限与适用范围如实说明；危险、高后果和无法预检的操作仍需确认",
+    "en": "- Capability boundaries: permissions, capability groups, engine and phone-control grants now live under one clear entry, with duplicate capability and self-check items removed\n- Background mini window: adapts to the display and improves drag, snapping and return-to-ball behavior; shows a clear waiting state when no frame is available instead of pretending to be live\n- Sidebar navigation: drawer modes no longer bounce back, and back and mode state are remembered; conversations and all entries remain reachable on landscape and short screens\n- Permissions and approvals: the full-access preset is now named \"Auto-run\" to match its real policy; the grants panel shows every scope and supports revoking all of them, with accurate expiry and scope copy; dangerous, high-consequence and non-precheckable actions still require confirmation"
   },
-  "publishedAt": "2026-12-29T15:37:14Z"
+  "publishedAt": "2027-01-01T14:02:22Z"
 }
