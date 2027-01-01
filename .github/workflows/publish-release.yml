@@ -126,16 +126,16 @@ jobs:
           APK="$(ls dist/*.apk | head -1)"
           test -n "$APK" || { echo "::error::产物中没有 APK"; exit 1; }
           cat > dist/notes-zh.md <<'EOF'
-          - 审批与交互重构：一次授权按作用域生效，任务计划可整批预授权，先证后问减少重复弹卡；审批单元、通知快答与逐次确认共用同一判定链，危险调用仍逐次确认
-          - 交互反馈：新增提示音与触感（可独立关闭），设备静音或勿扰时自动静音，连续操作有节奏抑制；设置项可直接调整
-          - 界面与手势：抽屉、快捷面板与流式对话体验细化，长按发送用于暂停/继续，错误与审计展示更完整
-          - 技能来源标注：规则页显示规则来源的技能；新增产品方向文档说明取舍边界
+          - 能力与边界：权限、能力组、引擎与手机操控授权入口整合为清晰的单一入口，重复的能力与自检项已移除
+          - 后台小窗：按屏幕自适应尺寸，拖动、吸附与贴回球更稳；无画面时明确显示等待状态，不伪装实时
+          - 侧栏导航：抽屉三档不再误回弹，返回与档位可记忆；横屏和短屏下会话列表与全部入口可达
+          - 权限与审批：权限档改为真实名称「自动执行」；授权面板按作用域展示并支持全部撤销，期限与适用范围如实说明；危险、高后果和无法预检的操作仍需确认
           EOF
           cat > dist/notes-en.md <<'EOF'
-          - Approval and interaction rework: a single grant applies by scope, a task plan can pre-authorize a batch, and the ask-after-evidence flow cuts repeated cards; approval units, notification quick answers and per-call confirmation share one decision chain, dangerous calls still ask every time
-          - Feedback: new cue sounds and haptics (each independent), auto-mute under silent/do-not-disturb, paced suppression for repeated actions; both are adjustable in settings
-          - UI and gestures: expanded drawer, quick panel and streaming conversation details; hold-to-send pauses/resumes, richer error and audit display
-          - Skill provenance: rules show the skill they came from; new product-direction doc documents the trade-off boundaries
+          - Capability boundaries: permissions, capability groups, engine and phone-control grants now live under one clear entry, with duplicate capability and self-check items removed
+          - Background mini window: adapts to the display and improves drag, snapping and return-to-ball behavior; shows a clear waiting state when no frame is available instead of pretending to be live
+          - Sidebar navigation: drawer modes no longer bounce back, and back and mode state are remembered; conversations and all entries remain reachable on landscape and short screens
+          - Permissions and approvals: the full-access preset is now named "Auto-run" to match its real policy; the grants panel shows every scope and supports revoking all of them, with accurate expiry and scope copy; dangerous, high-consequence and non-precheckable actions still require confirmation
           EOF
           python3 tools/make-update-manifest.py "$APK" \
             --tag "$TAG" --expect-signer "$EXPECTED_SIGNER" \
