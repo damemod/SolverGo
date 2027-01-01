@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -82,13 +83,16 @@ import io.github.jackwener.dsh.core.trigger.TriggerHub
 import io.github.jackwener.dsh.core.trigger.RuleImpact
 import io.github.jackwener.dsh.core.trigger.RuleOutcome
 import io.github.jackwener.dsh.core.trigger.RuleSpecException
+import io.github.jackwener.dsh.feature.settings.resumeTick
 import io.github.jackwener.dsh.feature.settings.isZh
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class RuleRow(val entity: RuleEntity, val spec: RuleSpec?)
@@ -182,9 +186,15 @@ fun AutomationScreen(
             val shadow by vm.shadowMode.collectAsStateWithLifecycle()
             val paused by vm.automationPaused.collectAsStateWithLifecycle()
             // 运行条件 (v0.3): the doctor rows that belong to automations — battery exemption, rule
-            // monitor, geofence backend — live here, not on the engine page's doctor.
-            val runChecks = remember(rules) {
-                ReliabilityDoctor.runConditionChecks(context, zh, rules.filter { it.entity.enabled }.mapNotNull { it.spec })
+            // monitor, geofence backend — live here, not on the engine page's doctor. The reads are
+            // system IPC (PowerManager, GMS availability), so they run on IO instead of during
+            // composition (P1-1), and resumeTick() + zh are keys so returning from the battery fix
+            // (or a language change) recomputes instead of showing a stale 未就绪 (P1-2).
+            val resume = resumeTick()
+            val runChecks by produceState(initialValue = emptyList(), rules, resume, zh) {
+                value = withContext(Dispatchers.IO) {
+                    ReliabilityDoctor.runConditionChecks(context, zh, rules.filter { it.entity.enabled }.mapNotNull { it.spec })
+                }
             }
             if (runChecks.isNotEmpty()) {
                 SettingsGroupTitle(stringResource(R.string.run_conditions))

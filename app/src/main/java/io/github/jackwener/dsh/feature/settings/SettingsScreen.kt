@@ -943,6 +943,10 @@ internal fun engineTabIndex(tab: String?): Int = if (tab == EngineRoute.TAB_PERM
 @Composable
 fun EngineScreen(onBack: () -> Unit, open: (Route) -> Unit, tab: String? = null, vm: SettingsViewModel = hiltViewModel()) {
     var selected by rememberSaveable { mutableStateOf(engineTabIndex(tab)) }
+    // Keep the saved tab across rotation (tab == appliedTab ⇒ no reset), but follow the route when
+    // the destination is reused with a new initial tab (B01-R1 P2-3).
+    var appliedTab by rememberSaveable { mutableStateOf(tab) }
+    LaunchedEffect(tab) { if (tab != appliedTab) { appliedTab = tab; selected = engineTabIndex(tab) } }
     SettingsPage(stringResource(R.string.engine_and_perms), onBack) {
         Segmented(listOf(stringResource(R.string.engine_tab_engine), stringResource(R.string.engine_tab_permissions)),
             selected, { selected = it }, modifier = Modifier.fillMaxWidth())

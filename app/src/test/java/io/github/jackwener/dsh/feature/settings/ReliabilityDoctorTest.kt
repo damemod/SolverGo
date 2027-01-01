@@ -4,6 +4,7 @@ import io.github.jackwener.dsh.core.model.RuleAction
 import io.github.jackwener.dsh.core.model.RuleSpec
 import io.github.jackwener.dsh.core.model.Trigger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,5 +61,15 @@ class ReliabilityDoctorTest {
             monitorRunning = false, monitorStartRefused = false, geofencing = false)
         assertTrue(rows[0].title.contains("battery"))
         assertEquals(false, rows[0].ok)
+    }
+
+    /** B01-R1 P1-1 guard: run-condition reads are system IPC — computed off-composition on IO,
+     *  keyed on resume + language so a fix made in system settings shows on return (P1-2). */
+    @Test fun `run conditions are computed off the main thread and refreshed on resume`() {
+        val src = java.io.File("src/main/java/io/github/jackwener/dsh/feature/automation/AutomationScreen.kt").readText()
+        assertTrue(src.contains("produceState(initialValue = emptyList(), rules, resume, zh)"))
+        assertTrue(src.contains("withContext(Dispatchers.IO)"))
+        assertTrue(src.contains("resumeTick()"))
+        assertFalse("composition-time remember(rules) must not come back", src.contains("remember(rules)"))
     }
 }

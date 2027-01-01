@@ -974,7 +974,7 @@
     <string name="shizuku_ready">Доступно</string>
     <string name="shizuku_unsupported">Версия устарела</string>
     <string name="shizuku_unsupported_v">Версия устарела (API сервиса %1$d, нужна %2$d или выше)</string>
-    <string name="shz_hint_missing">Можно установить в один шаг: Настройки → Разрешения телефона (необязательно)</string>
+    <string name="shz_hint_missing">Можно установить в один шаг: Движок и разрешения → Разрешения и доступ (необязательно)</string>
     <string name="shz_hint_start">В параметрах разработчика включи «Отладку по Wi‑Fi», затем в Shizuku выполни сопряжение и нажми «Запуск»</string>
     <string name="shz_hint_stopped">Открой Shizuku и нажми «Запуск» (после каждой перезагрузки телефона нужно запускать снова)</string>
     <string name="shz_hint_permission">Нажми «Разрешить» и подтверди DSH в окне Shizuku</string>
@@ -1028,7 +1028,7 @@
     <string name="shz_onb_title">Дополнительные возможности (необязательно)</string>
     <string name="shz_onb_desc">Большинство функций уже доступно. Чтобы DSH мог сам переключать системные параметры, настрой Shizuku.</string>
     <string name="shz_onb_done">Готово</string>
-    <string name="shz_onb_later">Настроить можно позже: Настройки → Разрешения телефона, DSH напомнит, когда понадобится.</string>
+    <string name="shz_onb_later">Настроить можно позже: Движок и разрешения → Разрешения и доступ, DSH напомнит, когда понадобится.</string>
     <string name="version">Текущая версия: %1$s</string>
     <string name="engine_and_perms">Движок и разрешения</string>
     <string name="engine_tab_engine">Движок</string>
@@ -1474,7 +1474,7 @@
     <string name="adb_pair_notif_waiting">В «Отладке по Wi‑Fi» нажми «Подключить устройство с помощью кода». Когда DSH её найдёт, код можно ввести прямо в этом уведомлении.</string>
     <string name="adb_pair_notif_found">Служба сопряжения найдена (порт %1$d). Нажми «Ввести код» и введи 6 цифр из окна.</string>
     <string name="adb_pair_notif_done">Сопряжено. Shell готов (uid 2000).</string>
-    <string name="adb_pair_notif_done_offline">Сопряжено, но порт отладки пока не отвечает. Повтори в DSH → Настройки → Разрешения телефона.</string>
+    <string name="adb_pair_notif_done_offline">Сопряжено, но порт отладки пока не отвечает. Повтори в DSH → Движок и разрешения → Разрешения и доступ.</string>
     <string name="adb_pair_err_code">неверный или устаревший код</string>
     <string name="adb_pair_err_service">служба сопряжения недоступна (окно закрыто или порт неверный)</string>
     <string name="adb_pair_err_timeout">служба сопряжения не ответила</string>
@@ -1482,7 +1482,7 @@
     <string name="adb_pair_err_other">неожиданная ошибка</string>
     <string name="adb_jit_title">Подключи канал ADB, чтобы продолжить</string>
     <string name="adb_jit_body">Для «%1$s» нужен доступ shell. Канал ADB в DSH сопряжён, но сейчас недоступен: включи «Параметры разработчика → Отладка по Wi‑Fi», и работа продолжится сама.</string>
-    <string name="adb_jit_alt">Не хочешь ставить Shizuku? Используй «Прямой доступ через ADB» в Настройки → Разрешения телефона.</string>
+    <string name="adb_jit_alt">Не хочешь ставить Shizuku? Используй «Прямой доступ через ADB» в Движок и разрешения → Разрешения и доступ.</string>
     <!-- Reasoning control for third-party models (#46) -->
     <string name="effort_default">По умолчанию</string>
     <string name="effort_default_desc">Уровень не задан: используется значение модели по умолчанию</string>

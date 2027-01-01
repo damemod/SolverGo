@@ -48,9 +48,12 @@ import io.github.jackwener.dsh.nav.StorageAccessRoute
 enum class ScreenChannel { Shizuku, Adb, A11y, Checking, None }
 
 /**
- * The same readiness judgement [ControlSection] renders inline, extracted so the boundary page and
- * the control section cannot drift: Auto prefers Shizuku, then ADB, then accessibility; ADB that is
- * still connecting is reported as checking, never as ready.
+ * The boundary page's own, deliberately stricter readiness reading (B01): Auto prefers Shizuku,
+ * then ADB, then accessibility, and an ADB connection still in progress is reported as checking,
+ * never as ready. [ControlSection] keeps its existing inline judgement (SettingsScreen.kt), which
+ * is more permissive; the boundary page must not promise readiness the control section may then
+ * correct — so background-screen rows additionally require a ready shell. Intentionally two
+ * sources; if they ever merge, this bar is the one to keep (B01-R1 P2-2).
  */
 fun screenChannelStatus(
     mode: ControlMode,
@@ -119,7 +122,9 @@ fun CapabilityBoundariesSection(open: (Route) -> Unit, vm: SettingsViewModel = h
     val tick = resumeTick()
     val a11yOn = remember(tick) { PermissionCatalog.byId("accessibility")?.check(context) == true }
     val availablePerms = remember(tick) { PermissionCatalog.all.filter { it.available(context) } }
-    val grantedPerms = availablePerms.filter { remember(tick) { it.check(context) } }
+    // One slot keyed on the catalog snapshot (which recomputes on every resume tick), not a
+    // remember per element inside a filter lambda — list growth can't strand stale slots (P2-4).
+    val grantedPerms = remember(availablePerms, tick) { availablePerms.filter { it.check(context) } }
     val store = remember { safRootsStore(context) }
     val roots by store.roots.collectAsStateWithLifecycle()
     val toolGroups = remember { capabilityHubOf(context).allTools.values.map { it.group } }

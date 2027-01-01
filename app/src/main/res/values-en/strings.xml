@@ -977,7 +977,7 @@
     <string name="shizuku_ready">Ready</string>
     <string name="shizuku_unsupported">Too old</string>
     <string name="shizuku_unsupported_v">Too old (server API %1$d, needs %2$d+)</string>
-    <string name="shz_hint_missing">Install it in one tap under Settings → Phone permissions (optional)</string>
+    <string name="shz_hint_missing">Install it in one tap under Engine &amp; permissions → Permissions &amp; access (optional)</string>
     <string name="shz_hint_start">Turn on Wireless debugging in Developer options, then pair and tap Start in Shizuku</string>
     <string name="shz_hint_stopped">Open Shizuku and tap Start (needed again after every reboot)</string>
     <string name="shz_hint_permission">Tap Authorize and allow DSH in the Shizuku prompt</string>
@@ -1031,7 +1031,7 @@
     <string name="shz_onb_title">Enhanced access (optional)</string>
     <string name="shz_onb_desc">Most things already work. Set up Shizuku if you want DSH to flip system switches directly.</string>
     <string name="shz_onb_done">Done</string>
-    <string name="shz_onb_later">You can also do this later in Settings → Phone; DSH will offer it when a task needs it.</string>
+    <string name="shz_onb_later">You can also do this later in Engine &amp; permissions → Permissions &amp; access; DSH will offer it when a task needs it.</string>
     <string name="version">Version %1$s</string>
     <string name="engine_and_perms">Engine &amp; permissions</string>
     <string name="engine_tab_engine">Engine</string>
@@ -1489,7 +1489,7 @@
     <string name="adb_pair_notif_waiting">In Wireless debugging, tap “Pair device with pairing code”. Once DSH finds it you can type the code right in this notification.</string>
     <string name="adb_pair_notif_found">Pairing service found (port %1$d). Tap “Enter code” and type the 6 digits from the dialog.</string>
     <string name="adb_pair_notif_done">Paired. Shell ready (uid 2000).</string>
-    <string name="adb_pair_notif_done_offline">Paired, but the wireless-debugging port did not answer yet. Retry in DSH → Settings → Phone permissions.</string>
+    <string name="adb_pair_notif_done_offline">Paired, but the wireless-debugging port did not answer yet. Retry in DSH → Engine &amp; permissions → Permissions &amp; access.</string>
     <string name="adb_pair_err_code">wrong or expired code</string>
     <string name="adb_pair_err_service">could not reach the pairing service (dialog closed or wrong port)</string>
     <string name="adb_pair_err_timeout">the pairing service did not answer</string>
@@ -1497,7 +1497,7 @@
     <string name="adb_pair_err_other">unexpected error</string>
     <string name="adb_jit_title">Reconnect the ADB channel to continue</string>
     <string name="adb_jit_body">“%1$s” needs shell access. DSH\'s ADB channel is paired but cannot connect now: turn on Developer options → Wireless debugging and it continues by itself.</string>
-    <string name="adb_jit_alt">Rather not install Shizuku? Use “Direct ADB access” in Settings → Phone permissions.</string>
+    <string name="adb_jit_alt">Rather not install Shizuku? Use “Direct ADB access” in Engine &amp; permissions → Permissions &amp; access.</string>
 
     <!-- 编辑 / 重试 / 分叉 (#2) -->
     <string name="msg_edit">Edit</string>

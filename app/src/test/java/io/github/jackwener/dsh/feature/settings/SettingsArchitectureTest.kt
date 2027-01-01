@@ -55,8 +55,27 @@ class SettingsArchitectureTest {
         perms.forEach { assertEquals(EngineRoute(EngineRoute.TAB_PERMISSIONS), it.target()) }
         // 引擎 reaches the engine tab; Agent / Control keywords still reach their sections.
         assertEquals(EngineRoute(), settingsEntries.first { it.engineTab == EngineTabTarget.Engine }.target())
+        // B01-R1 P2-1: the result subtitle names the page, not the page's description sentence.
+        assertEquals(R.string.engine_and_perms, settingsEntries.first { it.engineTab == EngineTabTarget.Engine }.label)
         assertEquals(SectionRoute(SettingsSection.Agent), settingsEntries.first { it.title == R.string.grp_files }.target())
         assertEquals(SectionRoute(SettingsSection.Control), settingsEntries.first { it.title == R.string.shz_group }.target())
+    }
+
+    /** B01-R1 P1-3 guard: guidance/ADB copy points at the live path in all three locales. */
+    @Test fun `stale phone-permission path copy is gone from every locale`() {
+        val paths = mapOf(
+            "values" to "引擎与权限 → 权限与授权",
+            "values-en" to "Engine &amp; permissions → Permissions &amp; access",
+            "values-ru" to "Движок и разрешения → Разрешения и доступ",
+        )
+        for ((dir, path) in paths) {
+            val strings = java.io.File("src/main/res/$dir/strings.xml").readText()
+            for (key in listOf("shz_hint_missing", "shz_onb_later", "adb_pair_notif_done_offline", "adb_jit_alt")) {
+                val line = strings.lineSequence().first { it.contains("\"$key\"") }
+                assertTrue("$dir/$key must name the live path", line.contains(path))
+                assertFalse("$dir/$key still names the deleted Phone page", line.contains("手机权限") || line.contains("Phone permission"))
+            }
+        }
     }
 
     /** runDoctor keeps only run-relevant rows: permission/channel/engine-state rows moved to their pages. */

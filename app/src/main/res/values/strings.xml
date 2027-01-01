@@ -978,7 +978,7 @@
     <string name="shizuku_ready">可用</string>
     <string name="shizuku_unsupported">版本过旧</string>
     <string name="shizuku_unsupported_v">版本过旧（服务 API %1$d，需要 %2$d 以上）</string>
-    <string name="shz_hint_missing">可在 设置 → 手机权限 里一键安装（可选）</string>
+    <string name="shz_hint_missing">可在 引擎与权限 → 权限与授权 里一键安装（可选）</string>
     <string name="shz_hint_start">在开发者选项里打开「无线调试」，再到 Shizuku 里配对并点「启动」</string>
     <string name="shz_hint_stopped">打开 Shizuku 点「启动」（每次重启手机后都要再启动一次）</string>
     <string name="shz_hint_permission">点「授权」，在 Shizuku 弹窗里允许 DSH</string>
@@ -1032,7 +1032,7 @@
     <string name="shz_onb_title">增强能力（可选）</string>
     <string name="shz_onb_desc">大部分功能现在就能用。想让 DSH 直接切换系统开关，可以配好 Shizuku。</string>
     <string name="shz_onb_done">完成</string>
-    <string name="shz_onb_later">以后也可以在 设置 → 手机权限 里设置，需要时 DSH 也会提醒你。</string>
+    <string name="shz_onb_later">以后也可以在 引擎与权限 → 权限与授权 里设置，需要时 DSH 也会提醒你。</string>
     <string name="version">当前版本：%1$s</string>
     <string name="engine_and_perms">引擎与权限</string>
     <string name="engine_tab_engine">引擎</string>
@@ -1491,7 +1491,7 @@
     <string name="adb_pair_notif_waiting">在「无线调试」里点「使用配对码配对设备」。找到配对服务后，可以直接在这条通知里输入配对码。</string>
     <string name="adb_pair_notif_found">找到配对服务（端口 %1$d）。点「输入配对码」，填写弹窗里的 6 位数字。</string>
     <string name="adb_pair_notif_done">配对成功，shell 已就绪（uid 2000）。</string>
-    <string name="adb_pair_notif_done_offline">配对成功，但暂时连不上无线调试端口。可以在 DSH → 设置 → 手机权限 里重试。</string>
+    <string name="adb_pair_notif_done_offline">配对成功，但暂时连不上无线调试端口。可以在 DSH → 引擎与权限 → 权限与授权 里重试。</string>
     <string name="adb_pair_err_code">配对码不对或已过期</string>
     <string name="adb_pair_err_service">连不上配对服务（弹窗已关闭，或端口不对）</string>
     <string name="adb_pair_err_timeout">配对服务没有响应</string>
@@ -1499,7 +1499,7 @@
     <string name="adb_pair_err_other">未知错误</string>
     <string name="adb_jit_title">连上 ADB 通道以继续</string>
     <string name="adb_jit_body">“%1$s”需要 shell 权限。DSH 的 ADB 通道已配对但现在连不上：打开「开发者选项 → 无线调试」，回来后会自动继续。</string>
-    <string name="adb_jit_alt">不想装 Shizuku？也可以在 设置 → 手机权限 里用「直接 ADB 授权」。</string>
+    <string name="adb_jit_alt">不想装 Shizuku？也可以在 引擎与权限 → 权限与授权 里用「直接 ADB 授权」。</string>
 
     <!-- 编辑 / 重试 / 分叉 (#2) -->
     <string name="msg_edit">编辑</string>

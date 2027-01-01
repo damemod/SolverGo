@@ -97,7 +97,7 @@ val settingsEntries: List<SettingsEntry> = listOf(
     SettingsEntry(SettingsSection.Capability, R.string.keep_alive,
         engineTab = EngineTabTarget.Permissions, label = R.string.engine_and_perms, icon = R.drawable.dsw_perm_workspace_write),
     SettingsEntry(SettingsSection.Capability, R.string.engine_and_perms, R.string.engine_page_desc, R.string.engine_keywords,
-        engineTab = EngineTabTarget.Engine, label = R.string.engine_page_desc, icon = R.drawable.dsw_gauge_outline),
+        engineTab = EngineTabTarget.Engine, label = R.string.engine_and_perms, icon = R.drawable.dsw_gauge_outline),
     SettingsEntry(SettingsSection.Privacy, R.string.dual_llm_isolation, R.string.dual_llm_isolation_desc),
     SettingsEntry(SettingsSection.Privacy, R.string.quarantine_model),
     SettingsEntry(SettingsSection.Privacy, R.string.quarantine_effort, R.string.quarantine_effort_desc),
