@@ -100,6 +100,7 @@ fun HomeScreen(
     onAutomation: () -> Unit,
     onOverview: () -> Unit = {},
     onEngine: () -> Unit = {},
+    onCapability: () -> Unit = {},
     onPanel: (String) -> Unit = {},
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -181,12 +182,12 @@ fun HomeScreen(
             )
         },
     ) {
-        ConversationPane(vm, onMenu = { changeStop(DrawerStop.Full) }, onSettings = onSettings, onAutomation = onAutomation)
+        ConversationPane(vm, onMenu = { changeStop(DrawerStop.Full) }, onSettings = onSettings, onAutomation = onAutomation, onCapability = onCapability)
     }
 }
 
 @Composable
-private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: (String?) -> Unit, onAutomation: () -> Unit) {
+private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: (String?) -> Unit, onAutomation: () -> Unit, onCapability: () -> Unit) {
     val focusManager = LocalFocusManager.current
     val c = Dsh.colors
     val live by vm.live.collectAsStateWithLifecycle()
@@ -291,6 +292,8 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                     MenuItem(stringResource(R.string.grants_cmd), { securityOpen = false; grantsOpen = true },
                         R.drawable.dsw_perm_auto_review, stringResource(R.string.grants_cmd_desc, grants.size + intentGrants.size))
                     MenuDivider()
+                    MenuItem(stringResource(R.string.capability_title), { securityOpen = false; onCapability() },
+                        R.drawable.dsw_shield_outline, stringResource(R.string.capability_menu_desc))
                     MenuItem(stringResource(R.string.set_privacy), { securityOpen = false; onSettings("Privacy") },
                         R.drawable.dsw_shield_outline, stringResource(R.string.set_privacy))
                 }
@@ -317,6 +320,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
                 when {
                     v == SessionView.Trajectory -> TrajectoryView(vm)
                     isEmpty -> EmptyHero(vm, composer, settings, live, conv, onAutomation, onSettings,
+                            onCapability = onCapability,
                             focused = composerFocused, onFocusChange = { composerFocused = it; io.github.jackwener.dsh.core.platform.DshUi.setUserTyping(it, inputOwner) }, onComposerBounds = { composerBounds = it })
                     // One list state per session, so positions never leak across sessions.
                     else -> streams.SaveableStateProvider("chat/$sid") {
@@ -354,7 +358,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
 
 /** dsh EmptyHero: original whale in a soft circular anchor + 探索未至之境 + composer below. No suggestion chips. */
 @Composable
-private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Settings, live: SessionLive, conv: Conversation, onAutomation: () -> Unit, onSettings: (String?) -> Unit,
+private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Settings, live: SessionLive, conv: Conversation, onAutomation: () -> Unit, onSettings: (String?) -> Unit, onCapability: () -> Unit,
                      focused: Boolean, onFocusChange: (Boolean) -> Unit, onComposerBounds: (Rect) -> Unit) {
     val c = Dsh.colors
     val macros by vm.macros.collectAsStateWithLifecycle()
@@ -392,6 +396,9 @@ private fun EmptyHero(vm: HomeViewModel, composer: ComposerState, settings: Sett
                         onBounds = onComposerBounds)
                 }
             }
+            // Quiet exit to the read-only 能力与边界 page: one tap from the empty home, no card, no illustration.
+            Spacer(Modifier.height(10.dp))
+            DButton(stringResource(R.string.capability_title), onCapability, variant = BtnVariant.Ghost, icon = R.drawable.dsw_shield_outline)
             // User-created task macros: quick-fill the composer (never auto-send), with a small slot form.
             if (macros.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))

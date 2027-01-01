@@ -176,7 +176,7 @@ fun SettingsSectionScreen(section: SettingsSection, onBack: () -> Unit, open: (R
             }
             SettingsSection.General -> GeneralSection(vm) { open(ProviderRoute(preset = it)) }
             SettingsSection.Model -> ModelSection(vm) { open(ProviderRoute(it.takeUnless { id -> id == NEW_PROVIDER })) }
-            SettingsSection.Agent -> AgentSection(vm)
+            SettingsSection.Agent -> AgentSection(vm, open)
             SettingsSection.Extensions -> io.github.jackwener.dsh.feature.extensions.ExtensionsSection(open, onTop)
             SettingsSection.Remote -> RemoteSection(hiltViewModel()) { open(io.github.jackwener.dsh.nav.RemoteHostRoute(it)) }
             SettingsSection.Modes -> ModesSection(vm) { open(ModeRoute(it.takeUnless { id -> id == NEW_MODE })) }
@@ -261,7 +261,7 @@ private fun SettingsIndex(extUpdates: Int, onOpen: (SettingsSection) -> Unit) {
 
 /** Re-evaluates on every ON_RESUME (coming back from a system settings page). */
 @Composable
-private fun resumeTick(): Int {
+internal fun resumeTick(): Int {
     val owner = LocalLifecycleOwner.current
     var tick by remember { mutableStateOf(0) }
     DisposableEffect(owner) {
@@ -505,7 +505,7 @@ private fun ModelSection(vm: SettingsViewModel, onProvider: (String) -> Unit) {
 }
 
 @Composable
-private fun AgentSection(vm: SettingsViewModel) {
+private fun AgentSection(vm: SettingsViewModel, open: (Route) -> Unit) {
     val c = Dsh.colors
     val s by vm.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -513,6 +513,9 @@ private fun AgentSection(vm: SettingsViewModel) {
     SettingsGroupTitle(stringResource(R.string.set_capabilities))
     Text(stringResource(R.string.set_capabilities_desc), Modifier.padding(start = 4.dp, bottom = 8.dp), style = DshType.xs13, color = c.labelTertiary)
     SettingsCard {
+        SettingsRow(stringResource(R.string.capability_title), stringResource(R.string.capability_entry_desc), divider = true,
+            onClick = { open(io.github.jackwener.dsh.nav.CapabilityBoundaryRoute) },
+            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
         ToolGroup.entries.forEachIndexed { i, g ->
             val (title, desc) = groupLabel(g)
             SettingsRow(stringResource(title), stringResource(desc), divider = i > 0, trailing = { DSwitch(g in s.enabledGroups, { vm.setGroup(g, it) }) })

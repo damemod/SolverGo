@@ -39,6 +39,8 @@ sealed interface Route
 @Serializable data object OverviewRoute : Route
 /** 智能体引擎: status & controls, doctor, diagnostics, keep-alive, runtime options and logs. */
 @Serializable data object EngineRoute : Route
+/** 能力与边界: read-only what-can-it-do / what-asks-first / what-it-will-not-do, reached from home and settings. */
+@Serializable data object CapabilityBoundaryRoute : Route
 /** A rule; id as a string (AutomationViewModel reads it from the SavedStateHandle). */
 @Serializable data class RuleRoute(val id: String) : Route
 /** Manual rule editor; id for editing an existing rule, template for starting from a preset. */

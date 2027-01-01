@@ -16,7 +16,10 @@ object SettingsSearch {
         if (found.isEmpty()) null else title to found
     }
 
-    /** Nested rows match on their own label or their description (the same text the row shows). */
+    /** Nested rows match on their own label, their description, or extra keywords (comma-separated, localised). */
     fun filterEntries(entries: List<SettingsEntry>, labelOf: (Int) -> String, query: String): List<SettingsEntry> =
-        entries.filter { e -> matches(labelOf(e.title), query) || e.desc?.let { matches(labelOf(it), query) } == true }
+        entries.filter { e ->
+            matches(labelOf(e.title), query) || e.desc?.let { matches(labelOf(it), query) } == true
+                || e.keywords?.let { matches(labelOf(it), query) } == true
+        }
 }

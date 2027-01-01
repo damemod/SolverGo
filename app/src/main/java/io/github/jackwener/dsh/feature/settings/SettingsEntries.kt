@@ -3,13 +3,14 @@ package io.github.jackwener.dsh.feature.settings
 import io.github.jackwener.dsh.R
 
 /** A nested settings row worth finding from the index search: its section and the title/description it renders. */
-data class SettingsEntry(val section: SettingsSection, val title: Int, val desc: Int? = null)
+data class SettingsEntry(val section: SettingsSection, val title: Int, val desc: Int? = null, val keywords: Int? = null)
 
 /**
  * Curated nested rows, not an exhaustive mirror of every row: the settings people search for most
  * instead of only the section names. Title and description resources must match the row itself.
  */
 val settingsEntries: List<SettingsEntry> = listOf(
+    SettingsEntry(SettingsSection.Agent, R.string.capability_title, R.string.capability_entry_desc, R.string.capability_keywords),
     SettingsEntry(SettingsSection.General, R.string.set_permission, R.string.set_permission_desc),
     SettingsEntry(SettingsSection.General, R.string.set_appearance),
     SettingsEntry(SettingsSection.General, R.string.theme_pack),

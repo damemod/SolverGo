@@ -31,6 +31,16 @@ class SettingsSearchTest {
         assertEquals(entries, SettingsSearch.filterEntries(entries, labelOf, ""))
     }
 
+    /** An entry can be found by extra localised keywords that are not part of its rendered text. */
+    @Test fun `entries match extra keywords`() {
+        val entries = listOf(SettingsEntry(SettingsSection.Agent, 1, 2, 3))
+        val text = mapOf(1 to "能力与边界", 2 to "能做什么、哪些先问你", 3 to "能力,边界,审批,权限")
+        val labelOf = { id: Int -> text[id] ?: "" }
+        assertEquals(listOf(1), SettingsSearch.filterEntries(entries, labelOf, "审批").map { it.title })
+        assertEquals(listOf(1), SettingsSearch.filterEntries(entries, labelOf, "边界").map { it.title })
+        assertEquals(emptyList<Int>(), SettingsSearch.filterEntries(entries, labelOf, "字体").map { it.title })
+    }
+
     /** New rows in the settings sections must be registered in the search index or declared informational. */
     @Test fun `settings screen row titles stay registered or informational`() {
         val src = java.io.File("src/main/java/io/github/jackwener/dsh/feature/settings/SettingsScreen.kt").readText()
