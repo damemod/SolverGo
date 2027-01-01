@@ -1,6 +1,7 @@
 package io.github.jackwener.dsh.service
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -10,6 +11,15 @@ import org.junit.Test
  */
 class MiniWindowContractTest {
     private fun src(path: String) = java.io.File("src/main/java/io/github/jackwener/dsh/$path").readText()
+
+    /** Extracts one function's text (first 4-space close brace after its declaration). */
+    private fun funText(text: String, name: String): String {
+        val start = text.indexOf("fun $name(")
+        assertTrue("$name not found", start >= 0)
+        val end = text.indexOf("\n    }\n", start)
+        assertTrue("$name has no end", end > start)
+        return text.substring(start, end)
+    }
 
     @Test fun `mini window keeps only the preview and the expand and close actions`() {
         val view = src("service/MiniWindowView.kt")
@@ -39,6 +49,29 @@ class MiniWindowContractTest {
         assertFalse(projection.contains("MAX_STEP_CHARS"))
     }
 
+    @Test fun `the corner glide owns the window position until it settles`() {
+        val service = src("service/FloatingBallService.kt")
+        val release = funText(service, "releaseMini")
+        val place = funText(service, "placeMini")
+        // P1-1: the fraction is seeded from the release point, and render() happens only on settle
+        // (non-animated branch + onAnimationEnd) — never between start() and the first vsync.
+        assertTrue("release must seed the fraction from the release point", release.contains("fraction(fromY"))
+        assertEquals("render() must run exactly at settle", 2, Regex("render\\(\\)").findAll(release).count())
+        // P2-1: a new drag, tap-to-resize or re-fit cancels a running glide instead of fighting it.
+        assertTrue("placeMini must defer while the glide runs", place.contains("miniReleaseAnim != null"))
+        assertTrue("glide must be cancelled at every re-entry point",
+            Regex("cancelMiniGlide\\(\\)").findAll(service).count() >= 6)
+    }
+
+    @Test fun `preview exposes its state and the open panel click to TalkBack`() {
+        val view = src("service/MiniWindowView.kt")
+        assertTrue("needs an accessibility delegate", view.contains("AccessibilityDelegate"))
+        assertTrue("needs the click action", view.contains("ACTION_CLICK"))
+        assertTrue("needs the labelled action", view.contains("ball_mini_a11y_open_panel"))
+        assertTrue("bar status must re-judge on resize", view.contains("onSizeChanged"))
+        assertFalse("never ellipsize the short status", view.contains("TruncateAt"))
+    }
+
     @Test fun `docs describe the fitted preview instead of the legacy sizes`() {
         // Unit tests run with the app module as the working directory; the docs live at the repo root.
         val docs = listOf(java.io.File("../docs/EXPERIENCE.md"), java.io.File("../docs/AGENT-SCREEN-V2.md"))
@@ -49,6 +82,14 @@ class MiniWindowContractTest {
             }
         }
         assertTrue(java.io.File("../docs/EXPERIENCE.md").readText().contains("吸附最近角落"))
+    }
+
+    @Test fun `architecture doc describes the fitted mini window too`() {
+        val arch = java.io.File("../docs/ARCHITECTURE.md").readText()
+        for (gone in listOf("96×176", "280×480")) {
+            assertFalse("ARCHITECTURE.md still says $gone", arch.contains(gone))
+        }
+        assertTrue(arch.contains("吸附最近角落"))
     }
 
     @Test fun `all three locales carry the paused and state words without the removed ones`() {

@@ -25,6 +25,7 @@
     <string name="ball_mini_expand">Увеличить фоновый экран</string>
     <string name="ball_mini_collapse">Уменьшить фоновый экран</string>
     <string name="ball_mini_close">Закрыть окно фонового экрана</string>
+    <string name="ball_mini_a11y_open_panel">Открыть панель и посмотреть процесс</string>
     <string name="ball_menu_open">Открыть панель</string>
     <string name="ball_menu_screen">Отправить текущий экран</string>
     <string name="ball_menu_voice">Голосовой ввод</string>

@@ -21,7 +21,7 @@ object MiniWindowGeometry {
     /** Fixed top bar: exactly two 48dp touch cells (expand + close); the minimum window width is those two cells. */
     const val BAR_DP = 48
     const val MIN_W_DP = 96
-    /** Release within two ball widths of the ball's centre counts as "aiming at the ball" → re-dock. */
+    /** Release within 2.5 ball widths of the ball's centre counts as "aiming at the ball" → re-dock. */
     private const val DOCK_RADIUS_FACTOR = 2.5f
     /** Velocity projection horizon in seconds for choosing the snap corner (a short, predictable glide). */
     private const val PROJECT_S = 0.25f
@@ -58,7 +58,7 @@ object MiniWindowGeometry {
     }
 
     /**
-     * Drag release: within two ball widths of the ball's centre → re-dock beside it ([docked]);
+     * Drag release: within 2.5 ball widths of the ball's centre → re-dock beside it ([docked]);
      * otherwise project the release point by its velocity for [PROJECT_S] and snap to the nearest
      * corner whose full window fits, clamped to [bounds] — no long rubber-band back. With
      * [reduceMotion] the target is identical but the caller jumps straight to it.
@@ -81,6 +81,17 @@ object MiniWindowGeometry {
         val sx = if (abs(px - (leftX + w / 2f)) <= abs(px - (rightX + w / 2f))) leftX else rightX
         val sy = if (abs(py - (topY + h / 2f)) <= abs(py - (bottomY + h / 2f))) topY else bottomY
         return Release(docked = false, x = sx.roundToInt(), y = sy.roundToInt(), animate = !reduceMotion)
+    }
+
+    /**
+     * §2.2/§5.5: the bar's one-line status is shown only when the space left of the two 48dp cells
+     * is at least a third cell AND the whole measured line fits it — otherwise it hides in full:
+     * never ellipsized, never squeezing the buttons, honest under 1.3× system font too (the caller
+     * measures the scaled text). [chromePx] covers the bar's padding and the text's margin.
+     */
+    fun barStatusVisible(barWidthPx: Int, buttonsPx: Int, chromePx: Int, minCellPx: Int, textWidthPx: Float): Boolean {
+        val leftover = barWidthPx - buttonsPx - chromePx
+        return leftover >= minCellPx && textWidthPx <= leftover
     }
 
     /** Clamps a top-left corner so the whole window stays inside the screen. */

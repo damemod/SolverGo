@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -77,7 +78,6 @@ internal class MiniWindowView(context: Context) : FrameLayout(context) {
         frame = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(3), dp(3), dp(3), dp(3))
-            contentDescription = context.getString(R.string.ball_mini_title)
         }
         hint = TextView(context).apply {
             textSize = 12f
@@ -98,19 +98,19 @@ internal class MiniWindowView(context: Context) : FrameLayout(context) {
             textSize = 12f
             setTextColor(context.getColor(R.color.overlay_mini_icon))
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         bar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(context.getColor(R.color.overlay_mini_header))
             setPadding(dp(6), 0, dp(3), 0)
-            contentDescription = context.getString(R.string.ball_mini_title)
             addView(statusText, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(2) })
             addView(expandBtn, LinearLayout.LayoutParams(dp(barCell), dp(barCell)))
             addView(closeBtn, LinearLayout.LayoutParams(dp(barCell), dp(barCell)))
         }
         addView(bar, LayoutParams(-1, dp(barCell), Gravity.TOP))
+        // Touch owns dragging; the node-level click action keeps TalkBack's "open panel" working.
+        listOf(frame, hint, bar).forEach(::openable)
         refreshMetrics()
         val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
         val touch = { v: View, e: MotionEvent ->
@@ -165,6 +165,30 @@ internal class MiniWindowView(context: Context) : FrameLayout(context) {
         }
     }
 
+    /**
+     * The touch listeners above consume touch events for dragging, so a plain click would never
+     * fire; accessibility instead goes through node actions: every openable view reports a
+     * labelled ACTION_CLICK that opens the panel (§2.3.6).
+     */
+    private fun openable(v: View) {
+        v.isClickable = true
+        v.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(
+                    AccessibilityNodeInfo.ACTION_CLICK, context.getString(R.string.ball_mini_a11y_open_panel)))
+            }
+
+            override fun performAccessibilityAction(host: View, action: Int, args: android.os.Bundle?): Boolean {
+                if (action == AccessibilityNodeInfo.ACTION_CLICK) {
+                    onOpenPanel()
+                    return true
+                }
+                return super.performAccessibilityAction(host, action, args)
+            }
+        }
+    }
+
     private fun onButton(e: MotionEvent): Boolean {
         val pos = IntArray(2)
         return listOf(expandBtn, closeBtn).any { b ->
@@ -207,12 +231,42 @@ internal class MiniWindowView(context: Context) : FrameLayout(context) {
     fun setStatus(word: String?, elapsed: String?) {
         statusWord = word.orEmpty().clean()
         statusElapsed = elapsed?.takeIf { it.isNotBlank() }
+        renderBarStatus()
+        renderA11y()
+    }
+
+    /** Hides the whole line when it can't fit; never ellipsizes, never squeezes the two cells (§2.2). */
+    private fun renderBarStatus() {
         val next = listOfNotNull(statusWord.ifBlank { null }, statusElapsed)
             .joinToString(" · ").ifBlank { null }
         statusText.text = next
-        // The short status only fits when a third 48dp cell is left over (v0.3 §2.2).
-        statusText.visibility = if (next == null || (layoutParams?.width ?: 0) < dp(3 * barCell)) View.GONE else View.VISIBLE
-        contentDescription = next ?: context.getString(R.string.ball_mini_title)
+        val fits = next != null && MiniWindowGeometry.barStatusVisible(
+            layoutParams?.width ?: measuredWidth.takeIf { it > 0 } ?: 0,
+            dp(2 * barCell), dp(11), dp(barCell),
+            statusText.paint.measureText(next))
+        statusText.visibility = if (fits) View.VISIBLE else View.GONE
+    }
+
+    /** Window width changed (toggle/expand/refit): re-judge the bar's status line right away (§5.5). */
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        renderBarStatus()
+    }
+
+    /** TalkBack text for the whole window: fixed title, current word, elapsed and the live/paused state. */
+    private fun accessibility() = listOfNotNull(
+        context.getString(R.string.ball_mini_title),
+        statusWord.ifBlank { null },
+        statusElapsed,
+        context.getString(if (paused && hasFrame) R.string.ball_mini_paused else R.string.ball_mini_a11y_open_panel),
+    ).joinToString(" · ").clean()
+
+    private fun renderA11y() {
+        val cd = accessibility()
+        frame.contentDescription = cd
+        hint.contentDescription = cd
+        bar.contentDescription = cd
+        contentDescription = cd
     }
 
     fun setMode(value: Mode) {
@@ -244,6 +298,7 @@ internal class MiniWindowView(context: Context) : FrameLayout(context) {
             else -> R.string.ball_mini_ready
         })
         statusText.setTextColor(context.getColor(if (mode == Mode.NeedsYou) R.color.overlay_mini_warn else R.color.overlay_mini_icon))
+        renderA11y()
     }
 
     fun setFrame(bitmap: android.graphics.Bitmap?) {

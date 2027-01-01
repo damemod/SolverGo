@@ -171,4 +171,38 @@ class MiniWindowGeometryTest {
             ball[0], ball[1], ball[2], ball[3], 12, vx = 0f, vy = 0f, reduceMotion = true)
         assertFalse(corner.docked); assertEquals(bounds.top, corner.y); assertTrue(!corner.animate)
     }
+
+    // ---- §2.2/§5.5: the bar's short status hides in full instead of ellipsizing or squeezing the cells. ----
+
+    // Pixel 4 expanded bar: 183dp wide window; two 48dp cells + 11dp chrome leave ~76dp of leftover.
+    private val barW = (183 * 2.75f).toInt() // window width in px @2.75x
+    private val cell = (48 * 2.75f).toInt()
+    private val chrome = (11 * 2.75f).toInt()
+
+    @Test fun `bar status shows only when a third cell is left and the whole line fits`() {
+        val short = (60 * 2.75f).toFloat() // 「工作中 · 12:34」-ish: fits ~76dp of leftover
+        assertTrue(MiniWindowGeometry.barStatusVisible(barW, 2 * cell, chrome, cell, short))
+        val long = (90 * 2.75f).toFloat() // wider than the leftover: hide the whole line
+        assertFalse(MiniWindowGeometry.barStatusVisible(barW, 2 * cell, chrome, cell, long))
+        assertTrue("no ellipsis allowed", MiniWindowGeometry.barStatusVisible(barW, 2 * cell, chrome, cell, (76 * 2.75f).toFloat()))
+        assertFalse(MiniWindowGeometry.barStatusVisible(barW, 2 * cell, chrome, cell, 77 * 2.75f))
+    }
+
+    @Test fun `narrow windows and 1_3x font hide the status instead of truncating it`() {
+        // Compact 110dp window: leftover ≈ 110 − 96 − 11 = 3dp < 48dp → never shown.
+        val compactW = (110 * 2.75f).toInt()
+        assertFalse(MiniWindowGeometry.barStatusVisible(compactW, 2 * cell, chrome, cell, 1f))
+        // 144dp legacy widths from the review: leftover < 48dp → hidden despite "3 cells" heuristics.
+        assertFalse(MiniWindowGeometry.barStatusVisible((144 * 2.75f).toInt(), 2 * cell, chrome, cell, 1f))
+        // 1.3× system font on expanded: text scales, the rule must still hold the line whole.
+        val scaled = (60 * 2.75f * 1.3f).toFloat()
+        assertFalse(MiniWindowGeometry.barStatusVisible(barW, 2 * cell, chrome, cell, scaled))
+    }
+
+    @Test fun `the rule never borrows width from the two 48dp cells`() {
+        // Even an empty line cannot appear when the leftover is below a third cell.
+        for (w in listOf((96 * 2.75f).toInt(), (100 * 2.75f).toInt(), (120 * 2.75f).toInt(), (150 * 2.75f).toInt())) {
+            assertFalse(MiniWindowGeometry.barStatusVisible(w, 2 * cell, chrome, cell, 0f))
+        }
+    }
 }

@@ -25,6 +25,7 @@
     <string name="ball_mini_expand">Expand agent screen</string>
     <string name="ball_mini_collapse">Collapse agent screen</string>
     <string name="ball_mini_close">Close agent screen window</string>
+    <string name="ball_mini_a11y_open_panel">Open the panel to see the process</string>
     <string name="ball_menu_open">Open panel</string>
     <string name="ball_menu_screen">Send current screen</string>
     <string name="ball_menu_voice">Voice input</string>

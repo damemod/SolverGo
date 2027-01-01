@@ -25,6 +25,7 @@
     <string name="ball_mini_expand">放大后台屏</string>
     <string name="ball_mini_collapse">缩小后台屏</string>
     <string name="ball_mini_close">关闭后台屏小窗</string>
+    <string name="ball_mini_a11y_open_panel">打开面板查看过程</string>
     <string name="ball_menu_open">打开面板</string>
     <string name="ball_menu_screen">发送当前屏幕</string>
     <string name="ball_menu_voice">语音输入</string>

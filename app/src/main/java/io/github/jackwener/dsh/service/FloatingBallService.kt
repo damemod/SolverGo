@@ -315,10 +315,14 @@ class FloatingBallService : Service() {
             onOpenPanel = { open() }
             onToggleSize = { toggleMini() }
             onClose = { miniClosed = true; render() }
-            // A dragged window snaps back beside the ball on release, so it keeps following it.
-            onDragStart = { miniDetached = true }
+            // A dragged window detaches; release either re-docks it (aimed at the ball) or glides it to a corner.
+            onDragStart = {
+                cancelMiniGlide()
+                miniDetached = true
+            }
             onDragEnd = { vx, vy -> releaseMini(vx, vy) }
             onDrag = { x, y ->
+                cancelMiniGlide()
                 val bounds = safeBounds(wm)
                 (layoutParams as? WindowManager.LayoutParams)?.let { mlp ->
                     val (cx, cy) = MiniWindowGeometry.clamp(x, y, mlp.width, mlp.height, bounds)
@@ -348,6 +352,10 @@ class FloatingBallService : Service() {
      * Drag release (v0.3 §2.3): a drop near the ball re-docks it; otherwise the release point is
      * projected by its velocity and the window glides to the nearest corner whose full box fits.
      * Reduce-motion jumps straight to the same target.
+     *
+     * The glide owns the window position from the first frame: the fraction is seeded from the
+     * release point, placeMini() defers while the animator runs, and render() happens only on
+     * settle — otherwise the first vsync would jump the window to the target Y and bounce back.
      */
     private fun releaseMini(vx: Float, vy: Float) {
         val m = mini ?: return
@@ -358,13 +366,15 @@ class FloatingBallService : Service() {
         val target = MiniWindowGeometry.release(mlp.x, mlp.y, mlp.width, mlp.height, bounds,
             ball?.x ?: 0, ball?.y ?: 0, ball?.width ?: 0, ball?.height ?: 0, dp(6), vx, vy, reduceMotion)
         if (target.docked) miniDetached = false
-        miniFraction = MiniWindowGeometry.fraction(target.y, mlp.height, bounds)
-        miniReleaseAnim?.cancel()
+        cancelMiniGlide()
         if (!target.animate) {
             mlp.x = target.x; mlp.y = target.y
+            miniFraction = MiniWindowGeometry.fraction(target.y, mlp.height, bounds)
             runCatching { wm.updateViewLayout(m, mlp) }
+            render()
         } else {
             val fromX = mlp.x; val fromY = mlp.y
+            miniFraction = MiniWindowGeometry.fraction(fromY, mlp.height, bounds)
             miniReleaseAnim = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 280L
                 interpolator = DecelerateInterpolator(2f)
@@ -375,12 +385,26 @@ class FloatingBallService : Service() {
                     runCatching { wm.updateViewLayout(m, mlp) }
                 }
                 addListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) { if (miniReleaseAnim === animation) miniReleaseAnim = null }
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (miniReleaseAnim !== animation) return // cancelled mid-flight; no snap, no re-render
+                        miniReleaseAnim = null
+                        mlp.x = target.x; mlp.y = target.y
+                        miniFraction = MiniWindowGeometry.fraction(target.y, mlp.height, bounds)
+                        runCatching { wm.updateViewLayout(m, mlp) }
+                        render()
+                    }
                 })
                 start()
             }
         }
-        render()
+    }
+
+    /** Stops a running corner glide without letting its end listener snap the window anywhere (§2.3.4). */
+    private fun cancelMiniGlide() {
+        miniReleaseAnim?.let { anim ->
+            miniReleaseAnim = null
+            anim.cancel()
+        }
     }
 
     private fun placeMini() {
@@ -389,6 +413,9 @@ class FloatingBallService : Service() {
         val lp = v.layoutParams as? WindowManager.LayoutParams ?: return
         val mlp = m.layoutParams as? WindowManager.LayoutParams ?: return
         val bounds = safeBounds(wm)
+        // While a corner glide runs the animator owns the position; re-deriving it here would fight
+        // the animation and jump the window (§2.3.4).
+        if (miniReleaseAnim != null) return
         val (x, y) = if (miniDetached) {
             MiniWindowGeometry.clamp(mlp.x, MiniWindowGeometry.yOf(miniFraction, mlp.height, bounds), mlp.width, mlp.height, bounds)
         } else {
@@ -398,11 +425,12 @@ class FloatingBallService : Service() {
         runCatching { wm.updateViewLayout(m, mlp) }
     }
 
-    /** Tap toggles compact/expanded around the window's center; drag moves it and release re-docks beside the ball. */
+    /** Tap toggles compact/expanded around the center; a drag release re-docks beside the ball or glides to a corner. */
     private fun toggleMini() {
         val m = mini ?: return
         val mlp = m.layoutParams as? WindowManager.LayoutParams ?: return
         val bounds = safeBounds(wm)
+        cancelMiniGlide()
         val sizes = MiniWindowGeometry.sizes(resources.displayMetrics.density, bounds, m.frameAspect())
         miniExpanded = !miniExpanded
         m.setExpanded(miniExpanded)
@@ -523,6 +551,7 @@ class FloatingBallService : Service() {
         val m = mini ?: return
         val mlp = m.layoutParams as? WindowManager.LayoutParams ?: return
         val bounds = safeBounds(wm)
+        cancelMiniGlide()
         val sizes = MiniWindowGeometry.sizes(resources.displayMetrics.density, bounds, m.frameAspect())
         val centerX = mlp.x + mlp.width / 2
         val centerY = mlp.y + mlp.height / 2
@@ -657,7 +686,7 @@ class FloatingBallService : Service() {
         }
     }
 
-    /** Refreshes the small window's title, step digest, state tint and ticking duration from the same live state as the capsule. */
+    /** Refreshes the small window's short state word, tint and ticking duration from the same live state as the capsule. */
     private suspend fun updateMini(sessionId: String?, status: CapsuleStatus?, app: String?) {
         miniSession = sessionId.takeIf { status != null }
         miniStatus = status
