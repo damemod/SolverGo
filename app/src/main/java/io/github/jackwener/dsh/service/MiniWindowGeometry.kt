@@ -1,5 +1,7 @@
 package io.github.jackwener.dsh.service
 
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -8,25 +10,77 @@ import kotlin.math.roundToInt
  */
 object MiniWindowGeometry {
     data class Sizes(val compactW: Int, val compactH: Int, val expandedW: Int, val expandedH: Int)
+    /** One drag-release outcome: re-dock beside the ball, or the corner-snap target (and whether to animate it). */
+    data class Release(val docked: Boolean, val x: Int, val y: Int, val animate: Boolean)
     /** Visible screen area in the same coordinate space as overlay window x/y. */
     data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
         val width: Int get() = (right - left).coerceAtLeast(0)
         val height: Int get() = (bottom - top).coerceAtLeast(0)
     }
 
-    fun sizes(density: Float, screenW: Int, screenH: Int, dp: (Int) -> Int): Sizes {
-        return sizes(density, Bounds(0, 0, screenW, screenH), dp)
+    /** Fixed top bar: exactly two 48dp touch cells (expand + close); the minimum window width is those two cells. */
+    const val BAR_DP = 48
+    const val MIN_W_DP = 96
+    /** Release within two ball widths of the ball's centre counts as "aiming at the ball" → re-dock. */
+    private const val DOCK_RADIUS_FACTOR = 2.5f
+    /** Velocity projection horizon in seconds for choosing the snap corner (a short, predictable glide). */
+    private const val PROJECT_S = 0.25f
+
+    /**
+     * Fits both window forms from the preview frame's aspect and the safe bounds (B01.5 v0.3 §2.2).
+     * Math runs in dp; results are px. compact: base width from the usable width (portrait frames
+     * clamp to 104–144dp, landscape/square cap at 200dp), total height = bar + base/aspect, and when
+     * that exceeds the usable height the width is recomputed from it. expanded: total height is
+     * capped at min(480dp, usable height × 60%), frame width = min(base, (cap − bar) × aspect).
+     * No legacy 144/176/280dp constants and no wide-branch thresholds: every device derives the same way.
+     */
+    fun sizes(density: Float, bounds: Bounds, frameAspect: Float): Sizes {
+        val aspect = if (frameAspect > 0f) frameAspect else 1f
+        val wDp = bounds.width / density
+        val hDp = bounds.height / density
+        val minW = minOf(MIN_W_DP.toFloat(), wDp)
+        fun fit(baseW: Float): Pair<Float, Float> {
+            var w = baseW.coerceAtMost(wDp).coerceAtLeast(minW)
+            var h = BAR_DP + w / aspect
+            if (h > hDp) { // taller than the usable area: derive the width back from the available height
+                h = hDp
+                w = ((h - BAR_DP) * aspect).coerceAtLeast(1f)
+            }
+            return w to h
+        }
+        val compactBase = if (aspect < 1f) (wDp * 0.28f).coerceIn(104f, 144f) else minOf(wDp * 0.40f, 200f)
+        val expandedBase = if (aspect < 1f) (wDp * 0.60f).coerceIn(160f, 240f) else minOf(wDp * 0.62f, 300f)
+        val cap = minOf(480f, hDp * 0.60f)
+        val (cw, ch) = fit(compactBase)
+        val (ew, eh) = fit(minOf(expandedBase, (cap - BAR_DP) * aspect))
+        fun px(v: Float) = (v * density).roundToInt().coerceAtLeast(1)
+        return Sizes(px(cw), px(ch), maxOf(px(ew), px(cw)), maxOf(px(eh), px(ch)))
     }
 
-    fun sizes(density: Float, bounds: Bounds, dp: (Int) -> Int): Sizes {
-        val compactW = minOf(dp(144), bounds.width).coerceAtLeast(1)
-        val compactH = minOf(dp(176), bounds.height).coerceAtLeast(1)
-        // A 320dp screen yields 192dp at 3/5; lift the expanded floor to 200dp so the control
-        // and input strips are reachable instead of being permanently hidden as "compact".
-        val expandedW = minOf(dp(280), maxOf(dp(200), (bounds.width * 3f / 5f).roundToInt()))
-            .coerceIn(compactW, bounds.width)
-        val expandedH = minOf(dp(480), (bounds.height * 3f / 5f).roundToInt()).coerceAtLeast(compactH)
-        return Sizes(compactW, compactH, expandedW, expandedH)
+    /**
+     * Drag release: within two ball widths of the ball's centre → re-dock beside it ([docked]);
+     * otherwise project the release point by its velocity for [PROJECT_S] and snap to the nearest
+     * corner whose full window fits, clamped to [bounds] — no long rubber-band back. With
+     * [reduceMotion] the target is identical but the caller jumps straight to it.
+     */
+    fun release(
+        x: Int, y: Int, w: Int, h: Int, bounds: Bounds,
+        ballX: Int, ballY: Int, ballW: Int, ballH: Int, gap: Int,
+        vx: Float, vy: Float, reduceMotion: Boolean,
+    ): Release {
+        val cx = x + w / 2f; val cy = y + h / 2f
+        val dockRadius = DOCK_RADIUS_FACTOR * maxOf(ballW, ballH)
+        if (ballW > 0 && hypot(cx - (ballX + ballW / 2f), cy - (ballY + ballH / 2f)) <= dockRadius) {
+            val (dx, dy) = docked(ballX, ballY, ballW, ballH, w, h, bounds, gap)
+            return Release(docked = true, x = dx, y = dy, animate = !reduceMotion)
+        }
+        val px = cx + vx * PROJECT_S
+        val py = cy + vy * PROJECT_S
+        val leftX = bounds.left.toFloat(); val rightX = (bounds.right - w).toFloat()
+        val topY = bounds.top.toFloat(); val bottomY = (bounds.bottom - h).toFloat()
+        val sx = if (abs(px - (leftX + w / 2f)) <= abs(px - (rightX + w / 2f))) leftX else rightX
+        val sy = if (abs(py - (topY + h / 2f)) <= abs(py - (bottomY + h / 2f))) topY else bottomY
+        return Release(docked = false, x = sx.roundToInt(), y = sy.roundToInt(), animate = !reduceMotion)
     }
 
     /** Clamps a top-left corner so the whole window stays inside the screen. */
