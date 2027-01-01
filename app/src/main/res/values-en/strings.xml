@@ -710,7 +710,6 @@
     <string name="rule_test_run_desc">Records one dry-run entry in history only. No tool runs, no session starts, and no notification is sent.</string>
     <string name="set_general">General</string>
     <string name="set_model">Model services</string>
-    <string name="set_agent">Capabilities</string>
     <string name="set_web">Web search</string>
     <string name="set_usage">Usage</string>
     <string name="set_phone">Phone permissions</string>
@@ -1034,7 +1033,11 @@
     <string name="shz_onb_done">Done</string>
     <string name="shz_onb_later">You can also do this later in Settings → Phone; DSH will offer it when a task needs it.</string>
     <string name="version">Version %1$s</string>
-    <string name="engine">Agent engine</string>
+    <string name="engine_and_perms">Engine &amp; permissions</string>
+    <string name="engine_tab_engine">Engine</string>
+    <string name="engine_tab_permissions">Permissions &amp; access</string>
+    <string name="engine_keywords">engine,doctor,diagnostics,logs,keep-alive,restart</string>
+    <string name="run_conditions">Run conditions</string>
     <string name="engine_ready">Running</string>
     <string name="engine_section_status">Status &amp; controls</string>
     <string name="engine_page_desc">Start, restart, check-up and runtime options in one place</string>

@@ -1,16 +1,41 @@
 package io.github.jackwener.dsh.feature.settings
 
 import io.github.jackwener.dsh.R
+import io.github.jackwener.dsh.nav.EngineRoute
+import io.github.jackwener.dsh.nav.Route
+import io.github.jackwener.dsh.nav.SectionRoute
+
+/** Where an entry that targets the engine page lands: the engine tab, or the permissions & grants tab. */
+enum class EngineTabTarget { Engine, Permissions }
 
 /** A nested settings row worth finding from the index search: its section and the title/description it renders. */
-data class SettingsEntry(val section: SettingsSection, val title: Int, val desc: Int? = null, val keywords: Int? = null)
+data class SettingsEntry(
+    val section: SettingsSection,
+    val title: Int,
+    val desc: Int? = null,
+    val keywords: Int? = null,
+    /** Non-null: the row lives on the engine page's tabs instead of a settings section (v0.3 folded the phone page away). */
+    val engineTab: EngineTabTarget? = null,
+    /** Overrides the section label shown under a search result (the engine rows have no settings section of their own). */
+    val label: Int? = null,
+    /** Overrides the search-result icon (the [section]'s icon by default). */
+    val icon: Int? = null,
+) {
+    /** The route this entry opens: its engine page tab, else its settings section. */
+    fun target(): Route = when (engineTab) {
+        EngineTabTarget.Engine -> EngineRoute()
+        EngineTabTarget.Permissions -> EngineRoute(EngineRoute.TAB_PERMISSIONS)
+        null -> SectionRoute(section)
+    }
+}
 
 /**
  * Curated nested rows, not an exhaustive mirror of every row: the settings people search for most
  * instead of only the section names. Title and description resources must match the row itself.
  */
 val settingsEntries: List<SettingsEntry> = listOf(
-    SettingsEntry(SettingsSection.Agent, R.string.capability_title, R.string.capability_entry_desc, R.string.capability_keywords),
+    SettingsEntry(SettingsSection.Capability, R.string.capability_title, R.string.capability_entry_desc, R.string.capability_keywords,
+        label = R.string.settings_group_device),
     SettingsEntry(SettingsSection.General, R.string.set_permission, R.string.set_permission_desc),
     SettingsEntry(SettingsSection.General, R.string.set_appearance),
     SettingsEntry(SettingsSection.General, R.string.theme_pack),
@@ -60,10 +85,19 @@ val settingsEntries: List<SettingsEntry> = listOf(
     SettingsEntry(SettingsSection.Control, R.string.adb_card_title),
     SettingsEntry(SettingsSection.Control, R.string.control_background, R.string.agent_screen_setting_desc),
     SettingsEntry(SettingsSection.Control, R.string.agent_screen_setting, R.string.agent_screen_setting_desc),
-    SettingsEntry(SettingsSection.Phone, R.string.granted, R.string.set_phone_desc),
-    SettingsEntry(SettingsSection.Phone, R.string.set_storage_access, R.string.set_storage_access_desc),
-    SettingsEntry(SettingsSection.Phone, R.string.set_storage_add),
-    SettingsEntry(SettingsSection.Phone, R.string.keep_alive),
+    // v0.3: the phone page folded into the engine page's permissions tab — 手机权限 and the rows below all land there.
+    SettingsEntry(SettingsSection.Capability, R.string.set_phone, R.string.set_phone_desc, R.string.capability_keywords,
+        engineTab = EngineTabTarget.Permissions, label = R.string.engine_and_perms, icon = R.drawable.dsw_perm_workspace_write),
+    SettingsEntry(SettingsSection.Capability, R.string.granted, R.string.set_phone_desc,
+        engineTab = EngineTabTarget.Permissions, label = R.string.engine_and_perms, icon = R.drawable.dsw_perm_workspace_write),
+    SettingsEntry(SettingsSection.Capability, R.string.set_storage_access, R.string.set_storage_access_desc,
+        engineTab = EngineTabTarget.Permissions, label = R.string.engine_and_perms, icon = R.drawable.dsw_perm_workspace_write),
+    SettingsEntry(SettingsSection.Capability, R.string.set_storage_add,
+        engineTab = EngineTabTarget.Permissions, label = R.string.engine_and_perms, icon = R.drawable.dsw_perm_workspace_write),
+    SettingsEntry(SettingsSection.Capability, R.string.keep_alive,
+        engineTab = EngineTabTarget.Permissions, label = R.string.engine_and_perms, icon = R.drawable.dsw_perm_workspace_write),
+    SettingsEntry(SettingsSection.Capability, R.string.engine_and_perms, R.string.engine_page_desc, R.string.engine_keywords,
+        engineTab = EngineTabTarget.Engine, label = R.string.engine_page_desc, icon = R.drawable.dsw_gauge_outline),
     SettingsEntry(SettingsSection.Privacy, R.string.dual_llm_isolation, R.string.dual_llm_isolation_desc),
     SettingsEntry(SettingsSection.Privacy, R.string.quarantine_model),
     SettingsEntry(SettingsSection.Privacy, R.string.quarantine_effort, R.string.quarantine_effort_desc),

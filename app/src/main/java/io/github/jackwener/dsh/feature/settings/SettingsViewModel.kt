@@ -346,16 +346,8 @@ class SettingsViewModel @Inject constructor(
     fun runDoctor() = viewModelScope.launch {
         val zh = context.resources.configuration.locales[0].language == "zh"
         val checks = mutableListOf<DoctorCheck>()
-        PermissionCatalog.forGroups(settings.value.enabledGroups).filter { it.available(context) }.forEach {
-            checks += DoctorCheck(it.title(zh), it.check(context), it.why(zh), it.intent(context))
-        }
-        val shell = shizuku.access.refresh()
-        checks += DoctorCheck("Shizuku", if (shell == io.github.jackwener.dsh.core.platform.ShellState.NotInstalled) null else shell.ready,
-            listOfNotNull(shellStateLabel(context, shell), shellStateHint(context, shell)).joinToString(" · "), shellFixIntent(shizuku.access, shell, shizukuInstaller.bundled))
-        val adb = localAdb.state.value
-        if (adb.pairedOn) checks += DoctorCheck(context.getString(R.string.adb_card_title), adb.ready, localAdbStateLabel(context, adb), null)
-        agentScreen.lastCreateError?.let { checks += DoctorCheck(context.getString(R.string.agent_screen_doctor), false, context.getString(R.string.agent_screen_create_failed, it)) }
-            ?: agentScreen.degradedReason?.let { checks += DoctorCheck(context.getString(R.string.agent_screen_doctor), true, context.getString(R.string.agent_screen_degraded)) }
+        // v0.3 去重: permission-catalog / Shizuku / ADB / background-screen rows live in the permissions tab and
+        // 手机操控; the engine state row lives on the engine top card. Only run-relevant rows stay here.
         val signedIn = account.signedIn
         val third = settings.value.choice.provider
         checks += DoctorCheck(if (zh) "模型凭据" else "Model credential", hasKey || signedIn || third != null, when {
@@ -364,15 +356,9 @@ class SettingsViewModel @Inject constructor(
             signedIn -> if (zh) "DeepSeek 账号" else "DeepSeek account"
             else -> if (zh) "未登录，也未设置 API Key" else "Not signed in, no API key"
         })
-        val engineDetail = when (val s = engine.state.value) {
-            EngineState.Ready -> (if (zh) "运行中，启动用时 " else "Running, started in ") + "${engine.startupMillis} ms"
-            is EngineState.Failed -> s.message
-            else -> if (zh) "空闲（按需启动）" else "Idle (starts on demand)"
-        }
-        checks += DoctorCheck(if (zh) "Agent 引擎" else "Agent engine", engine.state.value !is EngineState.Failed, engineDetail)
         checks += DoctorCheck(if (zh) "存储空间" else "Storage", (context.filesDir.usableSpace > 500_000_000L),
             "${context.filesDir.usableSpace / 1_000_000} MB free")
-        checks += withContext(Dispatchers.IO) { ReliabilityDoctor.checks(context, zh) }
+        checks += withContext(Dispatchers.IO) { ReliabilityDoctor.engineChecks(context, zh) }
         doctor.value = checks
     }
 

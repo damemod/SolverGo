@@ -37,10 +37,10 @@ sealed interface Route
 @Serializable data object AutomationRoute : Route
 /** 使用总览: activity, usage, rules and the global audit trail in one place. */
 @Serializable data object OverviewRoute : Route
-/** 智能体引擎: status & controls, doctor, diagnostics, keep-alive, runtime options and logs. */
-@Serializable data object EngineRoute : Route
-/** 能力与边界: read-only what-can-it-do / what-asks-first / what-it-will-not-do, reached from home and settings. */
-@Serializable data object CapabilityBoundaryRoute : Route
+/** 智能体引擎与权限: engine status & controls, doctor, diagnostics, keep-alive, logs, plus the permission grants tab. [tab] picks the start tab ([TAB_PERMISSIONS] = 权限与授权). */
+@Serializable data class EngineRoute(val tab: String? = null) : Route {
+    companion object { const val TAB_PERMISSIONS = "permissions" }
+}
 /** A rule; id as a string (AutomationViewModel reads it from the SavedStateHandle). */
 @Serializable data class RuleRoute(val id: String) : Route
 /** Manual rule editor; id for editing an existing rule, template for starting from a preset. */
@@ -93,8 +93,11 @@ sealed interface Route
 /** 手机权限 → 存储访问（SAF 目录授权）. */
 @Serializable data object StorageAccessRoute : Route
 
-/** 设置 at [section] (a SettingsSection name; blank / unknown = the index). */
-fun settingsRoute(section: String?): Route = SettingsSection.of(section)?.let { SectionRoute(it) } ?: SettingsRoute
+/** 设置 at [section] (a SettingsSection name; blank / unknown = the index). Legacy "Phone" links land on the engine page's permissions tab (v0.3 folded the phone page away). */
+fun settingsRoute(section: String?): Route = when {
+    section.equals("Phone", ignoreCase = true) -> EngineRoute(EngineRoute.TAB_PERMISSIONS)
+    else -> SettingsSection.of(section)?.let { SectionRoute(it) } ?: SettingsRoute
+}
 
 private fun NavController.has(entry: (NavBackStackEntry) -> Boolean) = currentBackStack.value.any(entry)
 
@@ -115,6 +118,7 @@ fun NavController.openSettings(section: String?): Boolean {
     val top = currentBackStackEntry
     val here = when (target) {
         is SectionRoute -> top?.destination?.hasRoute(SectionRoute::class) == true && top.toRoute<SectionRoute>() == target
+        is EngineRoute -> top?.destination?.hasRoute(EngineRoute::class) == true && top.toRoute<EngineRoute>() == target
         else -> top?.destination?.hasRoute(SettingsRoute::class) == true
     }
     if (here) return true

@@ -5,13 +5,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -33,6 +33,7 @@ import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.core.platform.ControlMode
 import io.github.jackwener.dsh.core.platform.adb.LocalAdbState
 import io.github.jackwener.dsh.nav.AgentScreenRoute
+import io.github.jackwener.dsh.nav.EngineRoute
 import io.github.jackwener.dsh.nav.Route
 import io.github.jackwener.dsh.nav.SectionRoute
 import io.github.jackwener.dsh.nav.StorageAccessRoute
@@ -105,9 +106,10 @@ interface CapabilityHubEntryPoint {
 fun capabilityHubOf(context: Context): CapabilityHub =
     EntryPointAccessors.fromApplication(context.applicationContext, CapabilityHubEntryPoint::class.java).capabilityHub()
 
-/** Read-only boundary page; [open] is the plain navigate used by every other page. */
+/** Read-only boundary page body, rendered by [SettingsSectionScreen] as `SettingsSection.Capability` (v0.3);
+ *  [open] is the plain navigate used by every other page. */
 @Composable
-fun CapabilityBoundariesScreen(onBack: () -> Unit, open: (Route) -> Unit, vm: SettingsViewModel = hiltViewModel()) {
+fun CapabilityBoundariesSection(open: (Route) -> Unit, vm: SettingsViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val c = Dsh.colors
     val s by vm.settings.collectAsStateWithLifecycle()
@@ -129,7 +131,6 @@ fun CapabilityBoundariesScreen(onBack: () -> Unit, open: (Route) -> Unit, vm: Se
     val channelReady = channel != ScreenChannel.None && channel != ScreenChannel.Checking
 
     val chevron: @Composable () -> Unit = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) }
-    SettingsPage(stringResource(R.string.capability_title), onBack) {
         SettingsGroupTitle(stringResource(R.string.capability_sec_available))
         SettingsCard {
             SettingsRow(stringResource(R.string.capability_row_control),
@@ -160,7 +161,7 @@ fun CapabilityBoundariesScreen(onBack: () -> Unit, open: (Route) -> Unit, vm: Se
                 trailing = chevron)
             SettingsRow(stringResource(R.string.set_phone),
                 stringResource(R.string.capability_perms_summary, grantedPerms.size, availablePerms.size),
-                onClick = { open(SectionRoute(SettingsSection.Phone.name)) },
+                onClick = { open(EngineRoute(EngineRoute.TAB_PERMISSIONS)) },
                 trailing = chevron)
         }
 
@@ -195,5 +196,4 @@ fun CapabilityBoundariesScreen(onBack: () -> Unit, open: (Route) -> Unit, vm: Se
             SettingsRow(stringResource(R.string.capability_no_all_files), stringResource(R.string.capability_no_all_files_desc))
             SettingsRow(stringResource(R.string.capability_no_permission_data), stringResource(R.string.capability_no_permission_data_desc))
         }
-    }
 }

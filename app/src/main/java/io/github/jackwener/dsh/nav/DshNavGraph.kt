@@ -52,7 +52,8 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
     composable<HomeRoute> { HomeScreen(home(), onSettings = { nav.openSettings(it) },
         onAutomation = { nav.navigate(AutomationRoute) }, onOverview = { nav.navigate(OverviewRoute) },
         onEngine = { nav.navigate(EngineRoute) },
-        onCapability = { open(CapabilityBoundaryRoute) },
+        // v0.3: 能力与边界 IS the settings section — the hero button and the security menu open it like every search link does.
+        onCapability = { nav.openSettings(SettingsSection.Capability.name) },
         onPanel = { open(PanelRoute(it)) }) }
     composable<OnboardingRoute> { e -> OnboardingPage(nav, e, keyStep = false) }
     composable<OnboardingKeyRoute> { e -> OnboardingPage(nav, e, keyStep = true) }
@@ -77,11 +78,7 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
             onPrompt = { prefill -> home().newSession(prefill); nav.toHome() })
     }
     composable<EngineRoute> { e ->
-        io.github.jackwener.dsh.feature.settings.EngineScreen(onBack = { nav.up(e) })
-    }
-    // 能力与边界: reached from home (hero button / security menu) and from 设置 → 能力; one read-only page over either origin.
-    composable<CapabilityBoundaryRoute> { e ->
-        io.github.jackwener.dsh.feature.settings.CapabilityBoundariesScreen(onBack = { nav.up(e) }, open = open)
+        io.github.jackwener.dsh.feature.settings.EngineScreen(onBack = { nav.up(e) }, open = open, tab = e.toRoute<EngineRoute>().tab)
     }
     // Outside the settings graph: reached from the drawer as well as from a plugin's page; a page link pushes another.
     composable<PanelRoute> { e -> PanelScreen(onBack = { nav.up(e) }, onOpenPage = { open(PanelRoute(it)) }) }

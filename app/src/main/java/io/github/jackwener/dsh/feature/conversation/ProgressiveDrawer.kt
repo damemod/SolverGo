@@ -348,7 +348,7 @@ fun DrawerRail(
         }
         Box(borderedTile.pressable(onEngine, circle), contentAlignment = Alignment.Center) {
             DIcon(R.drawable.dsw_gauge_outline, size = 18.dp, tint = c.labelSecondary,
-                contentDescription = stringResource(R.string.engine))
+                contentDescription = stringResource(R.string.engine_and_perms))
         }
         Box(borderedTile.pressable(onPlugins, circle), contentAlignment = Alignment.Center) {
             DIcon(R.drawable.dsw_cordis_plugin_outline, size = 18.dp, tint = c.labelSecondary,

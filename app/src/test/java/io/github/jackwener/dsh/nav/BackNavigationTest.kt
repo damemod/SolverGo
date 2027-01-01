@@ -41,7 +41,7 @@ class BackNavigationTest {
     }
 
     private val routeClasses = listOf(HomeRoute::class, OnboardingRoute::class, OnboardingKeyRoute::class, EnhanceRoute::class, PlatformWebRoute::class,
-        AutomationRoute::class, RuleRoute::class, SettingsRoute::class, SectionRoute::class, ProviderRoute::class, ModeRoute::class, PluginRoute::class,
+        AutomationRoute::class, RuleRoute::class, EngineRoute::class, SettingsRoute::class, SectionRoute::class, ProviderRoute::class, ModeRoute::class, PluginRoute::class,
         MarketEntryRoute::class, IndexesRoute::class, McpRoute::class, AppNotesRoute::class, AppNotesGroupRoute::class, AppPrivacyDetailRoute::class)
 
     private fun routeOf(e: NavBackStackEntry): Any = e.toRoute(routeClasses.first { e.destination.hasRoute(it) })
@@ -126,7 +126,8 @@ class BackNavigationTest {
         assertTrue(back()); assertEquals(home, pages())
         nav.toHome(); nav.openSettings(""); assertEquals(settings, pages())
         nav.toHome(); nav.openSettings("WebSearch"); assertEquals(home + section(SettingsSection.Agent), pages())
-        nav.toHome(); nav.openSettings("phone"); assertEquals(home + section(SettingsSection.Phone), pages())
+        // Legacy "Phone" links (drawer / notifications / error rows) land on the engine page's permissions tab.
+        nav.toHome(); nav.openSettings("phone"); assertEquals(home + EngineRoute(EngineRoute.TAB_PERMISSIONS), pages())
     }
 
     @Test fun settingsLinksFromInsideSettingsReturnToSettings() {
@@ -141,8 +142,8 @@ class BackNavigationTest {
         assertTrue(back()); assertEquals(settings, pages())
         assertTrue(back()); assertEquals(home, pages())
         // A normal index tap still backs to the index (home → settings → section).
-        nav.navigate(SettingsRoute); nav.navigate(section(SettingsSection.Phone))
-        assertEquals(settings + section(SettingsSection.Phone), pages())
+        nav.navigate(SettingsRoute); nav.navigate(section(SettingsSection.About))
+        assertEquals(settings + section(SettingsSection.About), pages())
         assertTrue(back()); assertEquals(settings, pages())
     }
 
@@ -150,10 +151,10 @@ class BackNavigationTest {
         nav.openSettings("Extensions"); nav.navigate(PluginRoute("a")); nav.navigate(PlatformWebRoute)
         // Opened from inside settings: the target is pushed and Back returns to the previous settings page.
         nav.openSettings("Phone")
-        assertEquals(home + section(SettingsSection.Extensions) + PluginRoute("a") + PlatformWebRoute + section(SettingsSection.Phone), pages())
+        assertEquals(home + section(SettingsSection.Extensions) + PluginRoute("a") + PlatformWebRoute + EngineRoute(EngineRoute.TAB_PERMISSIONS), pages())
         // A link from the conversation replaces whatever settings pages are open.
         nav.toHome(); nav.openSettings("Phone")
-        assertEquals(home + section(SettingsSection.Phone), pages())
+        assertEquals(home + EngineRoute(EngineRoute.TAB_PERMISSIONS), pages())
         nav.toHome(); nav.openSettings("About")
         assertEquals(home + section(SettingsSection.About), pages())
         // Already there (e.g. a share while 扩展 is open): the page stays as it is.

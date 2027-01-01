@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import android.content.Intent
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,6 +73,7 @@ import io.github.jackwener.dsh.core.designsystem.Tag
 import io.github.jackwener.dsh.core.designsystem.Tone
 import io.github.jackwener.dsh.core.designsystem.Whale
 import io.github.jackwener.dsh.core.designsystem.pressable
+import io.github.jackwener.dsh.feature.settings.ReliabilityDoctor
 import io.github.jackwener.dsh.core.model.Condition
 import io.github.jackwener.dsh.core.model.RuleAction
 import io.github.jackwener.dsh.core.model.RuleSpec
@@ -179,6 +181,23 @@ fun AutomationScreen(
             }
             val shadow by vm.shadowMode.collectAsStateWithLifecycle()
             val paused by vm.automationPaused.collectAsStateWithLifecycle()
+            // 运行条件 (v0.3): the doctor rows that belong to automations — battery exemption, rule
+            // monitor, geofence backend — live here, not on the engine page's doctor.
+            val runChecks = remember(rules) {
+                ReliabilityDoctor.runConditionChecks(context, zh, rules.filter { it.entity.enabled }.mapNotNull { it.spec })
+            }
+            if (runChecks.isNotEmpty()) {
+                SettingsGroupTitle(stringResource(R.string.run_conditions))
+                SettingsCard {
+                    runChecks.forEachIndexed { i, ch ->
+                        SettingsRow(ch.title, ch.detail, divider = i > 0,
+                            leading = { StateDot(when (ch.ok) { true -> DotKind.Done; false -> DotKind.Error; null -> DotKind.Idle }) },
+                            trailing = { Tag(if (ch.ok == true) stringResource(R.string.control_ready) else if (ch.ok == false) stringResource(R.string.control_not_ready) else "—",
+                                when (ch.ok) { true -> Tone.Success; false -> Tone.Error; null -> Tone.Neutral }) },
+                            onClick = ch.fix?.let { f -> { runCatching { context.startActivity(f.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } })
+                    }
+                }
+            }
             SettingsRow(stringResource(R.string.rule_pause_all), stringResource(R.string.rule_pause_all_desc),
                 divider = false, onClick = { vm.setAutomationPaused(!paused) },
                 trailing = { DSwitch(paused, { vm.setAutomationPaused(it) }) })

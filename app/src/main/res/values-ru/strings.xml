@@ -707,7 +707,6 @@
     <string name="rule_test_run_desc">Записывает только одну пробную строку в историю. Инструменты не запускаются, сессия не создаётся, уведомление не отправляется.</string>
     <string name="set_general">Общие</string>
     <string name="set_model">Модели</string>
-    <string name="set_agent">Возможности</string>
     <string name="set_web">Поиск в интернете</string>
     <string name="set_usage">Расход</string>
     <string name="set_phone">Доступ к телефону</string>
@@ -1031,7 +1030,11 @@
     <string name="shz_onb_done">Готово</string>
     <string name="shz_onb_later">Настроить можно позже: Настройки → Разрешения телефона, DSH напомнит, когда понадобится.</string>
     <string name="version">Текущая версия: %1$s</string>
-    <string name="engine">Движок агента</string>
+    <string name="engine_and_perms">Движок и разрешения</string>
+    <string name="engine_tab_engine">Движок</string>
+    <string name="engine_tab_permissions">Разрешения и доступ</string>
+    <string name="engine_keywords">движок,самопроверка,диагностика,журналы,перезапуск</string>
+    <string name="run_conditions">Условия запуска</string>
     <string name="engine_ready">Работает</string>
     <string name="engine_section_status">Состояние и управление</string>
     <string name="engine_page_desc">Запуск, перезапуск, проверка и параметры запуска в одном месте</string>

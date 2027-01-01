@@ -103,6 +103,7 @@ import io.github.jackwener.dsh.core.provider.ReasoningLevels
 import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.feature.conversation.PresetUi
 import io.github.jackwener.dsh.nav.AppNotesRoute
+import io.github.jackwener.dsh.nav.EngineRoute
 import io.github.jackwener.dsh.nav.ModeRoute
 import io.github.jackwener.dsh.nav.ProviderRoute
 import io.github.jackwener.dsh.nav.Route
@@ -118,14 +119,18 @@ fun isZh(): Boolean = LocalConfiguration.current.locales[0].language == "zh"
 
 enum class SettingsSection(val label: Int, val icon: Int) {
     Account(R.string.acct_nav, R.drawable.dsw_user_outline), General(R.string.set_general, R.drawable.dsw_settings_outline),
-    Model(R.string.set_model, R.drawable.dsw_data_outline), Agent(R.string.set_agent, R.drawable.dsw_apps_add_outline),
+    Model(R.string.set_model, R.drawable.dsw_data_outline),
+    /** 管理能力 (B01 drill-down): the tool groups and the full-capability switch. */
+    Agent(R.string.capability_manage, R.drawable.dsw_apps_add_outline),
     Extensions(R.string.set_extensions, R.drawable.dsw_cordis_plugin_outline),
     /** 远程主机 (#51): computers whose dsh the app drives over SSH. */
     Remote(R.string.set_remote, R.drawable.dsw_workspace_tree_outline),
     Modes(R.string.set_modes, R.drawable.dsw_agent_preset_outline),
     /** 记忆: user-level memory and task macros, distinct from per-app [AppNotesScreen]. */
     Memory(R.string.set_memory, R.drawable.dsw_database_outline),
-    Usage(R.string.set_usage, R.drawable.dsw_gauge_outline), Phone(R.string.set_phone, R.drawable.dsw_perm_workspace_write),
+    Usage(R.string.set_usage, R.drawable.dsw_gauge_outline),
+    /** 能力与边界 (B01): the one capability entry in the index; Agent/Control are its drill-downs, Engine stays a home page. */
+    Capability(R.string.capability_title, R.drawable.dsw_shield_outline),
     /** 手机操控: which channel drives the screen (Auto / Shizuku / ADB / Accessibility). */
     Control(R.string.set_control, R.drawable.dsw_fullscreen_outline),
     Privacy(R.string.set_privacy, R.drawable.dsw_perm_auto_review),
@@ -162,8 +167,17 @@ fun SettingsPage(title: String, onBack: () -> Unit, content: @Composable () -> U
 @Composable
 fun SettingsIndexScreen(onBack: () -> Unit, open: (Route) -> Unit, vm: SettingsViewModel = hiltViewModel()) =
     SettingsPage(stringResource(R.string.settings), onBack) {
-        SettingsIndex(vm.settings.collectAsStateWithLifecycle().value.extUpdateBadge) { open(SectionRoute(it)) }
+        SettingsIndex(vm.settings.collectAsStateWithLifecycle().value.extUpdateBadge, onOpen = open)
     }
+
+/** The index groups, in scan order. v0.3: the device group keeps ONE capability entry — Agent/Control are
+ *  能力与边界 drill-downs and the engine page stays reachable from home, never a first-level settings item. */
+internal fun indexGroups(): List<Pair<Int, List<SettingsSection>>> = listOf(
+    R.string.settings_group_common to listOf(SettingsSection.General, SettingsSection.Model, SettingsSection.Modes, SettingsSection.Memory),
+    R.string.settings_group_device to listOf(SettingsSection.Capability, SettingsSection.Privacy),
+    R.string.settings_group_extensions to listOf(SettingsSection.Extensions, SettingsSection.Remote),
+    R.string.settings_group_account to listOf(SettingsSection.Account, SettingsSection.Usage, SettingsSection.About),
+)
 
 /** One settings section page; its sub-pages are opened with [open]. [onTop]: the current page (sheets show on one page only). */
 @Composable
@@ -183,7 +197,7 @@ fun SettingsSectionScreen(section: SettingsSection, onBack: () -> Unit, open: (R
             SettingsSection.Memory -> MemorySection()
             SettingsSection.Usage -> UsageSection(vm)
             SettingsSection.Control -> ControlSection(vm, open)
-            SettingsSection.Phone -> PhoneSection(vm, open)
+            SettingsSection.Capability -> CapabilityBoundariesSection(open)
             SettingsSection.Privacy -> PrivacySection(open)
             SettingsSection.About -> AboutSection(vm, open)
         }
@@ -211,16 +225,11 @@ fun ModeScreen(route: ModeRoute, onBack: () -> Unit, onReplace: (String) -> Unit
 }
 
 @Composable
-private fun SettingsIndex(extUpdates: Int, onOpen: (SettingsSection) -> Unit) {
+private fun SettingsIndex(extUpdates: Int, onOpen: (Route) -> Unit) {
     val c = Dsh.colors
     var query by remember { mutableStateOf("") }
     // Ordered by how often the entry is used; the groups keep the index scannable without one long card.
-    val groups = listOf(
-        R.string.settings_group_common to listOf(SettingsSection.General, SettingsSection.Model, SettingsSection.Agent, SettingsSection.Modes, SettingsSection.Memory),
-        R.string.settings_group_device to listOf(SettingsSection.Control, SettingsSection.Phone, SettingsSection.Privacy),
-        R.string.settings_group_extensions to listOf(SettingsSection.Extensions, SettingsSection.Remote),
-        R.string.settings_group_account to listOf(SettingsSection.Account, SettingsSection.Usage, SettingsSection.About),
-    )
+    val groups = indexGroups()
     DInput(query, { query = it }, placeholder = stringResource(R.string.settings_search))
     val context = LocalContext.current
     val filtered = SettingsSearch.filterGroups(groups, labelOf = { context.getString(it.label) }, query = query)
@@ -234,9 +243,9 @@ private fun SettingsIndex(extUpdates: Int, onOpen: (SettingsSection) -> Unit) {
         SettingsGroupTitle(stringResource(R.string.settings_search_items))
         SettingsCard {
             entries.forEachIndexed { i, e ->
-                SettingsRow(stringResource(e.title), stringResource(e.section.label), divider = i > 0,
-                    onClick = { onOpen(e.section) },
-                    leading = { DIcon(e.section.icon, size = 18.dp, tint = c.labelSecondary) },
+                SettingsRow(stringResource(e.title), stringResource(e.label ?: e.section.label), divider = i > 0,
+                    onClick = { onOpen(e.target()) },
+                    leading = { DIcon(e.icon ?: e.section.icon, size = 18.dp, tint = c.labelSecondary) },
                     trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
             }
         }
@@ -245,7 +254,7 @@ private fun SettingsIndex(extUpdates: Int, onOpen: (SettingsSection) -> Unit) {
         SettingsGroupTitle(stringResource(title))
         SettingsCard {
             sections.forEachIndexed { i, s ->
-                SettingsRow(stringResource(s.label), divider = i > 0, onClick = { onOpen(s) },
+                SettingsRow(stringResource(s.label), divider = i > 0, onClick = { onOpen(SectionRoute(s)) },
                     leading = { DIcon(s.icon, size = 18.dp, tint = c.labelSecondary) },
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -513,9 +522,6 @@ private fun AgentSection(vm: SettingsViewModel, open: (Route) -> Unit) {
     SettingsGroupTitle(stringResource(R.string.set_capabilities))
     Text(stringResource(R.string.set_capabilities_desc), Modifier.padding(start = 4.dp, bottom = 8.dp), style = DshType.xs13, color = c.labelTertiary)
     SettingsCard {
-        SettingsRow(stringResource(R.string.capability_title), stringResource(R.string.capability_entry_desc), divider = true,
-            onClick = { open(io.github.jackwener.dsh.nav.CapabilityBoundaryRoute) },
-            trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
         ToolGroup.entries.forEachIndexed { i, g ->
             val (title, desc) = groupLabel(g)
             SettingsRow(stringResource(title), stringResource(desc), divider = i > 0, trailing = { DSwitch(g in s.enabledGroups, { vm.setGroup(g, it) }) })
@@ -643,12 +649,10 @@ private fun Stat(label: String, value: String) = Column {
     Text(label, style = DshType.xxs12, color = Dsh.colors.labelTertiary)
 }
 
-/**
- * 手机权限的渐进披露首页：先给总量与待办，只展开需要用户操作的权限；已授予清单、存储访问各自成子页。
- * 所有权限行共用 [PermissionRows]，避免两处重复授权逻辑。
- */
+/** 权限与授权 tab（引擎页，v0.3 迁入）：先给总量与待办，只展开需要用户操作的权限；已授予清单、存储访问各自成子页。
+ *  所有权限行共用 [PermissionRows]，避免两处重复授权逻辑；不改任何审批/授权行为。 */
 @Composable
-private fun PhoneSection(vm: SettingsViewModel, open: (Route) -> Unit) {
+private fun PermissionsTab(vm: SettingsViewModel, open: (Route) -> Unit) {
     val c = Dsh.colors
     val context = LocalContext.current
     val zh = isZh()
@@ -932,9 +936,22 @@ private fun AboutSection(vm: SettingsViewModel, open: (Route) -> Unit) {
     }
 }
 
-/** 智能体引擎：状态与控制、自检与诊断、常驻保活、运行参数和日志，独立成页。 */
+/** The engine page opens the engine tab unless a deep link asked for the permissions tab (v0.3). */
+internal fun engineTabIndex(tab: String?): Int = if (tab == EngineRoute.TAB_PERMISSIONS) 1 else 0
+
+/** 引擎与权限：引擎 tab（状态与控制、自检与诊断、常驻保活、运行参数和日志）+ 权限与授权 tab，独立成页，不进设置索引。 */
 @Composable
-fun EngineScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
+fun EngineScreen(onBack: () -> Unit, open: (Route) -> Unit, tab: String? = null, vm: SettingsViewModel = hiltViewModel()) {
+    var selected by rememberSaveable { mutableStateOf(engineTabIndex(tab)) }
+    SettingsPage(stringResource(R.string.engine_and_perms), onBack) {
+        Segmented(listOf(stringResource(R.string.engine_tab_engine), stringResource(R.string.engine_tab_permissions)),
+            selected, { selected = it }, modifier = Modifier.fillMaxWidth())
+        if (selected == 0) EngineBody(vm) else PermissionsTab(vm, open)
+    }
+}
+
+@Composable
+private fun EngineBody(vm: SettingsViewModel) {
     val c = Dsh.colors
     val engine by vm.engineState.collectAsStateWithLifecycle()
     val s by vm.settings.collectAsStateWithLifecycle()
@@ -944,7 +961,7 @@ fun EngineScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
     var storageUsage by remember { mutableStateOf<StorageUsageReader.Report?>(null) }
     LaunchedEffect(Unit) { storageUsage = withContext(Dispatchers.IO) { StorageUsageReader.measure(vm.context) } }
     LaunchedEffect(Unit) { vm.runDoctor() }
-    SettingsPage(stringResource(R.string.engine), onBack) {
+    // v0.3: the page shell (title + tabs) lives in EngineScreen; this is the 引擎 tab body only.
         SettingsCard {
             SettingsRow(stringResource(R.string.engine_section_status), when (val e = engine) {
                 EngineState.Ready -> stringResource(R.string.engine_ready)
@@ -1014,7 +1031,6 @@ fun EngineScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
             SettingsGroupTitle(stringResource(R.string.engine_last_exit))
             CodeCard(record, label = "exit / tombstone", maxHeight = 320.dp)
         }
-    }
 }
 
 private fun storageLabel(key: String): Int = when (key) {
