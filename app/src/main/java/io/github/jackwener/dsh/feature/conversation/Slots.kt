@@ -40,6 +40,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -260,12 +262,16 @@ fun ApprovalCard(
             val label = if (resource == io.github.jackwener.dsh.core.session.ScopeKey.ANY)
                 stringResource(R.string.grants_scope_any) else resource
             Text(
-                stringResource(R.string.approval_intent_note, a.intentScopes.joinToString(", ") { it.tool }, label),
+                // The TTL is the real IntentGrants TTL carried on the card, never a hardcoded 30.
+                stringResource(R.string.approval_intent_note, a.intentScopes.joinToString(", ") { it.tool }, label, a.intentTtlMinutes),
                 style = DshType.xs13, color = c.labelSecondary,
             )
         }
         a.hint?.let { Text(stringResource(R.string.approval_denial_hint, it), style = DshType.xs13, color = c.labelSecondary) }
         if (a.crossAppRatified) Text(stringResource(R.string.approval_cross_app_hint), style = DshType.xs13, color = c.labelSecondary)
+        // Ratification binds one exact call globally for 30 days (button says the duration); this
+        // one line says the real scope. Only shown when the option is actually offered.
+        if (a.canRatify) Text(stringResource(R.string.approval_ratify_note), style = DshType.xs13, color = c.labelSecondary)
     }) {
         if (plan != null && plan.items.size >= 2 && checked.isNotEmpty()) {
             DButton(stringResource(R.string.plan_run_selected, checked.size),
@@ -295,9 +301,15 @@ fun ApprovalCard(
         if (a.canRatify) DButton(stringResource(R.string.approval_ratify),
             { answered = true; onAnswer(ApprovalOutcome.RatifyAndAllowOnce) },
             variant = BtnVariant.Ghost, size = BtnSize.Sm, enabled = !answered)
-        if (a.untrustedSources.isNotEmpty()) DButton(stringResource(R.string.approval_trust_turn),
-            { answered = true; onTrustTurn(); onAnswer(ApprovalOutcome.Reject) },
-            variant = BtnVariant.Ghost, size = BtnSize.Sm, enabled = !answered)
+        if (a.untrustedSources.isNotEmpty()) {
+            // Short label on the button; TalkBack reads the full truth: this run is re-reviewed,
+            // the decision itself and later risk grading stay unchanged (B02 P-A1-10, D-02).
+            val trustTurnDesc = stringResource(R.string.approval_trust_turn_desc)
+            DButton(stringResource(R.string.approval_trust_turn),
+                { answered = true; onTrustTurn(); onAnswer(ApprovalOutcome.Reject) },
+                variant = BtnVariant.Ghost, size = BtnSize.Sm, enabled = !answered,
+                modifier = Modifier.semantics { contentDescription = trustTurnDesc })
+        }
         if (a.canTrustScreenTarget && a.screenTrustKey != null) DButton(stringResource(R.string.approval_trust_target),
             { answered = true; onTrustScreenTarget(a.screenTrustKey); onAnswer(ApprovalOutcome.AllowOnce) },
             variant = BtnVariant.Ghost, size = BtnSize.Sm, enabled = !answered)

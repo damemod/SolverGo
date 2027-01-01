@@ -269,7 +269,7 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
         if (grantsOpen) GrantsSheet(grants, onRevoke = vm::revokeGrant, onRevokeAll = vm::revokeAllGrants, onDismiss = { grantsOpen = false },
             approvedCalls = approvedCalls, onRevokeApproved = vm::revokeApprovedCall,
             experienceEnabled = vm.settings.value.experienceEnabled, onExperienceEnabled = vm::setExperienceEnabled,
-            screenTrusted = vm.trustedScreenTargets(live.sessionId),
+            screenTrusted = vm.trustedScreenTargets(live.sessionId), screenEpoch = live.untrustedEpoch,
             onRevokeScreenTarget = { vm.revokeScreenTarget(live.sessionId, it) },
             intentGrants = intentGrants, onRevokeIntent = vm::revokeIntentGrant)
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -281,17 +281,25 @@ private fun ConversationPane(vm: HomeViewModel, onMenu: () -> Unit, onSettings: 
             val remote by vm.remote.collectAsStateWithLifecycle()
             remote?.let { RemoteBadge(it, onDisconnect = { vm.disconnectRemote() }, onHostSettings = { onSettings("Remote") }) }
             // High-frequency security entries stay one tap away inside a conversation.
+            // Shield highlight and the grants menu line share one count over all four grant
+            // families (B02 P-A1-06): scopes + intents + remembered calls + current-epoch screens.
+            val screenTargets = vm.trustedScreenTargets(live.sessionId)
+            val grantTotal = remember(grants, intentGrants, approvedCalls, screenTargets, live.untrustedEpoch) {
+                io.github.jackwener.dsh.core.session.GrantsSummary.count(grants.size, intentGrants.size, approvedCalls,
+                    appVersion = io.github.jackwener.dsh.BuildConfig.VERSION_CODE,
+                    screenTrusted = screenTargets, screenEpoch = live.untrustedEpoch).total
+            }
             if (!empty) Box {
                 IconBtn(R.drawable.dsw_shield_outline,
                     { securityOpen = true }, size = 40.dp, iconSize = 18.dp,
                     capsule = true,
-                    tint = if (grants.isNotEmpty() || intentGrants.isNotEmpty() || conv.audit.isNotEmpty()) c.business else c.labelSecondary,
+                    tint = if (grantTotal > 0 || conv.audit.isNotEmpty()) c.business else c.labelSecondary,
                     contentDescription = stringResource(R.string.security_menu_title))
                 DMenu(securityOpen, { securityOpen = false }) {
                     if (conv.audit.isNotEmpty()) MenuItem(stringResource(R.string.audit_cmd), { securityOpen = false; auditOpen = true },
                         R.drawable.dsw_checklist_outline, stringResource(R.string.audit_cmd_desc, conv.audit.size))
                     MenuItem(stringResource(R.string.grants_cmd), { securityOpen = false; grantsOpen = true },
-                        R.drawable.dsw_perm_auto_review, stringResource(R.string.grants_cmd_desc, grants.size + intentGrants.size))
+                        R.drawable.dsw_perm_auto_review, stringResource(R.string.grants_cmd_desc, grantTotal))
                     MenuDivider()
                     MenuItem(stringResource(R.string.capability_title), { securityOpen = false; onCapability() },
                         R.drawable.dsw_shield_outline, stringResource(R.string.capability_menu_desc))

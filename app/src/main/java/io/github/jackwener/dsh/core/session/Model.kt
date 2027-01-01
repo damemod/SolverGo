@@ -29,6 +29,8 @@ data class PendingApproval(
      * plus sibling tools writing into the same folder. Empty when the option is not offered.
      */
     val intentScopes: List<ScopeKey> = emptyList(),
+    /** Real TTL in minutes of a task-scoped grant ([IntentGrants.TTL_MS]); display only, never hardcoded. */
+    val intentTtlMinutes: Int = (IntentGrants.TTL_MS / 60_000L).toInt(),
     /** Q-27: external/tool content was read earlier in this turn; the arguments may be influenced by it. */
     val untrusted: Boolean = false,
     /** Outward egress (sent/shared outside the app): explained in plain language on the card. */

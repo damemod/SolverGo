@@ -753,7 +753,7 @@ fun Composer(
         }
     }
     if (confirmFull) RiskConfirmDialog(
-        stringResource(R.string.full_confirm_title), stringResource(R.string.full_confirm_body), stringResource(R.string.full_confirm_check),
+        stringResource(R.string.full_confirm_title), stringResource(R.string.full_confirm_body_session), stringResource(R.string.full_confirm_check),
         stringResource(R.string.full_confirm_ok), stringResource(R.string.cancel),
         onConfirm = { confirmFull = false; onPreset(PermissionPreset.Full) }, onDismiss = { confirmFull = false },
     )

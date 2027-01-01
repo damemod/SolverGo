@@ -98,6 +98,14 @@ object ApprovedCalls {
     fun prune(list: List<ApprovedCall>, now: Long = System.currentTimeMillis()): List<ApprovedCall> =
         list.filter { now >= it.lastAt && now - it.lastAt <= TTL_MS }
 
+    /**
+     * Display-only filter for the grants sheet (B02 P-A1-06/08): the rules [matches] could still
+     * honor right now — TTL-fresh and ratified by this app version. Never changes matching: the
+     * gate keeps using [matches] over the full stored list.
+     */
+    fun displayable(list: List<ApprovedCall>, now: Long = System.currentTimeMillis(), appVersion: Int? = null): List<ApprovedCall> =
+        prune(list, now).filter { appVersion == null || it.appVersion == appVersion }
+
     /** Newest first, capped, de-duplicated by exact (tool, digests, foreground). */
     fun add(list: List<ApprovedCall>, call: ApprovedCall, now: Long = System.currentTimeMillis()): List<ApprovedCall> =
         (listOf(call.copy(suspended = false,

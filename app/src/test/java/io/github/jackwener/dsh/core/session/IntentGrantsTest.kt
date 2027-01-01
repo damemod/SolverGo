@@ -85,4 +85,15 @@ class IntentGrantsTest {
         assertNull(grants.allows("a", ScopeKey("file_write", "/storage/emulated/0/Project/**")))
         assertNotNull(grants.allows("b", ScopeKey("file_write", "/storage/emulated/0/Other/**")))
     }
+
+    /** B02 P-A1-05: the card's task-grant TTL is displayed from the real constant, never hardcoded. */
+    @Test fun `pending approval shows the real task-grant TTL in minutes`() {
+        val minutes = (IntentGrants.TTL_MS / 60_000L).toInt()
+        assertEquals(minutes, PendingApproval(
+            requestKey = "k", sessionId = "s", toolName = "file_read", callId = null,
+            reason = null, arguments = null, risk = io.github.jackwener.dsh.core.model.Risk.read,
+            canAlwaysAllow = false,
+        ).intentTtlMinutes)
+        assertEquals(30, minutes)
+    }
 }

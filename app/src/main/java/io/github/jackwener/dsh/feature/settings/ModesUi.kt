@@ -219,7 +219,7 @@ private fun ModeEditor(
     }
 
     if (confirmFull) RiskConfirmDialog(
-        stringResource(R.string.full_confirm_title), stringResource(R.string.full_confirm_body), stringResource(R.string.full_confirm_check),
+        stringResource(R.string.full_confirm_title), stringResource(R.string.full_confirm_body_mode), stringResource(R.string.full_confirm_check),
         stringResource(R.string.full_confirm_ok), stringResource(R.string.cancel),
         onConfirm = { confirmFull = false; preset = PermissionPreset.Full.id }, onDismiss = { confirmFull = false },
     )

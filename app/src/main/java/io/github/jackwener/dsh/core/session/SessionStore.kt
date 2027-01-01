@@ -246,11 +246,24 @@ class SessionStore @Inject constructor(
         return null
     }
 
-    /** revoke every grant of this session. */
+    /**
+     * Revoke everything the grants sheet (授权与记忆) shows (B02 P-A1-06): this session's scope and
+     * task-scoped grants, ALL remembered exact calls (they are global) and this session's screen
+     * trust. Never touches `experienceEnabled`. The persisted exact calls are cleared
+     * asynchronously; until that write lands the sheet keeps showing them — no fake success.
+     */
     fun revokeAllGrants(sessionId: String) {
-        if (sessionGrants.revokeSession(sessionId) + intentGrants.revokeSession(sessionId) > 0) {
+        val removed = sessionGrants.revokeSession(sessionId) + intentGrants.revokeSession(sessionId)
+        if (sessionId.isNotEmpty()) scope.launch {
+            runCatching {
+                if ((flowOf(rootOf(sessionId)).value.screenTrusted).isNotEmpty())
+                    mutate(rootOf(sessionId)) { it.copy(screenTrusted = emptyMap()) }
+            }.onFailure { android.util.Log.w(TAG, "revokeAllGrants: screen trust clear failed for $sessionId", it) }
+            runCatching { settings.setApprovedCalls(emptyList()) }
+                .onFailure { android.util.Log.w(TAG, "revokeAllGrants: clearing remembered calls failed", it) }
             _grantsRevision.update { it + 1 }
         }
+        if (removed > 0) _grantsRevision.update { it + 1 }
     }
 
     /**

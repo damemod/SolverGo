@@ -69,4 +69,33 @@ class ApprovedCallsTest {
         val kept = ApprovedCalls.prune(listOf(stale, fresh), now = now)
         assertEquals(listOf(fresh), kept)
     }
+
+    /** B02 P-A1-09: display-only filter for the grants sheet; matching semantics stay untouched. */
+    @Test fun `displayable filters expired and version-mismatched rules for display only`() {
+        val now = 1_000_000L
+        val fresh = ApprovedCalls.of(ctx(), "app.a", appVersion = 7)!!.copy(lastAt = now - 10)
+        val expired = fresh.copy(argsDigest = "expired", lastAt = now - ApprovedCalls.TTL_MS - 1)
+        val oldVersion = fresh.copy(argsDigest = "oldver", appVersion = 6)
+        val shown = ApprovedCalls.displayable(listOf(fresh, expired, oldVersion), now = now, appVersion = 7)
+        assertEquals(listOf(fresh), shown)
+        // Filtering is display-only: matching still honors/expiry-checks the full list itself.
+        assertTrue(ApprovedCalls.matches(listOf(fresh, expired, oldVersion), ctx(), "app.a", now = now, appVersion = 7))
+        assertFalse(ApprovedCalls.matches(listOf(fresh, expired, oldVersion), ctx(), "app.a", now = now, appVersion = 6))
+    }
+
+    /** Same exact call ratified in two foreground apps must coexist as two revocable rows. */
+    @Test fun `same call in different foreground apps coexists and is revocable separately`() {
+        val base = ApprovedCalls.of(ctx(), "app.a")!!
+        val other = base.copy(foreground = "app.b", argsDigest = "d") // same tool/digests, other app
+        val list = ApprovedCalls.add(ApprovedCalls.add(emptyList(), base), other)
+        assertEquals(2, list.size)
+        assertEquals(setOf("app.a", "app.b"), list.map { it.foreground }.toSet())
+        // Distinct display keys (the sheet's LazyColumn key includes foreground).
+        val keys = list.map { it.tool + "\u0000" + it.argsDigest + "\u0000" + it.intentDigest + "\u0000" + (it.foreground ?: "") }
+        assertEquals(2, keys.toSet().size)
+        // Revoking one app keeps the other's rule.
+        val afterRevoke = list.filterNot { it.foreground == "app.a" }
+        assertTrue(ApprovedCalls.matches(afterRevoke, ctx(), "app.b"))
+        assertFalse(ApprovedCalls.matches(afterRevoke, ctx(), "app.a"))
+    }
 }
