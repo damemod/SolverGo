@@ -18,9 +18,10 @@
     <string name="ball_mini_ready">Подготовка живого вида · откройте панель</string>
     <string name="ball_mini_ended">Задача завершена · откройте процесс</string>
     <string name="ball_mini_stop">Остановить</string>
-    <string name="ball_mini_stop_confirm">Нажмите ещё раз для подтверждения</string>
-    <string name="ball_mini_input_hint">Нажмите, чтобы добавить или изменить запрос…</string>
-    <string name="ball_mini_zoom_back">Нажмите, чтобы вернуться в окно</string>
+    <string name="ball_mini_paused">Трансляция на паузе · коснитесь, чтобы открыть панель</string>
+    <string name="ball_mini_state_working">Работает</string>
+    <string name="ball_mini_state_needs_you">Нужно вам</string>
+    <string name="ball_mini_state_ended">Завершено</string>
     <string name="ball_mini_expand">Увеличить фоновый экран</string>
     <string name="ball_mini_collapse">Уменьшить фоновый экран</string>
     <string name="ball_mini_close">Закрыть окно фонового экрана</string>

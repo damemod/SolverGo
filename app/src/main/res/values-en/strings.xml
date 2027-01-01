@@ -18,9 +18,10 @@
     <string name="ball_mini_ready">Preparing live view · tap to open the panel</string>
     <string name="ball_mini_ended">Task finished · tap to see the process</string>
     <string name="ball_mini_stop">Stop</string>
-    <string name="ball_mini_stop_confirm">Tap again to confirm</string>
-    <string name="ball_mini_input_hint">Tap to add or change a request…</string>
-    <string name="ball_mini_zoom_back">Tap to return to the small window</string>
+    <string name="ball_mini_paused">Feed paused · tap to open the panel</string>
+    <string name="ball_mini_state_working">Working</string>
+    <string name="ball_mini_state_needs_you">Needs you</string>
+    <string name="ball_mini_state_ended">Done</string>
     <string name="ball_mini_expand">Expand agent screen</string>
     <string name="ball_mini_collapse">Collapse agent screen</string>
     <string name="ball_mini_close">Close agent screen window</string>

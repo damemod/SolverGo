@@ -40,14 +40,15 @@ class MiniWindowContractTest {
     }
 
     @Test fun `docs describe the fitted preview instead of the legacy sizes`() {
-        val docs = listOf(java.io.File("docs/EXPERIENCE.md"), java.io.File("docs/AGENT-SCREEN-V2.md"))
+        // Unit tests run with the app module as the working directory; the docs live at the repo root.
+        val docs = listOf(java.io.File("../docs/EXPERIENCE.md"), java.io.File("../docs/AGENT-SCREEN-V2.md"))
         for (doc in docs) {
             val text = doc.readText()
             for (gone in listOf("96×176", "280×480", "双击贴回", "双击抓手贴回")) {
                 assertFalse("${doc.name} still says $gone", text.contains(gone))
             }
         }
-        assertTrue(java.io.File("docs/EXPERIENCE.md").readText().contains("吸附最近角落"))
+        assertTrue(java.io.File("../docs/EXPERIENCE.md").readText().contains("吸附最近角落"))
     }
 
     @Test fun `all three locales carry the paused and state words without the removed ones`() {

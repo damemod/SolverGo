@@ -2,6 +2,8 @@ package io.github.jackwener.dsh.service
 
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Context
@@ -28,6 +30,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
@@ -71,6 +74,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import javax.inject.Inject
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Edge-docked floating button that opens the quick panel from any app. Hidden while our own UI is in front.
@@ -114,10 +118,12 @@ class FloatingBallService : Service() {
     private var miniSession: String? = null
     private var miniStatus: CapsuleStatus? = null
     private var miniApp: String? = null
-    private var miniTitle = ""
     private var miniLive: SessionLive? = null
-    private var miniStepJob: Job? = null
-    private var miniLastStepAt = 0L
+    /** Last time the background feed delivered a frame (even an unchanged one): a stale feed shows 画面暂停. */
+    private var miniLastFrameAt = 0L
+    /** Current preview aspect (w/h, 0 before the first frame); drives the fitted window geometry. */
+    private var miniAspect = 0f
+    private var miniReleaseAnim: ValueAnimator? = null
     /** Single-tap fan menu; never shown while the ball is being dragged or our own UI is in front. */
     private var menu: BallMenu? = null
     private var menuOpen = false
@@ -302,22 +308,16 @@ class FloatingBallService : Service() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    /** One overlay window showing the background screen's live frame, with a grip header for size and close. */
+    /** One overlay window showing the background screen's live frame, with a two-cell bar for size and close. */
     private fun addMini() {
         val m = MiniWindowView(this).apply {
             visibility = View.GONE
             onOpenPanel = { open() }
             onToggleSize = { toggleMini() }
             onClose = { miniClosed = true; render() }
-            onRedock = { miniDetached = false; placeMini() }
-            onHold = { miniSession?.let { id -> scope.launch { store.hold(id) } } }
-            onResume = { miniSession?.let { id -> scope.launch { store.resume(id) } } }
-            onStop = { miniSession?.let { id -> scope.launch { store.stop(id) } } }
-            onNeedAction = { open() }
-            onInput = { scope.launch { miniSession?.let { id -> store.hold(id) }; open() } }
             // A dragged window snaps back beside the ball on release, so it keeps following it.
             onDragStart = { miniDetached = true }
-            onDragEnd = { miniDetached = false; placeMini() }
+            onDragEnd = { vx, vy -> releaseMini(vx, vy) }
             onDrag = { x, y ->
                 val bounds = safeBounds(wm)
                 (layoutParams as? WindowManager.LayoutParams)?.let { mlp ->
@@ -332,7 +332,7 @@ class FloatingBallService : Service() {
                 (lp?.x ?: 0) to (lp?.y ?: 0)
             }
         }
-        val sizes = MiniWindowGeometry.sizes(resources.displayMetrics.density, safeBounds(wm), ::dp)
+        val sizes = MiniWindowGeometry.sizes(resources.displayMetrics.density, safeBounds(wm), m.frameAspect())
         val lp = WindowManager.LayoutParams(sizes.compactW, sizes.compactH, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -340,9 +340,47 @@ class FloatingBallService : Service() {
         }
         if (runCatching { wm.addView(m, lp) }.isFailure) return
         mini = m
-        m.setWindowWidth(lp.width)
         renderMiniStatus()
         placeMini()
+    }
+
+    /**
+     * Drag release (v0.3 §2.3): a drop near the ball re-docks it; otherwise the release point is
+     * projected by its velocity and the window glides to the nearest corner whose full box fits.
+     * Reduce-motion jumps straight to the same target.
+     */
+    private fun releaseMini(vx: Float, vy: Float) {
+        val m = mini ?: return
+        val mlp = m.layoutParams as? WindowManager.LayoutParams ?: return
+        val bounds = safeBounds(wm)
+        val ball = view?.layoutParams as? WindowManager.LayoutParams
+        val reduceMotion = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        val target = MiniWindowGeometry.release(mlp.x, mlp.y, mlp.width, mlp.height, bounds,
+            ball?.x ?: 0, ball?.y ?: 0, ball?.width ?: 0, ball?.height ?: 0, dp(6), vx, vy, reduceMotion)
+        if (target.docked) miniDetached = false
+        miniFraction = MiniWindowGeometry.fraction(target.y, mlp.height, bounds)
+        miniReleaseAnim?.cancel()
+        if (!target.animate) {
+            mlp.x = target.x; mlp.y = target.y
+            runCatching { wm.updateViewLayout(m, mlp) }
+        } else {
+            val fromX = mlp.x; val fromY = mlp.y
+            miniReleaseAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 280L
+                interpolator = DecelerateInterpolator(2f)
+                addUpdateListener {
+                    val t = it.animatedValue as Float
+                    mlp.x = (fromX + (target.x - fromX) * t).roundToInt()
+                    mlp.y = (fromY + (target.y - fromY) * t).roundToInt()
+                    runCatching { wm.updateViewLayout(m, mlp) }
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) { if (miniReleaseAnim === animation) miniReleaseAnim = null }
+                })
+                start()
+            }
+        }
+        render()
     }
 
     private fun placeMini() {
@@ -365,7 +403,7 @@ class FloatingBallService : Service() {
         val m = mini ?: return
         val mlp = m.layoutParams as? WindowManager.LayoutParams ?: return
         val bounds = safeBounds(wm)
-        val sizes = MiniWindowGeometry.sizes(resources.displayMetrics.density, bounds, ::dp)
+        val sizes = MiniWindowGeometry.sizes(resources.displayMetrics.density, bounds, m.frameAspect())
         miniExpanded = !miniExpanded
         m.setExpanded(miniExpanded)
         val centerX = mlp.x + mlp.width / 2
@@ -379,7 +417,6 @@ class FloatingBallService : Service() {
             miniFraction = MiniWindowGeometry.fraction(y, mlp.height, bounds)
             runCatching { wm.updateViewLayout(m, mlp) }
         } else placeMini()
-        m.setWindowWidth(mlp.width)
         activeDisplayId?.let { followMini(it) }
     }
 
@@ -392,6 +429,7 @@ class FloatingBallService : Service() {
         miniJob?.cancel(); miniJob = null
         miniClosed = false
         miniStill = 0
+        miniLastFrameAt = 0L
         if (displayId != null && mini == null) addMini()
         if (displayId != null) {
             miniJob = scope.launch {
@@ -399,6 +437,8 @@ class FloatingBallService : Service() {
                     if (mini?.visibility != View.VISIBLE || !miniOn) { delay(500); continue }
                     val jpeg = agentScreen.frame(displayId, miniFrameWidth)
                     if (jpeg != null) {
+                        // A delivered frame means the feed is alive, even when the screen itself is static.
+                        miniLastFrameAt = SystemClock.elapsedRealtime()
                         val stamp = jpeg.contentHashCode()
                         if (stamp != miniStamp) {
                             miniStamp = stamp
@@ -407,9 +447,17 @@ class FloatingBallService : Service() {
                             val bmp = withContext(Dispatchers.Default) {
                                 android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
                             }
-                            if (bmp != null) mini?.setFrame(bmp) else mini?.setFrame(null as ByteArray?)
+                            if (bmp != null) {
+                                mini?.setFrame(bmp)
+                                // Rotation of the background display: re-fit the window around its centre.
+                                val m = mini
+                                if (m != null && abs(m.frameAspect() - miniAspect) > 0.02f) {
+                                    miniAspect = m.frameAspect()
+                                    applyMiniSize()
+                                }
+                            }
                         }
-                    } else mini?.setFrame(null as ByteArray?)
+                    }
                     if (mini?.visibility == View.VISIBLE && miniOn && miniStamp != 0) {
                         miniStill++
                         if (miniStill >= 4) { delay(1500); continue }
@@ -417,7 +465,7 @@ class FloatingBallService : Service() {
                     delay(500)
                 }
             }
-        } else mini?.setFrame(null as ByteArray?)
+        } else mini?.setFrame(null)
         render()
     }
 
@@ -475,12 +523,11 @@ class FloatingBallService : Service() {
         val m = mini ?: return
         val mlp = m.layoutParams as? WindowManager.LayoutParams ?: return
         val bounds = safeBounds(wm)
-        val sizes = MiniWindowGeometry.sizes(resources.displayMetrics.density, bounds, ::dp)
+        val sizes = MiniWindowGeometry.sizes(resources.displayMetrics.density, bounds, m.frameAspect())
         val centerX = mlp.x + mlp.width / 2
         val centerY = mlp.y + mlp.height / 2
         mlp.width = if (miniExpanded) sizes.expandedW else sizes.compactW
         mlp.height = if (miniExpanded) sizes.expandedH else sizes.compactH
-        m.setWindowWidth(mlp.width)
         m.refreshMetrics()
         if (miniDetached) {
             val (x, y) = MiniWindowGeometry.clamp(centerX - mlp.width / 2, MiniWindowGeometry.yOf(miniFraction, mlp.height, bounds),
@@ -617,7 +664,6 @@ class FloatingBallService : Service() {
         miniApp = app
         val live = sessionId?.let { store.state(it).value }
         miniLive = live
-        miniTitle = live?.let(MiniStatusProjection::title).orEmpty()
         renderMiniStatus()
     }
 
@@ -630,8 +676,9 @@ class FloatingBallService : Service() {
             val live = store.state(id).value
             mini?.let { m ->
                 val started = live.runStartedAt?.takeIf { live.running && !live.held }
-                m.setStatus(miniTitle, capsuleText(miniStatus ?: return@let, miniApp).substringBefore('\n'),
-                    MiniStatusProjection.elapsed(started))
+                // >3 s without a delivered frame is shown explicitly as paused, never as a fake live feed.
+                m.setPaused(miniLastFrameAt > 0 && SystemClock.elapsedRealtime() - miniLastFrameAt > 3000L)
+                m.setStatus(statusWord(miniStatus ?: return@let), MiniStatusProjection.elapsed(started))
             }
             val c = capsule
             if (c != null && miniStatus is CapsuleStatus.Working) {
@@ -652,10 +699,7 @@ class FloatingBallService : Service() {
         val live = miniLive
         if (live == null || st == null) {
             m.setMode(MiniWindowView.Mode.Idle)
-            m.setStatus("", "", null)
-            miniStepJob?.cancel()
-            miniLastStepAt = 0L
-            m.setSteps(emptyList())
+            m.setStatus(null, null)
             return
         }
         m.setMode(when (st) {
@@ -665,23 +709,15 @@ class FloatingBallService : Service() {
         })
         val started = live.runStartedAt?.takeIf { live.running && !live.held }
         val elapsed = MiniStatusProjection.elapsed(started)
-        m.setStatus(miniTitle, capsuleText(st, miniApp).substringBefore('\n'), elapsed)
-        m.setControls(live.running, live.held)
-        val wait = 250L - (SystemClock.elapsedRealtime() - miniLastStepAt)
-        miniStepJob?.cancel()
-        // Project only when the throttle opens: a long session's full event fold is not cheap.
-        if (wait <= 0L) {
-            miniLastStepAt = SystemClock.elapsedRealtime()
-            val nextSteps = MiniStatusProjection.steps(this, live)
-            m.setSteps(nextSteps)
-        } else {
-            miniStepJob = scope.launch {
-                delay(wait)
-                miniLastStepAt = SystemClock.elapsedRealtime()
-                mini?.setSteps(MiniStatusProjection.steps(this@FloatingBallService, live))
-            }
-        }
+        m.setStatus(statusWord(st), elapsed)
     }
+
+    /** The compact window's three-word state; the long wording stays on the capsule. */
+    private fun statusWord(st: CapsuleStatus) = getString(when (st) {
+        is CapsuleStatus.NeedsYou -> R.string.ball_mini_state_needs_you
+        is CapsuleStatus.Working -> R.string.ball_mini_state_working
+        is CapsuleStatus.Ended -> R.string.ball_mini_state_ended
+    })
 
     private fun backgroundApp(sessionId: String): String? =
         agentScreen.current(sessionId)?.let { d -> runCatching { DshAccessibilityService.instance?.packageOn(d) }.getOrNull() }?.let(agentScreen::label)

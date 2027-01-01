@@ -115,7 +115,8 @@ class MiniWindowGeometryTest {
         assertEquals(y, MiniWindowGeometry.yOf(MiniWindowGeometry.fraction(y, s.compactH, 2400), s.compactH, 2400))
         assertTrue(MiniWindowGeometry.yOf(MiniWindowGeometry.fraction(y, s.compactH, 2400), s.compactH, 1000) in 0..(1000 - s.compactH))
         assertEquals(0f, MiniWindowGeometry.fraction(-50, s.compactH, 500))
-        assertEquals(1f, MiniWindowGeometry.fraction(500, s.compactH, 500))
+        // travel == 0 (the window is taller than the screen): fraction is defined as 0 and round-trips.
+        assertEquals(0f, MiniWindowGeometry.fraction(500, s.compactH, 500))
     }
 
     // ---- Drag release: dock back beside the ball, or project + snap to the nearest fitting corner. ----

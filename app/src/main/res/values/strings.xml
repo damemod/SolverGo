@@ -18,9 +18,10 @@
     <string name="ball_mini_ready">实时画面准备中 · 点开查看过程</string>
     <string name="ball_mini_ended">任务已结束 · 点开查看过程</string>
     <string name="ball_mini_stop">停止</string>
-    <string name="ball_mini_stop_confirm">再点一次确认停止</string>
-    <string name="ball_mini_input_hint">点此补充或改要求…</string>
-    <string name="ball_mini_zoom_back">点一下回到小窗</string>
+    <string name="ball_mini_paused">画面暂停 · 点按打开面板</string>
+    <string name="ball_mini_state_working">工作中</string>
+    <string name="ball_mini_state_needs_you">需要你</string>
+    <string name="ball_mini_state_ended">已结束</string>
     <string name="ball_mini_expand">放大后台屏</string>
     <string name="ball_mini_collapse">缩小后台屏</string>
     <string name="ball_mini_close">关闭后台屏小窗</string>
