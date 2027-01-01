@@ -19,6 +19,11 @@ class DrawerPersistenceTest {
         assertTrue(home.contains("var drawerStop by rememberSaveable"))
         assertTrue(home.contains("vm.setDrawerStop(next.ordinal)"))
         assertFalse("rail taps must not close the drawer", home.contains("closeDrawer()"))
+        // P-UX-12 §2.2: Back closes the drawer in one step THROUGH the persisted entry — the old
+        // handler wrote the local state only (never persisted) and interposed a Full→Rail hop.
+        assertTrue("Back must go through the unified persisted entry",
+            home.contains("changeStop(DrawerMetrics.backTarget(drawerStop))"))
+        assertFalse("Back must not only write local state", home.contains("drawerStop = if (drawerStop == DrawerStop.Full)"))
     }
 
     @Test fun `animation never recomposes on width frames`() {

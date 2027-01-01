@@ -5,10 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -63,6 +65,24 @@ import kotlinx.coroutines.delay
 
 private enum class ArchiveFilter { Hide, All, Only }
 
+/** Fixed (non-list) drawer chrome: brand 56 + new-session 40 + sessions header 40 + footer 44 + paddings 22. */
+internal const val DRAWER_FIXED_DP = 202f
+/** One secondary entry row (and the collapsed 更多 row) is 40 dp tall. */
+internal const val DRAWER_ENTRY_DP = 40f
+/** Minimum scrollable height the session list keeps even in collapsed / short drawers (P-UX-02). */
+internal const val MIN_SESSION_LIST_DP = 96f
+/** Secondary entries rendered outside the panels section (plugins/overview/engine/automation/perms/privacy/settings). */
+internal const val DRAWER_SECONDARY_ENTRIES = 7
+
+/**
+ * Whether the drawer is too short to show every secondary entry AND still leave the session list
+ * its [MIN_SESSION_LIST_DP] minimum (P-UX-02: landscape phones, split-screen slivers). The caller
+ * then collapses the entries into a single 更多 row. Pure so the threshold is test-locked — decided
+ * from the real available height, never from a device name.
+ */
+internal fun drawerCompact(availableHeightDp: Float, secondaryEntries: Int, panelEntries: Int): Boolean =
+    DRAWER_FIXED_DP + (secondaryEntries + panelEntries) * DRAWER_ENTRY_DP + MIN_SESSION_LIST_DP > availableHeightDp
+
 /** dsh left sidebar as a phone drawer: brand, 新会话, 自动化任务, flat session list (last updated), account footer. */
 @Composable
 fun SessionDrawer(
@@ -110,7 +130,12 @@ fun SessionDrawer(
         query.isBlank() || it.title.contains(query, ignoreCase = true) || (searchHits != null && it.id in searchHits)
     }
 
-    Column(Modifier.fillMaxHeight().background(c.sidebar).statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
+    BoxWithConstraints(Modifier.fillMaxHeight().background(c.sidebar).statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        // Short heights collapse the secondary entries into one 更多 row so the session list keeps
+        // its scrollable minimum (P-UX-02); tall windows keep every entry expanded as before.
+        val compact = drawerCompact(maxHeight.value, DRAWER_SECONDARY_ENTRIES, panels.size)
+        var moreOpen by remember { mutableStateOf(false) }
+        Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Wordmark(Modifier.weight(1f))
             IconBtn(R.drawable.dsw_panel_left_outline, onClose, contentDescription = stringResource(R.string.collapse_sidebar))
@@ -122,18 +147,23 @@ fun SessionDrawer(
             Text(stringResource(R.string.new_session), style = DshType.s14, color = c.labelPrimary)
             Box(Modifier.weight(1f)) { workspace() }
         }
-        PanelEntry(R.drawable.dsw_cordis_plugin_outline, stringResource(R.string.drawer_plugins)) { onSettings("Extensions") }
-        PanelEntry(R.drawable.dsw_folder_open_outline, stringResource(R.string.overview_title), onOverview)
-        PanelEntry(R.drawable.dsw_gauge_outline, stringResource(R.string.engine_and_perms), onEngine)
-        PanelEntry(R.drawable.dsw_clock_outline, stringResource(R.string.automation), onAutomation)
-        PanelEntry(R.drawable.dsw_perm_workspace_write, stringResource(R.string.drawer_permissions)) { onSettings("Phone") }
-        // Global privacy settings belong in the drawer; per-session approval records, grants and the
-        // trajectory stay one tap away inside the conversation (top-bar security menu / view toggle).
-        PanelEntry(R.drawable.dsw_perm_auto_review, stringResource(R.string.set_privacy)) { onSettings("Privacy") }
-        PanelEntry(R.drawable.dsw_settings_outline, stringResource(R.string.settings)) { onSettings(null) }
-        if (panels.isNotEmpty()) {
-            Text(stringResource(R.string.drawer_panels), Modifier.padding(start = 8.dp, top = 10.dp, bottom = 2.dp), style = DshType.xs13m, color = c.labelTertiary)
-            panels.forEach { p -> PanelEntry(PanelIcons.of(p.icon), p.displayTitle) { onPanel(p.id) } }
+        if (compact) {
+            PanelEntry(R.drawable.dsw_ellipsis_outline, stringResource(R.string.drawer_more)) { moreOpen = !moreOpen }
+        }
+        if (!compact || moreOpen) {
+            PanelEntry(R.drawable.dsw_cordis_plugin_outline, stringResource(R.string.drawer_plugins)) { onSettings("Extensions") }
+            PanelEntry(R.drawable.dsw_folder_open_outline, stringResource(R.string.overview_title), onOverview)
+            PanelEntry(R.drawable.dsw_gauge_outline, stringResource(R.string.engine_and_perms), onEngine)
+            PanelEntry(R.drawable.dsw_clock_outline, stringResource(R.string.automation), onAutomation)
+            PanelEntry(R.drawable.dsw_perm_workspace_write, stringResource(R.string.drawer_permissions)) { onSettings("Phone") }
+            // Global privacy settings belong in the drawer; per-session approval records, grants and the
+            // trajectory stay one tap away inside the conversation (top-bar security menu / view toggle).
+            PanelEntry(R.drawable.dsw_perm_auto_review, stringResource(R.string.set_privacy)) { onSettings("Privacy") }
+            PanelEntry(R.drawable.dsw_settings_outline, stringResource(R.string.settings)) { onSettings(null) }
+            if (panels.isNotEmpty()) {
+                Text(stringResource(R.string.drawer_panels), Modifier.padding(start = 8.dp, top = 10.dp, bottom = 2.dp), style = DshType.xs13m, color = c.labelTertiary)
+                panels.forEach { p -> PanelEntry(PanelIcons.of(p.icon), p.displayTitle) { onPanel(p.id) } }
+            }
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.sessions), Modifier.weight(1f), style = DshType.xs13m, color = c.labelTertiary)
@@ -160,7 +190,7 @@ fun SessionDrawer(
         LaunchedEffect(archived) { if (archived != null) { delay(5000); archived = null } }
         val archive: (String, Boolean) -> Unit = { id, on -> onArchive(id, on); archived = if (on) id else null }
         val branched = remember(shown) { branchOrder(shown) }
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(Modifier.weight(1f).heightIn(min = MIN_SESSION_LIST_DP.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (shown.isEmpty()) item { EmptyNote(stringResource(if (query.isBlank()) R.string.no_sessions else R.string.no_matching_sessions)) }
             items(branched, key = { (s, _) -> s.id }) { (s, depth) ->
                 val hits = searchHits?.get(s.id)
@@ -185,6 +215,7 @@ fun SessionDrawer(
         val account = io.github.jackwener.dsh.feature.account.LocalAccount.current
         if (account != null) Box(Modifier.padding(top = 4.dp)) { io.github.jackwener.dsh.feature.account.DrawerAccountRow(account) { onSettings(null) } }
         else PanelEntry(R.drawable.dsw_settings_outline, stringResource(R.string.settings)) { onSettings(null) }
+        }
     }
 }
 

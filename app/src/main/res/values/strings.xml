@@ -1140,6 +1140,7 @@
     <string name="undo">撤销</string>
     <string name="drawer_permissions">权限与无障碍</string>
     <string name="drawer_plugins">插件</string>
+    <string name="drawer_more">更多</string>
     <string name="overlay_needed">需要“显示在其他应用上层”权限才能显示悬浮球</string>
     <string name="open_system_settings">在系统设置中开启</string>
     <string name="perm_denied_forever">已被拒绝且不再询问，请在系统设置中开启。</string>

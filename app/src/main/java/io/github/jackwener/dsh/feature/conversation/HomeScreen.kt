@@ -117,9 +117,10 @@ fun HomeScreen(
     val workspaceHost by vm.workspace.collectAsStateWithLifecycle()
     val workingDirectory by vm.workingDirectory.collectAsStateWithLifecycle()
     // Transient layers close before Back leaves home (BackHandlerAllowlistTest): the open drawer.
+    // One Back closes the drawer completely (Rail and Full → Closed, P-UX-12 §2.2) and goes through
+    // the same persisted entry as drags, so Back cannot leave display and settings disagreeing.
     BackHandler(drawerStop != DrawerStop.Closed) {
-        // Full is an overlay over the rail: one Back collapses it to the rail; another closes the rail.
-        drawerStop = if (drawerStop == DrawerStop.Full) DrawerStop.Rail else DrawerStop.Closed
+        changeStop(DrawerMetrics.backTarget(drawerStop))
     }
     // Pulling / opening the sidebar takes the keyboard with it, but the draft stays in the composer.
     val focusManager = LocalFocusManager.current

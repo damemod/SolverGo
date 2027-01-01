@@ -1136,6 +1136,7 @@
     <string name="undo">Отменить</string>
     <string name="drawer_permissions">Разрешения и специальные возможности</string>
     <string name="drawer_plugins">Плагины</string>
+    <string name="drawer_more">Ещё</string>
     <string name="overlay_needed">Чтобы показать плавающий шар, нужно разрешение «Поверх других приложений»</string>
     <string name="open_system_settings">Включить в системных настройках</string>
     <string name="perm_denied_forever">Отклонено без повторных запросов — включи в системных настройках.</string>

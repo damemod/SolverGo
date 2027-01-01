@@ -77,6 +77,11 @@ data class DrawerMetrics(val rail: Dp, val full: Dp) {
      * overlay's range (`park`) — the whole width used to be required, which made collapsing the
      * overlay feel stuck. `rail` is a rest state, not a required waypoint: Closed → Full lands on
      * Full directly, and the rail is only entered when the drag itself stops in the rail band.
+     *
+     * Release semantics (P-UX-12): a rightward flick opens Full only as an outward pull — retracting
+     * Full with residual rightward velocity must park at the rail instead of bouncing back open, and
+     * a zero-displacement jitter at the rail (velocity without travel) must not open Full either.
+     * Closing the rail is a short, light gesture: 12 dp of leftward travel or any leftward flick.
      */
     fun snap(width: Dp, velocityDpPerSec: Float = 0f, from: DrawerStop = DrawerStop.Closed): DrawerStop {
         if (velocityDpPerSec < -FLICK_DP_S) return DrawerStop.Closed
@@ -86,19 +91,32 @@ data class DrawerMetrics(val rail: Dp, val full: Dp) {
         // Closing needs the drawer nearly gone; opening commits once past the rail band; retracting
         // from Full only needs half the overlay travel.
         val park = (r + f) / 2f
-        // A rightward flick opens the full panel only past the rail: over the rail's narrow travel a
-        // release jitter can point right while the finger actually pulled the rail back.
-        if (velocityDpPerSec > FLICK_DP_S && w >= r) return DrawerStop.Full
+        // A rightward flick opens the full panel only as an outward pull: from Closed the drawer has
+        // travelled to the rail; from Rail it must have moved past the rail's rest width (velocity
+        // with zero travel at the rail is a release jitter); from Full the panel is retracting, so
+        // rightward velocity alone never re-opens it — the park rule below decides.
+        if (velocityDpPerSec > FLICK_DP_S) {
+            val outward = when (from) {
+                DrawerStop.Closed -> w >= r
+                DrawerStop.Rail -> w > r
+                DrawerStop.Full -> false
+            }
+            if (outward) return DrawerStop.Full
+        }
         if (w < r * 0.5f) return DrawerStop.Closed
         if (from == DrawerStop.Full) return if (w < park) DrawerStop.Rail else DrawerStop.Full
-        // Pulling the rail closed is a short drag: a quarter of its travel is enough.
-        if (from == DrawerStop.Rail && w < r * 0.75f) return DrawerStop.Closed
+        // Closing the rail must not require dragging a quarter of it away: 12 dp is enough, and any
+        // leftover pull below the threshold bounces gently back to the rail.
+        if (from == DrawerStop.Rail && w <= r - CLOSE_RAIL_DP.value) return DrawerStop.Closed
         return if (w > r + COMMIT_DP.value) DrawerStop.Full else DrawerStop.Rail
     }
 
     companion object {
         const val FLICK_DP_S = 180f
         val COMMIT_DP = 24.dp
+        val CLOSE_RAIL_DP = 12.dp
+        /** One Back from any open drawer closes it fully: Rail and Full both land on Closed (§2.2). */
+        fun backTarget(from: DrawerStop): DrawerStop = DrawerStop.Closed
         fun of(windowWidth: Dp): DrawerMetrics {
             val rail = (windowWidth * 0.18f).coerceIn(64.dp, 80.dp)
             val full = (windowWidth * 0.85f).coerceIn(240.dp, 300.dp)

@@ -1139,6 +1139,7 @@
     <string name="undo">Undo</string>
     <string name="drawer_permissions">Permissions &amp; accessibility</string>
     <string name="drawer_plugins">Plugins</string>
+    <string name="drawer_more">More</string>
     <string name="overlay_needed">Needs the “Display over other apps” permission to show the button</string>
     <string name="open_system_settings">Open in system settings</string>
     <string name="perm_denied_forever">Denied with “don\'t ask again”. Turn it on in system settings.</string>

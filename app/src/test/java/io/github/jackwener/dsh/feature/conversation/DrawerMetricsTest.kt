@@ -75,4 +75,39 @@ class DrawerMetricsTest {
         assertEquals(DrawerStop.Full, m.snap(100.dp, 500f, DrawerStop.Rail))
         assertEquals(DrawerStop.Full, m.snap(100.dp, 200f, DrawerStop.Closed))
     }
+
+    @Test fun `retracting full never bounces back open on residual rightward velocity`() {
+        val m = DrawerMetrics.of(320.dp) // rail = 64, full = 272
+        // P-UX-12: collapsing Full with the finger still carrying rightward velocity parks at the
+        // rail — the old snap checked the flick before `from`, so it re-opened Full instead.
+        assertEquals(DrawerStop.Rail, m.snap(64.dp, 500f, DrawerStop.Full))
+        assertEquals(DrawerStop.Rail, m.snap(64.dp, 250f, DrawerStop.Full))
+        assertEquals(DrawerStop.Full, m.snap(200.dp, 500f, DrawerStop.Full))
+    }
+
+    @Test fun `a zero-travel jitter at the rail does not open full`() {
+        val m = DrawerMetrics.of(320.dp) // rail = 64, full = 272
+        // Velocity without rightward travel past the rail's rest width is a release jitter.
+        assertEquals(DrawerStop.Rail, m.snap(64.dp, 500f, DrawerStop.Rail))
+        assertEquals(DrawerStop.Rail, m.snap(63.9f.dp, 500f, DrawerStop.Rail))
+        // Real outward travel (or a deliberate flick past the rail) still opens Full (§2.1.2).
+        assertEquals(DrawerStop.Full, m.snap(65.dp, 250f, DrawerStop.Rail))
+        assertEquals(DrawerStop.Full, m.snap(64.dp, 250f, DrawerStop.Closed))
+    }
+
+    @Test fun `closing the rail is a short light slide not a quarter drag`() {
+        val m = DrawerMetrics.of(320.dp) // rail = 64, full = 272
+        // 12 dp of leftward travel closes (the old threshold wanted a quarter of the rail).
+        assertEquals(DrawerStop.Closed, m.snap(52.dp, 0f, DrawerStop.Rail))
+        assertEquals(DrawerStop.Closed, m.snap(49.8f.dp, 0f, DrawerStop.Rail))
+        // Below the threshold it bounces gently back instead of sticking.
+        assertEquals(DrawerStop.Rail, m.snap(53.dp, 0f, DrawerStop.Rail))
+        // Any leftward flick still closes outright.
+        assertEquals(DrawerStop.Closed, m.snap(64.dp, -200f, DrawerStop.Rail))
+    }
+
+    @Test fun `back closes the drawer in one step from any open stop`() {
+        assertEquals(DrawerStop.Closed, DrawerMetrics.backTarget(DrawerStop.Rail))
+        assertEquals(DrawerStop.Closed, DrawerMetrics.backTarget(DrawerStop.Full))
+    }
 }
