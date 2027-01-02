@@ -126,16 +126,14 @@ jobs:
           APK="$(ls dist/*.apk | head -1)"
           test -n "$APK" || { echo "::error::产物中没有 APK"; exit 1; }
           cat > dist/notes-zh.md <<'EOF'
-          - 能力与边界：权限、能力组、引擎与手机操控授权入口整合为清晰的单一入口，重复的能力与自检项已移除
-          - 后台小窗：按屏幕自适应尺寸，拖动、吸附与贴回球更稳；无画面时明确显示等待状态，不伪装实时
-          - 侧栏导航：抽屉三档不再误回弹，返回与档位可记忆；横屏和短屏下会话列表与全部入口可达
-          - 权限与审批：权限档改为真实名称「自动执行」；授权面板按作用域展示并支持全部撤销，期限与适用范围如实说明；危险、高后果和无法预检的操作仍需确认
+          - 引擎入口与稳定性：修复点击「引擎与权限」入口崩溃；移除对话摘要里的冗余「查看告警」入口，折叠时仍保留告警标记
+          - 自动化：移除只写运行记录的「试运行」假入口；编辑器的「预演配置」更名为「检查配置」，只做配置检查；规则详情新增真实「立即运行一次」，逐项校验阻断条件，确认后走现有真实执行链路
+          - 主动引导与陪伴（默认关闭）：快捷面板可「指给我看」，开启悬浮球后可在主屏收到简短的只读建议与高亮；只提供建议，不自动点击、不写入、不发消息、不启动 Agent；复用无障碍主屏快照与屏幕隐私过滤，不新增权限；可忽略、屏蔽应用并随时恢复
           EOF
           cat > dist/notes-en.md <<'EOF'
-          - Capability boundaries: permissions, capability groups, engine and phone-control grants now live under one clear entry, with duplicate capability and self-check items removed
-          - Background mini window: adapts to the display and improves drag, snapping and return-to-ball behavior; shows a clear waiting state when no frame is available instead of pretending to be live
-          - Sidebar navigation: drawer modes no longer bounce back, and back and mode state are remembered; conversations and all entries remain reachable on landscape and short screens
-          - Permissions and approvals: the full-access preset is now named "Auto-run" to match its real policy; the grants panel shows every scope and supports revoking all of them, with accurate expiry and scope copy; dangerous, high-consequence and non-precheckable actions still require confirmation
+          - Engine entry and stability: clicking "Engine & permissions" no longer crashes; the redundant "view alerts" link in the conversation summary was removed, while the alert marker stays visible when collapsed
+          - Automations: removed the fake "dry run" entry that only wrote a run record; the editor's "Preview config" is now "Check config" and performs static checks only; rule details gain a real "Run once" action that checks every blocking condition and, after confirmation, uses the existing real execution path
+          - Read-only proactive guidance and companion (off by default): "Point it out" in the quick panel, and short read-only suggestions with a highlight on the main screen when the floating ball is enabled; it only suggests and never taps, writes, sends messages or starts an agent; it reuses the accessibility main-screen snapshot and privacy filters, adds no permissions, and lets the user dismiss, block apps and restore them
           EOF
           python3 tools/make-update-manifest.py "$APK" \
             --tag "$TAG" --expect-signer "$EXPECTED_SIGNER" \
