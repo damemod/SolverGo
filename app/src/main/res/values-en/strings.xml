@@ -289,7 +289,6 @@
     <string name="run_elapsed">%1$s ···</string>
     <string name="run_connecting">Connecting to the model…</string>
     <string name="turn_summary">Elapsed %1$s · %2$d steps · %3$d results</string>
-    <string name="turn_summary_alerts">%1$d alerts · tap to inspect</string>
     <string name="user_msg_expand">Show more</string>
     <string name="user_msg_collapse">Show less</string>
     <string name="starting_engine">Starting the agent engine…</string>

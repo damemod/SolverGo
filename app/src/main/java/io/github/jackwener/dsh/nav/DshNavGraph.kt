@@ -51,7 +51,7 @@ fun NavGraphBuilder.dshGraph(nav: NavHostController, home: () -> HomeViewModel) 
     val open: (Route) -> Unit = { nav.navigate(it) }
     composable<HomeRoute> { HomeScreen(home(), onSettings = { nav.openSettings(it) },
         onAutomation = { nav.navigate(AutomationRoute) }, onOverview = { nav.navigate(OverviewRoute) },
-        onEngine = { nav.navigate(EngineRoute) },
+        onEngine = { nav.navigate(EngineRoute()) },
         // v0.3: 能力与边界 IS the settings section — the hero button and the security menu open it like every search link does.
         onCapability = { nav.openSettings(SettingsSection.Capability.name) },
         onPanel = { open(PanelRoute(it)) }) }

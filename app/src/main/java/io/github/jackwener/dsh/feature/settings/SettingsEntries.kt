@@ -2,6 +2,7 @@ package io.github.jackwener.dsh.feature.settings
 
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.nav.EngineRoute
+import io.github.jackwener.dsh.nav.EngineTabs
 import io.github.jackwener.dsh.nav.Route
 import io.github.jackwener.dsh.nav.SectionRoute
 
@@ -24,7 +25,7 @@ data class SettingsEntry(
     /** The route this entry opens: its engine page tab, else its settings section. */
     fun target(): Route = when (engineTab) {
         EngineTabTarget.Engine -> EngineRoute()
-        EngineTabTarget.Permissions -> EngineRoute(EngineRoute.TAB_PERMISSIONS)
+        EngineTabTarget.Permissions -> EngineRoute(EngineTabs.PERMISSIONS)
         null -> SectionRoute(section)
     }
 }

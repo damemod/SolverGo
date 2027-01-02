@@ -114,6 +114,15 @@ class BackNavigationTest {
         assertEquals(home + section(SettingsSection.Model), pages())
     }
 
+    /** The drawer / rail engine entry and the legacy Phone links both land on the engine page (m03095 crash). */
+    @Test fun engineEntryNavigatesToTheEnginePageAndItsPermissionsTab() {
+        nav.navigate(EngineRoute())
+        assertEquals(home + EngineRoute(null), pages())
+        assertTrue(back()); assertEquals(home, pages())
+        nav.navigate(EngineRoute(EngineTabs.PERMISSIONS))
+        assertEquals(home + EngineRoute(EngineTabs.PERMISSIONS), pages())
+    }
+
     @Test fun settingsLinksOpenTheSectionDirectlyOverHome() {
         for (s in SettingsSection.entries) {
             nav.toHome()
@@ -127,7 +136,7 @@ class BackNavigationTest {
         nav.toHome(); nav.openSettings(""); assertEquals(settings, pages())
         nav.toHome(); nav.openSettings("WebSearch"); assertEquals(home + section(SettingsSection.Agent), pages())
         // Legacy "Phone" links (drawer / notifications / error rows) land on the engine page's permissions tab.
-        nav.toHome(); nav.openSettings("phone"); assertEquals(home + EngineRoute(EngineRoute.TAB_PERMISSIONS), pages())
+        nav.toHome(); nav.openSettings("phone"); assertEquals(home + EngineRoute(EngineTabs.PERMISSIONS), pages())
     }
 
     @Test fun settingsLinksFromInsideSettingsReturnToSettings() {
@@ -151,10 +160,10 @@ class BackNavigationTest {
         nav.openSettings("Extensions"); nav.navigate(PluginRoute("a")); nav.navigate(PlatformWebRoute)
         // Opened from inside settings: the target is pushed and Back returns to the previous settings page.
         nav.openSettings("Phone")
-        assertEquals(home + section(SettingsSection.Extensions) + PluginRoute("a") + PlatformWebRoute + EngineRoute(EngineRoute.TAB_PERMISSIONS), pages())
+        assertEquals(home + section(SettingsSection.Extensions) + PluginRoute("a") + PlatformWebRoute + EngineRoute(EngineTabs.PERMISSIONS), pages())
         // A link from the conversation replaces whatever settings pages are open.
         nav.toHome(); nav.openSettings("Phone")
-        assertEquals(home + EngineRoute(EngineRoute.TAB_PERMISSIONS), pages())
+        assertEquals(home + EngineRoute(EngineTabs.PERMISSIONS), pages())
         nav.toHome(); nav.openSettings("About")
         assertEquals(home + section(SettingsSection.About), pages())
         // Already there (e.g. a share while 扩展 is open): the page stays as it is.

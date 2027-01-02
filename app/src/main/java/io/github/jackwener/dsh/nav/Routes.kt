@@ -37,10 +37,13 @@ sealed interface Route
 @Serializable data object AutomationRoute : Route
 /** 使用总览: activity, usage, rules and the global audit trail in one place. */
 @Serializable data object OverviewRoute : Route
-/** 智能体引擎与权限: engine status & controls, doctor, diagnostics, keep-alive, logs, plus the permission grants tab. [tab] picks the start tab ([TAB_PERMISSIONS] = 权限与授权). */
-@Serializable data class EngineRoute(val tab: String? = null) : Route {
-    companion object { const val TAB_PERMISSIONS = "permissions" }
-}
+/** 智能体引擎与权限: engine status & controls, doctor, diagnostics, keep-alive, logs, plus the permission grants tab. [tab] picks the start tab ([EngineTabs.PERMISSIONS] = 权限与授权). */
+@Serializable data class EngineRoute(val tab: String? = null) : Route
+
+/** Engine page tab names. A separate object on purpose: a companion on the route class would make the
+ *  bare `EngineRoute` resolve to that companion in value position (`navigate(EngineRoute)` crashed the
+ *  engine entry exactly this way), so route classes carry no companions at all. */
+object EngineTabs { const val PERMISSIONS = "permissions" }
 /** A rule; id as a string (AutomationViewModel reads it from the SavedStateHandle). */
 @Serializable data class RuleRoute(val id: String) : Route
 /** Manual rule editor; id for editing an existing rule, template for starting from a preset. */
@@ -95,7 +98,7 @@ sealed interface Route
 
 /** 设置 at [section] (a SettingsSection name; blank / unknown = the index). Legacy "Phone" links land on the engine page's permissions tab (v0.3 folded the phone page away). */
 fun settingsRoute(section: String?): Route = when {
-    section.equals("Phone", ignoreCase = true) -> EngineRoute(EngineRoute.TAB_PERMISSIONS)
+    section.equals("Phone", ignoreCase = true) -> EngineRoute(EngineTabs.PERMISSIONS)
     else -> SettingsSection.of(section)?.let { SectionRoute(it) } ?: SettingsRoute
 }
 

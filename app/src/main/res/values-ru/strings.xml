@@ -286,7 +286,6 @@
     <string name="run_elapsed">%1$s ···</string>
     <string name="run_connecting">Подключение к модели…</string>
     <string name="turn_summary">Время %1$s · шагов %2$d · результатов %3$d</string>
-    <string name="turn_summary_alerts">Предупреждений: %1$d · открыть</string>
     <string name="user_msg_expand">Показать полностью</string>
     <string name="user_msg_collapse">Свернуть</string>
     <string name="starting_engine">Запуск движка агента…</string>

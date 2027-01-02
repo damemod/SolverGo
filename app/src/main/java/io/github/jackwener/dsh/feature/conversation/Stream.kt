@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -365,7 +364,7 @@ private fun TurnView(
             }
         }
         if (outcomes.isNotEmpty()) TurnResults(outcomes, turnEnd, metrics.resultMaxWidth)
-        if (!running) TurnSummaryRow(turn, digest) { userToggled = true; open = true }
+        if (!running) TurnSummaryRow(turn, digest)
         val end = turn.endReason
         if (turn.status == TurnStatus.Stopped && turn.error == null && !running && end != EndReason.Budget) {
             Spacer(Modifier.height(8.dp)); Tag(stringResource(R.string.stopped), Tone.Neutral)
@@ -780,11 +779,13 @@ private fun ErrorRow(e: TurnError, onRetry: (TurnError) -> Unit, onOpenSettings:
 
 /**
  * One-line settled-turn summary from the same [ProcessDigest] as the folded process header
- * (§16.3 / AD-45): elapsed time, steps, results and a highlighted alert link. Never invents counts.
+ * (§16.3 / AD-45): elapsed time, steps and results — it is plain text, not a button (there is no
+ * separate alerts page to open; alerts stay visible as the folded header / block risk tags).
+ * Without steps and results there is nothing to summarize, even if there were alerts. Never invents counts.
  */
 @Composable
-private fun TurnSummaryRow(turn: Turn, digest: ProcessDigest, onInspectAlerts: () -> Unit) {
-    if (digest.steps == 0 && digest.results == 0 && digest.alerts == 0) return
+private fun TurnSummaryRow(turn: Turn, digest: ProcessDigest) {
+    if (digest.steps == 0 && digest.results == 0) return
     val c = Dsh.colors
     val elapsed = (turn.endTime ?: turn.startTime) - turn.startTime
     val duration = if (elapsed > 0) Fmt.shortDuration(elapsed) else "0s"
@@ -797,15 +798,6 @@ private fun TurnSummaryRow(turn: Turn, digest: ProcessDigest, onInspectAlerts: (
         Text(stringResource(R.string.turn_summary, duration, digest.steps, digest.results),
             style = DshType.xxs12, color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false))
-        if (digest.alerts > 0) {
-            Spacer(Modifier.width(DshSpace.x1))
-            Text(stringResource(R.string.turn_summary_alerts, digest.alerts),
-                style = DshType.xxs12.copy(fontWeight = FontWeight(600)), color = c.error, maxLines = 1,
-                modifier = Modifier.heightIn(min = DshSize.Touch)
-                    .wrapContentSize(Alignment.Center)
-                    .pressable(onInspectAlerts, Radius.sm)
-                    .padding(horizontal = DshSpace.x1, vertical = DshSpace.half))
-        }
     }
 }
 

@@ -34,6 +34,7 @@ import io.github.jackwener.dsh.core.platform.ControlMode
 import io.github.jackwener.dsh.core.platform.adb.LocalAdbState
 import io.github.jackwener.dsh.nav.AgentScreenRoute
 import io.github.jackwener.dsh.nav.EngineRoute
+import io.github.jackwener.dsh.nav.EngineTabs
 import io.github.jackwener.dsh.nav.Route
 import io.github.jackwener.dsh.nav.SectionRoute
 import io.github.jackwener.dsh.nav.StorageAccessRoute
@@ -166,7 +167,7 @@ fun CapabilityBoundariesSection(open: (Route) -> Unit, vm: SettingsViewModel = h
                 trailing = chevron)
             SettingsRow(stringResource(R.string.set_phone),
                 stringResource(R.string.capability_perms_summary, grantedPerms.size, availablePerms.size),
-                onClick = { open(EngineRoute(EngineRoute.TAB_PERMISSIONS)) },
+                onClick = { open(EngineRoute(EngineTabs.PERMISSIONS)) },
                 trailing = chevron)
         }
 

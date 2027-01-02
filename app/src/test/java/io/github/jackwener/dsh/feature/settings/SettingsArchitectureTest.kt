@@ -2,6 +2,7 @@ package io.github.jackwener.dsh.feature.settings
 
 import io.github.jackwener.dsh.R
 import io.github.jackwener.dsh.nav.EngineRoute
+import io.github.jackwener.dsh.nav.EngineTabs
 import io.github.jackwener.dsh.nav.SectionRoute
 import io.github.jackwener.dsh.nav.SettingsRoute
 import io.github.jackwener.dsh.nav.settingsRoute
@@ -36,12 +37,12 @@ class SettingsArchitectureTest {
 
     @Test fun `legacy phone links land on the engine permissions tab`() {
         // EXTRA_SECTION / drawer / notifications / error rows: no dead route, never the settings index.
-        assertEquals(EngineRoute(EngineRoute.TAB_PERMISSIONS), settingsRoute("Phone"))
-        assertEquals(EngineRoute(EngineRoute.TAB_PERMISSIONS), settingsRoute("phone"))
+        assertEquals(EngineRoute(EngineTabs.PERMISSIONS), settingsRoute("Phone"))
+        assertEquals(EngineRoute(EngineTabs.PERMISSIONS), settingsRoute("phone"))
     }
 
     @Test fun `engine route picks its start tab`() {
-        assertEquals(1, engineTabIndex(EngineRoute.TAB_PERMISSIONS))
+        assertEquals(1, engineTabIndex(EngineTabs.PERMISSIONS))
         assertEquals(0, engineTabIndex(null))
         assertEquals(0, engineTabIndex("junk"))
     }
@@ -52,7 +53,7 @@ class SettingsArchitectureTest {
         assertTrue(perms.any { it.title == R.string.set_phone })
         assertEquals(setOf(R.string.granted, R.string.set_storage_access, R.string.set_storage_add, R.string.keep_alive),
             perms.filter { it.title != R.string.set_phone }.map { it.title }.toSet())
-        perms.forEach { assertEquals(EngineRoute(EngineRoute.TAB_PERMISSIONS), it.target()) }
+        perms.forEach { assertEquals(EngineRoute(EngineTabs.PERMISSIONS), it.target()) }
         // 引擎 reaches the engine tab; Agent / Control keywords still reach their sections.
         assertEquals(EngineRoute(), settingsEntries.first { it.engineTab == EngineTabTarget.Engine }.target())
         // B01-R1 P2-1: the result subtitle names the page, not the page's description sentence.

@@ -289,7 +289,6 @@
     <string name="run_elapsed">用时 %1$s ···</string>
     <string name="run_connecting">正在连接模型…</string>
     <string name="turn_summary">用时 %1$s · 步骤 %2$d · 结果 %3$d</string>
-    <string name="turn_summary_alerts">告警 %1$d · 点开查看</string>
     <string name="user_msg_expand">展开全部</string>
     <string name="user_msg_collapse">收起</string>
     <string name="starting_engine">正在启动智能体引擎…</string>

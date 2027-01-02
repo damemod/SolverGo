@@ -103,7 +103,7 @@ import io.github.jackwener.dsh.core.provider.ReasoningLevels
 import io.github.jackwener.dsh.core.model.ToolGroup
 import io.github.jackwener.dsh.feature.conversation.PresetUi
 import io.github.jackwener.dsh.nav.AppNotesRoute
-import io.github.jackwener.dsh.nav.EngineRoute
+import io.github.jackwener.dsh.nav.EngineTabs
 import io.github.jackwener.dsh.nav.ModeRoute
 import io.github.jackwener.dsh.nav.ProviderRoute
 import io.github.jackwener.dsh.nav.Route
@@ -937,7 +937,7 @@ private fun AboutSection(vm: SettingsViewModel, open: (Route) -> Unit) {
 }
 
 /** The engine page opens the engine tab unless a deep link asked for the permissions tab (v0.3). */
-internal fun engineTabIndex(tab: String?): Int = if (tab == EngineRoute.TAB_PERMISSIONS) 1 else 0
+internal fun engineTabIndex(tab: String?): Int = if (tab == EngineTabs.PERMISSIONS) 1 else 0
 
 /** 引擎与权限：引擎 tab（状态与控制、自检与诊断、常驻保活、运行参数和日志）+ 权限与授权 tab，独立成页，不进设置索引。 */
 @Composable
