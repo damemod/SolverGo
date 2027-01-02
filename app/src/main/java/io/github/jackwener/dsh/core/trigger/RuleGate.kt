@@ -32,5 +32,8 @@ class RuleGate {
 
     @Synchronized fun reset() { pending.clear(); running = false }
 
+    /** Whether a run is currently in progress (「立即运行一次」shows 正在运行 instead of queueing). */
+    @Synchronized fun isRunning() = running
+
     companion object { const val MAX_PENDING = 20 }
 }

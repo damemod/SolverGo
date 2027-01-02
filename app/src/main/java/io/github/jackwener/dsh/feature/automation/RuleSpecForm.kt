@@ -42,7 +42,7 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * Declarative editor over [RuleSpec]. No navigation, no persistence, no duplicate validation:
- * reusable by manual rule editing, preset import, shadow dry-run and any future generative UI.
+ * reusable by manual rule editing, preset import and any future generative UI.
  */
 @Composable
 fun RuleSpecForm(

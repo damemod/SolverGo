@@ -112,17 +112,39 @@ class TriggerHub @Inject constructor(
     suspend fun delete(id: Long) { runCatching { cancelAlarm(id); cancelGeofence(id) }; rules.delete(id); gates.remove(id); sync() }
 
     /**
-     * Manual dry run from the rule screen: record one history entry without running any tool,
-     * starting a session or sending a notification. Works even while automation is paused or the
-     * rule is disabled, so the user can check configuration safely; skipped rows never consume
-     * the daily limit or change lastFiredAt.
+     * Why「立即运行一次」may not run right now; empty = the confirm dialog may dispatch it. Pure
+     * checks only — no record is written and no action is called while blockers exist.
      */
-    suspend fun dryRun(id: Long): Boolean {
-        val entity = rules.get(id) ?: return false
-        if (decode(entity) == null) return false
-        rules.insertRun(RuleRunEntity(ruleId = entity.id, firedAt = System.currentTimeMillis(), sessionId = null,
-            outcome = RuleOutcome.SKIPPED_DRY_RUN))
-        return true
+    suspend fun runOnceBlockers(id: Long): List<RunBlocker> {
+        val entity = rules.get(id) ?: return listOf(RunBlocker.Disabled)
+        val spec = decode(entity) ?: return listOf(RunBlocker.Disabled)
+        return computeRunBlockers(
+            enabled = entity.enabled,
+            paused = settings.current().automationPaused,
+            shadowMode = settings.current().shadowMode,
+            observe = spec.observe,
+            dailyLimit = spec.dailyLimit,
+            runsInLastDay = rules.runsSince(id, System.currentTimeMillis() - 86_400_000L),
+            conditionsHold = runCatching { spec.conditions.all(::holds) }.getOrDefault(false),
+            missingPrerequisites = missingPrerequisites(spec),
+            ruleRunning = gates[id]?.isRunning() == true,
+        )
+    }
+
+    /**
+     * 立即运行一次: one real dispatch through the same gate and [run] path as automatic fires,
+     * carrying an explicit [DeviceEvent.Manual] (no fabricated trigger, no dry-run outcome). The
+     * cooldown does not drop a manual click — the gate still keeps runs serial. Returns the
+     * blockers when state changed since the pre-check (nothing ran); empty = dispatched for real,
+     * and run()'s own checks record honest skipped rows if state changes afterwards.
+     */
+    suspend fun runOnce(id: Long): List<RunBlocker> {
+        val entity = rules.get(id) ?: return listOf(RunBlocker.Disabled)
+        val spec = decode(entity) ?: return listOf(RunBlocker.Disabled)
+        val blockers = runOnceBlockers(id)
+        if (blockers.isNotEmpty()) return blockers
+        fire(entity, spec, DeviceEvent.Manual(id), ignoreCooldown = true)
+        return emptyList()
     }
 
     /**
@@ -242,10 +264,11 @@ class TriggerHub @Inject constructor(
      * still going is kept, and all such events are handed to a single follow-up run when it ends —
      * so a chat bot answers every message, in order, without parallel replies.
      */
-    private suspend fun fire(e: RuleEntity, s: RuleSpec, event: DeviceEvent) {
+    private suspend fun fire(e: RuleEntity, s: RuleSpec, event: DeviceEvent, ignoreCooldown: Boolean = false) {
         val gate = gates.computeIfAbsent(e.id) { RuleGate() }
-        // Time rules are rate-limited by their own schedule; a 1-minute alarm a few ms early must not be dropped.
-        val cooldownMs = if (s.trigger is Trigger.Time) 0L else s.cooldownSeconds * 1000L
+        // Time rules are rate-limited by their own schedule; a 1-minute alarm a few ms early must not
+        // be dropped. A manual run-once click is an explicit decision, so its cooldown never drops it.
+        val cooldownMs = if (s.trigger is Trigger.Time || ignoreCooldown) 0L else s.cooldownSeconds * 1000L
         when (gate.offer(event, SystemClock.elapsedRealtime(), cooldownMs)) {
             RuleGate.Admit.Start -> {}
             RuleGate.Admit.Queued, RuleGate.Admit.Dropped -> return
@@ -328,6 +351,7 @@ class TriggerHub @Inject constructor(
         }
         is DeviceEvent.Wifi -> "Wi-Fi ${if (e.connected) "connected" else "disconnected"}${e.ssid?.let { " ($it)" } ?: ""}"
         is DeviceEvent.Battery -> "battery at ${e.percent}%"
+        is DeviceEvent.Manual -> "manual run from the rule screen"
         else -> e.toString()
     }
 

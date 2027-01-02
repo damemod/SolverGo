@@ -19,6 +19,8 @@ sealed interface DeviceEvent {
     data class Notification(val packageName: String, val title: String, val text: String) : DeviceEvent
     data class AppOpened(val packageName: String) : DeviceEvent
     data class Geofence(val ruleId: Long, val entering: Boolean) : DeviceEvent
+    /** 「立即运行一次」(FIX2): explicit manual run of one rule — never fabricated from other events. */
+    data class Manual(val ruleId: Long) : DeviceEvent
 }
 
 @EntryPoint

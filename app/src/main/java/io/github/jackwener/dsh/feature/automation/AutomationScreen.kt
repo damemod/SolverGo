@@ -82,6 +82,7 @@ import io.github.jackwener.dsh.core.model.Trigger
 import io.github.jackwener.dsh.core.trigger.TriggerHub
 import io.github.jackwener.dsh.core.trigger.RuleImpact
 import io.github.jackwener.dsh.core.trigger.RuleOutcome
+import io.github.jackwener.dsh.core.trigger.RunBlocker
 import io.github.jackwener.dsh.core.trigger.RuleSpecException
 import io.github.jackwener.dsh.feature.settings.resumeTick
 import io.github.jackwener.dsh.feature.settings.isZh
@@ -122,8 +123,10 @@ class AutomationViewModel @Inject constructor(
     /** Saves an edited spec (the editor only offers values validation accepts). */
     fun save(id: Long, spec: RuleSpec) = viewModelScope.launch { runCatching { hub.update(id, spec, null) } }
     fun create(spec: RuleSpec) = viewModelScope.launch { runCatching { hub.create(spec) } }
-    /** Records a safe observe history entry; no tool, session or notification runs. */
-    fun dryRun(id: Long) = viewModelScope.launch { hub.dryRun(id) }
+    /** 「立即运行一次」pre-check: current real blockers; empty = the confirm dialog may dispatch. */
+    fun checkRunOnce(id: Long, onResult: (List<RunBlocker>) -> Unit) = viewModelScope.launch { onResult(hub.runOnceBlockers(id)) }
+    /** Real run-once dispatch; non-empty result = blocked between check and dispatch (nothing ran). */
+    fun runOnce(id: Long, onResult: (List<RunBlocker>) -> Unit) = viewModelScope.launch { onResult(hub.runOnce(id)) }
     /** Pure validation + prerequisite/caveat preview: no rule is stored and no tool runs. */
     fun validate(spec: RuleSpec): Result<RuleSpec> = runCatching { hub.validate(spec) }
     fun preview(spec: RuleSpec): RulePreview {
@@ -305,8 +308,40 @@ fun RuleDetailScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit, onEdit
             }
             if (s != null) RuleLimits(s) { vm.save(r.entity.id, it) }
             Spacer(Modifier.height(12.dp))
-            DButton(stringResource(R.string.rule_test_run), { vm.dryRun(r.entity.id) }, variant = BtnVariant.Outline, modifier = Modifier.fillMaxWidth())
-            Text(stringResource(R.string.rule_test_run_desc), Modifier.padding(top = 6.dp), style = DshType.xs13, color = c.labelTertiary)
+            // 立即运行一次 (FIX2): pre-check first — blocked reasons only explain, never record or act;
+            // when clear, the confirm dialog shows the action summary and dispatches a real Manual run.
+            var runBlockers by remember { mutableStateOf<List<RunBlocker>?>(null) }
+            var confirmingRun by remember { mutableStateOf(false) }
+            DButton(stringResource(R.string.rule_run_now), {
+                vm.checkRunOnce(r.entity.id) { if (it.isEmpty()) confirmingRun = true else runBlockers = it }
+            }, variant = BtnVariant.Outline, modifier = Modifier.fillMaxWidth())
+            Text(stringResource(R.string.rule_run_now_desc), Modifier.padding(top = 6.dp), style = DshType.xs13, color = c.labelTertiary)
+            runBlockers?.let { blockers ->
+                DDialog({ runBlockers = null }, stringResource(R.string.rule_run_blocked_title), buttons = {
+                    DButton(stringResource(R.string.close), { runBlockers = null }, variant = BtnVariant.Outline)
+                }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        blockers.forEach { Text("• " + it.renderReason(), style = DshType.xs13, color = c.labelSecondary) }
+                    }
+                }
+            }
+            if (confirmingRun && s != null) DDialog({ confirmingRun = false }, stringResource(R.string.rule_run_now_title), buttons = {
+                DButton(stringResource(R.string.cancel), { confirmingRun = false }, variant = BtnVariant.Outline)
+                DButton(stringResource(R.string.rule_run_now), {
+                    confirmingRun = false
+                    vm.runOnce(r.entity.id) { blocked -> if (blocked.isNotEmpty()) runBlockers = blocked }
+                })
+            }) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.rule_run_now_will), style = DshType.xs13m, color = c.labelPrimary)
+                    when (val a = s.action) {
+                        is RuleAction.Agent -> Text(a.prompt, style = DshType.xs13, color = c.labelSecondary, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                        is RuleAction.Steps -> Text(a.steps.joinToString(" → ") { "${it.tool} ${it.args}" },
+                            style = DshType.xs13, color = c.labelSecondary, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(stringResource(R.string.rule_run_now_desc), style = DshType.xs13, color = c.labelTertiary)
+                }
+            }
             SettingsGroupTitle(stringResource(R.string.rule_recent_runs))
             SettingsCard {
                 if (runs.isEmpty()) SettingsRow(stringResource(R.string.rule_no_runs), divider = false)
@@ -379,6 +414,19 @@ fun RuleLimits(s: RuleSpec, onSave: (RuleSpec) -> Unit) {
                 style = DshType.xs13, color = if (v == null && text.isNotEmpty()) c.error else c.labelTertiary)
         }
     }
+}
+
+/** One honest reason per 「立即运行一次」 blocker; shown as a list, nothing is recorded or executed. */
+@Composable
+private fun RunBlocker.renderReason(): String = when (this) {
+    is RunBlocker.Disabled -> stringResource(R.string.rule_run_blocked_disabled)
+    is RunBlocker.Paused -> stringResource(R.string.rule_run_blocked_paused)
+    is RunBlocker.Shadow -> stringResource(R.string.rule_run_blocked_shadow)
+    is RunBlocker.Observe -> stringResource(R.string.rule_run_blocked_observe)
+    is RunBlocker.DailyLimit -> stringResource(R.string.rule_run_blocked_daily_limit)
+    is RunBlocker.Conditions -> stringResource(R.string.rule_run_blocked_conditions)
+    is RunBlocker.MissingPrereq -> stringResource(R.string.rule_run_blocked_prereq, missing.joinToString(", "))
+    is RunBlocker.Running -> stringResource(R.string.rule_run_blocked_running)
 }
 
 fun describeTrigger(t: Trigger, zh: Boolean): String = when (t) {
