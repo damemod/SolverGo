@@ -1197,6 +1197,17 @@ private fun PrivacySection(open: (io.github.jackwener.dsh.nav.Route) -> Unit, vm
             divider = false, onClick = { open(io.github.jackwener.dsh.nav.AppPrivacyListRoute) },
             trailing = { DIcon(R.drawable.dsw_chevron_right_outline, size = 14.dp, tint = c.labelTertiary) })
     }
+    // B07 主动建议（只读陪伴）: one switch + the restore row for 「不再提示」的 apps (§6).
+    SettingsCard {
+        SettingsRow(stringResource(R.string.settings_proactive), stringResource(R.string.settings_proactive_desc),
+            divider = s.proactiveNever.isNotEmpty(), onClick = { vm.setProactive(!s.proactiveEnabled) }) {
+            DSwitch(s.proactiveEnabled, vm::setProactive)
+        }
+        if (s.proactiveNever.isNotEmpty()) {
+            SettingsRow(stringResource(R.string.proactive_recover, s.proactiveNever.size),
+                divider = false, onClick = { vm.restoreProactiveNever() })
+        }
+    }
     SettingsCard {
         SettingsRow(stringResource(R.string.im_connectors), stringResource(R.string.im_connectors_desc),
             divider = false, onClick = { open(io.github.jackwener.dsh.nav.McpRoute()) },

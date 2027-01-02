@@ -99,6 +99,12 @@ data class Settings(
     val ballMini: Boolean = true,
     val ballSize: BallSize = BallSize.Medium,
     val ballOpacity: BallOpacity = BallOpacity.Medium,
+    /** B07 主动建议（只读陪伴）: off by default; needs the floating ball and accessibility to show anything. */
+    val proactiveEnabled: Boolean = false,
+    /** B07: apps the user silenced for companion mode (`companion|<package>`); the settings page can restore them. */
+    val proactiveNever: Set<String> = emptySet(),
+    /** B07: local counters + pacing budget (`ProactivePolicy.encode`), never screen text. */
+    val proactiveStats: String = "",
     val dailyTokenLimit: Long = 0,
     val sessionTokenLimit: Long = 0,
     val theme: ThemeMode = ThemeMode.System,
@@ -268,6 +274,9 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val ballMini = booleanPreferencesKey("ball_mini")
         val ballSize = stringPreferencesKey("ball_size")
         val ballOpacity = stringPreferencesKey("ball_opacity")
+        val proactiveEnabled = booleanPreferencesKey("proactive_enabled")
+        val proactiveNever = stringSetPreferencesKey("proactive_never")
+        val proactiveStats = stringPreferencesKey("proactive_stats_json")
         val dailyTokens = longPreferencesKey("daily_tokens")
         val sessionTokens = longPreferencesKey("session_tokens")
         val theme = stringPreferencesKey("theme")
@@ -365,6 +374,9 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         ballMini = this[K.ballMini] ?: true,
         ballSize = this[K.ballSize]?.let { v -> BallSize.entries.firstOrNull { it.name == v } } ?: BallSize.Medium,
         ballOpacity = this[K.ballOpacity]?.let { v -> BallOpacity.entries.firstOrNull { it.name == v } } ?: BallOpacity.Medium,
+        proactiveEnabled = this[K.proactiveEnabled] ?: false,
+        proactiveNever = this[K.proactiveNever] ?: emptySet(),
+        proactiveStats = this[K.proactiveStats] ?: "",
         dailyTokenLimit = this[K.dailyTokens] ?: 0,
         sessionTokenLimit = this[K.sessionTokens] ?: 0,
         theme = this[K.theme]?.let { v -> ThemeMode.entries.firstOrNull { it.name == v } } ?: ThemeMode.System,
@@ -511,6 +523,9 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setBallMini(on: Boolean) = context.store.edit { it[K.ballMini] = on }
     suspend fun setBallSize(v: BallSize) = context.store.edit { it[K.ballSize] = v.name }
     suspend fun setBallOpacity(v: BallOpacity) = context.store.edit { it[K.ballOpacity] = v.name }
+    suspend fun setProactiveEnabled(on: Boolean) = context.store.edit { it[K.proactiveEnabled] = on }
+    suspend fun setProactiveNever(pkgs: Set<String>) = context.store.edit { it[K.proactiveNever] = pkgs }
+    suspend fun setProactiveStats(v: String) = context.store.edit { it[K.proactiveStats] = v }
     suspend fun setLimits(daily: Long, session: Long) = context.store.edit {
         it[K.dailyTokens] = daily; it[K.sessionTokens] = session
     }

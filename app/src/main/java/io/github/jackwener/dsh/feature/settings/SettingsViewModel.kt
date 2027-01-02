@@ -249,6 +249,9 @@ class SettingsViewModel @Inject constructor(
         val cur = settings.value.screenBlocked
         repo.setScreenBlocked(if (pkg in cur) cur - pkg else cur + pkg)
     }
+    /** B07 主动建议（只读陪伴）+ 恢复被「不再提示」的应用（§6: 可解释、可撤销）。 */
+    fun setProactive(on: Boolean) = viewModelScope.launch { repo.setProactiveEnabled(on) }
+    fun restoreProactiveNever() = viewModelScope.launch { repo.setProactiveNever(emptySet()) }
     fun addScreenRedaction(raw: String) {
         val p = raw.trim()
         if (!ScreenPrivacy.isValidPattern(p)) return

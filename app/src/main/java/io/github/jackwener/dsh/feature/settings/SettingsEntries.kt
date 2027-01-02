@@ -103,6 +103,8 @@ val settingsEntries: List<SettingsEntry> = listOf(
     SettingsEntry(SettingsSection.Privacy, R.string.quarantine_model),
     SettingsEntry(SettingsSection.Privacy, R.string.quarantine_effort, R.string.quarantine_effort_desc),
     SettingsEntry(SettingsSection.Privacy, R.string.privacy_per_app, R.string.privacy_per_app_desc),
+    SettingsEntry(SettingsSection.Privacy, R.string.settings_proactive, R.string.settings_proactive_desc, R.string.proactive_keywords),
+    SettingsEntry(SettingsSection.Privacy, R.string.proactive_recover),
     SettingsEntry(SettingsSection.Privacy, R.string.im_connectors, R.string.im_connectors_desc),
     SettingsEntry(SettingsSection.Memory, R.string.memory_enabled, R.string.memory_enabled_desc),
     SettingsEntry(SettingsSection.Modes, R.string.mode_new),

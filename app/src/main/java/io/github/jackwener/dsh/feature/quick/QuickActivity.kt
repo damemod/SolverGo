@@ -63,6 +63,7 @@ import io.github.jackwener.dsh.core.designsystem.pressable
 import io.github.jackwener.dsh.core.session.PanelSession
 import io.github.jackwener.dsh.core.session.RowStatus
 import io.github.jackwener.dsh.core.session.SessionStore
+import io.github.jackwener.dsh.service.ProactiveCoordinator
 import io.github.jackwener.dsh.feature.conversation.ChatStream
 import io.github.jackwener.dsh.feature.conversation.ComposerSlot
 import io.github.jackwener.dsh.feature.conversation.QuickViewModel
@@ -94,8 +95,13 @@ class QuickActivity : ComponentActivity() {
     @Inject lateinit var settingsRepo: SettingsRepository
     @Inject lateinit var store: SessionStore
     @Inject lateinit var quickCapture: QuickScreenCapture
+    @Inject lateinit var proactive: ProactiveCoordinator
     private val vm: QuickViewModel by viewModels()
     private var useContext by mutableStateOf(false)
+    /** B07 指给我看: the in-flight/last guide suggestion for the page this panel was summoned on. */
+    private var guide by mutableStateOf<ProactiveCoordinator.Guide.Suggestion?>(null)
+    private var guideBusy by mutableStateOf(false)
+    private var guideJob: Job? = null
     /** Bumped when a summon asks to start listening (not saved: a rotation does not listen again). */
     private var listenRequest by mutableIntStateOf(0)
     /** The in-flight screen-context read; a later intent replaces the one before it. */
@@ -158,12 +164,35 @@ class QuickActivity : ComponentActivity() {
                             DButton(stringResource(R.string.ball_mini_stop), { confirmStop = false; vm.stop() }, size = BtnSize.Sm, variant = BtnVariant.Danger)
                             DButton(stringResource(R.string.cancel), { confirmStop = false }, size = BtnSize.Sm, variant = BtnVariant.Outline)
                         }
-                        if (useContext && ScreenContext.packageName != null) Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp).clip(Radius.sm).background(c.selector)
-                            .pressable({ useContext = false }, Radius.sm).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            DIcon(R.drawable.dsw_fullscreen_outline, size = 12.dp, tint = c.labelSecondary)
-                            Text(stringResource(R.string.current_page, appLabel(ScreenContext.packageName!!)), style = DshType.xxs12, color = c.labelSecondary)
-                            DIcon(R.drawable.dsw_close_outline, size = 10.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.remove_attachment))
+                        if (useContext && ScreenContext.packageName != null) Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.weight(1f).clip(Radius.sm).background(c.selector)
+                                .pressable({ useContext = false }, Radius.sm).padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                DIcon(R.drawable.dsw_fullscreen_outline, size = 12.dp, tint = c.labelSecondary)
+                                Text(stringResource(R.string.current_page, appLabel(ScreenContext.packageName!!)), style = DshType.xxs12, color = c.labelSecondary)
+                                DIcon(R.drawable.dsw_close_outline, size = 10.dp, tint = c.labelTertiary, contentDescription = stringResource(R.string.remove_attachment))
+                            }
+                            // B07 指给我看: a read-only suggestion about the current page (the guide entry, §3.1).
+                            Text(stringResource(R.string.proactive_chip_adopt), Modifier.clip(Radius.sm).background(c.selector)
+                                .pressable({ requestGuide(composer.text) }, Radius.sm, enabled = !guideBusy).padding(horizontal = 8.dp, vertical = 4.dp),
+                                style = DshType.xxs12, color = if (guideBusy) c.labelTertiary else c.labelSecondary)
+                        }
+                        guide?.let { g ->
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(Radius.sm).background(c.selector).padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(g.say, style = DshType.xxs12, color = c.labelPrimary)
+                                    g.why?.takeIf { it.isNotBlank() }?.let {
+                                        Text(it, style = DshType.xxs12, color = c.labelTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                Text(stringResource(R.string.proactive_chip_adopt), Modifier.clip(Radius.sm).background(c.selector)
+                                    .pressable({ adoptGuide(g) }, Radius.sm).padding(horizontal = 8.dp, vertical = 4.dp),
+                                    style = DshType.xxs12, color = c.labelSecondary)
+                                DIcon(R.drawable.dsw_close_outline, size = 12.dp, tint = c.labelTertiary,
+                                    contentDescription = stringResource(R.string.close), modifier = Modifier.pressable({ closeGuide(g) }))
+                            }
                         }
                         if (!conv.isEmpty || live.running) {
                             // weight(fill = false): the stream gives way first, so the composer / approval buttons stay on screen.
@@ -272,6 +301,35 @@ class QuickActivity : ComponentActivity() {
         if (vm.live.value.running || vm.live.value.events.isNotEmpty() || !draftFor(vm.id, applicationContext).isEmpty) vm.newSession()
     }
 
+    /** B07 引导: one read-only model call about the current page; the panel shows a compact card. */
+    private fun requestGuide(composerText: String) {
+        if (guideBusy) return
+        guideBusy = true
+        guide = null
+        val goal = composerText.ifBlank { getString(R.string.guide_default_goal) }
+        guideJob?.cancel()
+        guideJob = lifecycleScope.launch {
+            val outcome = proactive.guide(goal)
+            guideBusy = false
+            when (outcome) {
+                is ProactiveCoordinator.Guide.Suggestion -> guide = outcome
+                else -> Toast.makeText(applicationContext, getString(R.string.guide_failed), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /** Adoption re-reads the page: the node must still be there; then the panel closes and the highlight shows. */
+    private fun adoptGuide(g: ProactiveCoordinator.Guide.Suggestion) {
+        proactive.adoptGuide(g, onValidated = { finish() },
+            onInvalidated = { Toast.makeText(applicationContext, getString(R.string.guide_adopt_failed), Toast.LENGTH_SHORT).show() })
+    }
+
+    /** Closing the card only counts as an ignore (guide has no per-app 不再提示, §3.1). */
+    private fun closeGuide(g: ProactiveCoordinator.Guide.Suggestion) {
+        guide = null
+        proactive.guideDismissed(g.pkg)
+    }
+
     private fun handleIntent(i: Intent, freshPanel: Boolean, reopened: Boolean) {
         if (i.getBooleanExtra(EXTRA_NEW_SESSION, false)) { vm.newSession(); return }
         // Ongoing notification tap: resolve the conversation that needs the user or runs right now.
@@ -329,7 +387,11 @@ class QuickActivity : ComponentActivity() {
 
     private fun appLabel(pkg: String) = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
 
-    override fun onDestroy() { if (isFinishing) ScreenContext.clear(); super.onDestroy() }
+    override fun onDestroy() {
+        guideJob?.cancel()
+        if (isFinishing) ScreenContext.clear()
+        super.onDestroy()
+    }
 
     companion object {
         const val EXTRA_FROM_ASSIST = "from_assist"

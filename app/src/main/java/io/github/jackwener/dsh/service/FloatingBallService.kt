@@ -144,6 +144,8 @@ class FloatingBallService : Service() {
     private var destroyed = false
     private var singleTapCb: Runnable? = null
     private var longPressCb: Runnable? = null
+    /** B07: whether the menu carries the 暂停主动建议 item (rebuilt when the setting flips). */
+    private var proactiveOn = false
     private val appInFront = object : DefaultLifecycleObserver {
         override fun onStart(owner: LifecycleOwner) { inFront = true; render() }
         override fun onStop(owner: LifecycleOwner) { inFront = false; render() }
@@ -166,6 +168,15 @@ class FloatingBallService : Service() {
             if (!destroyed) addBall()
         }
         scope.launch { settings.settings.map { it.ballMini }.distinctUntilChanged().collect { miniOn = it; render() } }
+        // B07 companion rides on the ball; when its switch flips, the cached menu is rebuilt with the pause item.
+        scope.launch {
+            settings.settings.map { it.proactiveEnabled }.distinctUntilChanged().collect {
+                proactiveOn = it
+                closeMenu()
+                menu?.let { m -> runCatching { getSystemService(WindowManager::class.java).removeView(m) } }
+                menu = null
+            }
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -594,13 +605,15 @@ class FloatingBallService : Service() {
         if (menuOpen) { closeMenu(); return }
         if (view == null || inFront || shotHides > 0 || dragging || !Settings.canDrawOverlays(this)) return
         if (menu == null) {
-            val m = BallMenu(this, listOf(
+            val items = mutableListOf<Triple<Int, Int, () -> Unit>>(
                 Triple(R.drawable.dsw_panel_left_outline, R.string.ball_menu_open) { open() },
                 Triple(R.drawable.dsw_camera_outline, R.string.ball_menu_screen) { sendScreen() },
                 Triple(R.drawable.dsw_microphone_outline, R.string.ball_menu_voice) { openVoice() },
                 Triple(R.drawable.dsw_new_chat_outline, R.string.new_session) { openNewSession() },
-                Triple(R.drawable.dsw_close_outline, R.string.ball_menu_hide) { stopSelf() }
-            )) { closeMenu() }
+            )
+            if (proactiveOn) items += Triple(R.drawable.dsw_bell_off_outline, R.string.proactive_pause) { pauseProactive() }
+            items += Triple(R.drawable.dsw_close_outline, R.string.ball_menu_hide) { stopSelf() }
+            val m = BallMenu(this, items) { closeMenu() }
             val lp = WindowManager.LayoutParams(0, 0, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -622,6 +635,11 @@ class FloatingBallService : Service() {
         if (!menuOpen) return
         menuOpen = false
         menu?.visibility = View.GONE
+    }
+
+    /** B07 陪伴的 ≤2 次点击暂停入口: turn the master switch off (the chip goes down with it). */
+    private fun pauseProactive() {
+        scope.launch { settings.setProactiveEnabled(false) }
     }
 
     private fun placeMenu() {
@@ -932,6 +950,8 @@ class FloatingBallService : Service() {
         pulse?.cancel(); pulse = null
         borderPulse?.cancel(); borderPulse = null
         ProcessLifecycleOwner.get().lifecycle.removeObserver(appInFront)
+        // The chip/highlight are the accessibility service's windows, but companion is dead without the ball.
+        ProactiveEvents.hideAll()
         val wm = getSystemService(WindowManager::class.java)
         listOfNotNull(view, capsule, mini, menu, border).forEach { runCatching { wm.removeView(it) } }
         view = null; capsule = null; mini = null; menu = null; border = null

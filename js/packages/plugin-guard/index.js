@@ -41,6 +41,7 @@ import { setupObservations } from './observations.js'
 import { setupWorkingDirectoryCarry } from './working-directory.js'
 import { argsDigest } from './args-digest.js'
 import { METHOD as QUARANTINE_METHOD, sanitizeUntrusted } from './quarantine.js'
+import { METHOD as PROACTIVE_METHOD, suggest } from './proactive.js'
 
 export { checkCommand, isReadOnlyCommand, refusalText } from './hardline.js'
 
@@ -381,6 +382,9 @@ export function apply(ctx, config = {}) {
     ['android/models/list', () => listEngineModels(ctx, message => log(ctx, 'warn', message))],
     // Q-27② optional Dual-LLM isolation: called by the app only when the user enabled it.
     [QUARANTINE_METHOD, params => sanitizeUntrusted(ctx, params)],
+    // B07 optional Proactive Guidance: the app asks only for the screen it already showed the user
+    // (guide) or when its opt-in gates all passed (companion); one tool-free call, no session, never logged raw.
+    [PROACTIVE_METHOD, params => suggest(ctx, params)],
   ])
   ctx.on('sdk-extensions/resolve', method => methods.get(method))
   // ── 8. per-conversation model (#53) ─────────────────────────────────────────

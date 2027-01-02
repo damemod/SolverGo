@@ -502,6 +502,14 @@ identical content reuses a cached structured record and skips the Q-LLM call. Ac
 etc.) and failed calls do not mark `untrustedSinceUser`, so they do not disable session grants on later approval
 cards. No new network surface, credentials or process.
 
+**Q-27③ optional Proactive Guidance (read-only, `proactive.js`):**
+`android/proactive/suggest {provider, model, reasoningEffort?, mode: "guide"|"companion", goal, packageName?, locale?, elements:[{id, cls?, text?, desc?, flags?, editable?}]}` →
+`{suggestion: {say, targetNodeId?, why?, confidence?}}` or `{suggestion: null}`. The Q-LLM again has **zero tool access**:
+the request is a fixed system prompt plus one user message (no session id, no tools), bounded at 60 elements / 4,000 chars /
+512 output tokens / 30 s deadline / lowest reasoning effort. The engine validates the answer strictly (fixed schema, node id
+must be one of the frame ids, say ≤ 160 chars) and throws on anything else — the app stays silent on failure. Elements are
+the app's own accessibility snapshot; no new permission, overlay channel or Agent session is involved.
+
 ### 2.7 Turn ends and continuation — `@dsh-android/plugin-guard` (`continuation.js`, #37)
 
 dsh's loop has no step limit. A turn ends (`turn/end.reason.kind`) when the model answers without a tool call

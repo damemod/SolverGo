@@ -33,9 +33,12 @@ class DshAccessibilityService : AccessibilityService() {
     /** One shared thread for screenshot callbacks (a new executor per capture leaked a thread each time). */
     private val shotExecutor = Executors.newSingleThreadExecutor()
 
-    override fun onServiceConnected() { instance = this }
+    override fun onServiceConnected() {
+        instance = this
+        ProactiveEvents.init(this)
+    }
     override fun onUnbind(intent: android.content.Intent?): Boolean { instance = null; return super.onUnbind(intent) }
-    override fun onDestroy() { if (instance === this) instance = null; shotExecutor.shutdown(); super.onDestroy() }
+    override fun onDestroy() { if (instance === this) instance = null; ProactiveEvents.hideAll(); shotExecutor.shutdown(); super.onDestroy() }
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -44,6 +47,14 @@ class DshAccessibilityService : AccessibilityService() {
             val pkg = event.packageName?.toString()
             if (pkg != packageName && clickedOnMain(event, pkg)) lastMainClickAt = android.os.SystemClock.elapsedRealtime()
             return
+        }
+        // B07 只读主动引导: publish the raw screen-settled signal for the companion pipeline. The
+        // consumer debounces, gates and reads its own snapshot; DSH's own windows, keyboards and
+        // other displays never reach it. The existing foreground-app logic below is untouched.
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val p = event.packageName?.toString()
+            val mainDisplay = Build.VERSION.SDK_INT < 33 || event.displayId == Display.DEFAULT_DISPLAY
+            if (mainDisplay && p != packageName && p != SYSTEM_UI) ProactiveEvents.pulse()
         }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
