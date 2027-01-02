@@ -684,7 +684,7 @@
     <string name="overview_filter_current">Текущие фильтры: %1$s</string>
     <string name="overview_suggestions">Разборы дня</string>
     <string name="settings_proactive">Проактивные подсказки (только чтение)</string>
-    <string name="settings_proactive_desc">Нужны плавающий шар и спец. возможности; ничего не делает за вас</string>
+    <string name="settings_proactive_desc">Нужны плавающий шар и спец. возможности; ничего не делает за вас. Банковские/платёжные экраны отсекаются списком блокировки, автоматически не распознаются</string>
     <string name="proactive_recover">Вернуть отключённые приложения (%1$d)</string>
     <string name="proactive_badge">Подсказка DSH</string>
     <string name="proactive_chip_adopt">Показать где</string>

@@ -687,7 +687,7 @@
     <string name="overview_filter_current">Current filters: %1$s</string>
     <string name="overview_suggestions">Review suggestions</string>
     <string name="settings_proactive">Proactive suggestions (read-only)</string>
-    <string name="settings_proactive_desc">Needs the floating button and accessibility; never acts for you</string>
+    <string name="settings_proactive_desc">Needs the floating button and accessibility; never acts for you. Banking/payment pages rely on the screen blocklist, not auto-detection</string>
     <string name="proactive_recover">Restore muted apps (%1$d)</string>
     <string name="proactive_badge">DSH suggestion</string>
     <string name="proactive_chip_adopt">Show me</string>

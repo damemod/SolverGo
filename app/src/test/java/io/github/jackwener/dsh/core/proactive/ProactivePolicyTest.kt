@@ -187,4 +187,23 @@ class ProactivePolicyTest {
         val o = Json.parseToJsonElement(arr.toString())
         assertEquals("""[{"id":0,"cls":"Button","text":"点我","flags":["click"],"editable":false},{"id":1,"cls":"EditText","desc":"phone","flags":["edit","focused"],"editable":true}]""", o.toString())
     }
+
+    // ---- R1 fixes: originalIndexes parity and the single-flight gate ----
+
+    @Test fun `original indexes filter exactly like the payload`() {
+        val els = listOf(el("点我"), el(system = true), el(password = true), el(desc = "备注"))
+        assertEquals(listOf(0, 3), ProactivePolicy.originalIndexes(els))
+        assertEquals(emptyList<Int>(), ProactivePolicy.originalIndexes(listOf(el(system = true), el(password = true))))
+    }
+
+    @Test fun `single flight admits one caller and resets on exit`() {
+        val f = ProactivePolicy.SingleFlight()
+        assertTrue(f.tryEnter())
+        assertTrue(f.inFlight())
+        assertFalse(f.tryEnter()) // a second pulse while the model call runs is refused
+        f.exit()
+        assertFalse(f.inFlight())
+        assertTrue(f.tryEnter()) // released in the finally, the next suggestion may fire
+        f.exit()
+    }
 }

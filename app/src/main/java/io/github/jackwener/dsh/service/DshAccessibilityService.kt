@@ -54,7 +54,12 @@ class DshAccessibilityService : AccessibilityService() {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val p = event.packageName?.toString()
             val mainDisplay = Build.VERSION.SDK_INT < 33 || event.displayId == Display.DEFAULT_DISPLAY
-            if (mainDisplay && p != packageName && p != SYSTEM_UI) ProactiveEvents.pulse()
+            if (mainDisplay && p != packageName && p != SYSTEM_UI) {
+                // P1-1: a window appearing or disappearing is a structural change — suggestion
+                // surfaces anchored to the previous window die at once (ProactiveCoordinator
+                // .onWindowChanged); content settling inside a window is the ordinary pulse.
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) ProactiveEvents.onWindowChanged(p) else ProactiveEvents.pulse()
+            }
         }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return

@@ -15,6 +15,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * B07 只读主动引导 (guide + companion), pure and JVM-testable. Everything here decides whether a
@@ -76,7 +77,7 @@ object ProactivePolicy {
      * skips such pages first, so the flag should never even arrive. Ids are the indexes of this
      * filtered list — the only ids a suggestion may point at.
      */
-   fun payload(elements: List<UiElement>, regexes: List<Regex>): List<Element> {
+    fun payload(elements: List<UiElement>, regexes: List<Regex>): List<Element> {
         val out = ArrayList<Element>()
         var used = 0
         for (e in elements) {
@@ -99,7 +100,7 @@ object ProactivePolicy {
     /** The model's answer: a sentence, an optional node id from this snapshot's ids, nothing else. */
     data class Suggestion(val say: String, val target: Int?, val why: String?, val confidence: Double?)
 
-   /**
+    /**
     * Validates the engine's `{suggestion:{say,targetNodeId?,why?,confidence?}}` — or `{suggestion:null}`.
     * Null (a decline or any deviation: extra fields, unknown node id, too-short say) means
     * "nothing to show"; the coordinator stays silent, exactly as on a model failure.
@@ -133,6 +134,31 @@ object ProactivePolicy {
                 put("editable", e.editable)
             })
         }
+    }
+
+    /**
+     * App-window element indexes of a snapshot: the payload's ids point into this list, so it must
+     * filter exactly like [payload] does (no system, no password elements) or an accepted
+     * `targetNodeId` would resolve to the wrong node.
+     */
+    fun originalIndexes(elements: List<UiElement>): List<Int> =
+        elements.withIndex().filter { !it.value.system && !it.value.password }.map { it.index }
+
+    /**
+     * Single-flight gate for the companion RPC: at most one model call at a time. While held,
+     * new salience pulses neither start a second call nor burn the budget.
+     */
+    class SingleFlight {
+        private val busy = AtomicBoolean(false)
+
+        /** Acquires the slot; `false` means a request is already in flight. */
+        fun tryEnter(): Boolean = busy.compareAndSet(false, true)
+
+        /** True while a request is in flight (the salience `pending` flag reads this). */
+        fun inFlight(): Boolean = busy.get()
+
+        /** Releases the slot; safe to call from a `finally` (idempotent). */
+        fun exit() { busy.set(false) }
     }
 
     /**

@@ -175,6 +175,7 @@ class QuickActivity : ComponentActivity() {
                             }
                             // B07 指给我看: a read-only suggestion about the current page (the guide entry, §3.1).
                             Text(stringResource(R.string.proactive_chip_adopt), Modifier.clip(Radius.sm).background(c.selector)
+                                .heightIn(min = DshSize.Touch)
                                 .pressable({ requestGuide(composer.text) }, Radius.sm, enabled = !guideBusy).padding(horizontal = 8.dp, vertical = 4.dp),
                                 style = DshType.xxs12, color = if (guideBusy) c.labelTertiary else c.labelSecondary)
                         }
@@ -188,10 +189,12 @@ class QuickActivity : ComponentActivity() {
                                     }
                                 }
                                 Text(stringResource(R.string.proactive_chip_adopt), Modifier.clip(Radius.sm).background(c.selector)
+                                    .heightIn(min = DshSize.Touch)
                                     .pressable({ adoptGuide(g) }, Radius.sm).padding(horizontal = 8.dp, vertical = 4.dp),
                                     style = DshType.xxs12, color = c.labelSecondary)
                                 DIcon(R.drawable.dsw_close_outline, size = 12.dp, tint = c.labelTertiary,
-                                    contentDescription = stringResource(R.string.close), modifier = Modifier.pressable({ closeGuide(g) }))
+                                    contentDescription = stringResource(R.string.close),
+                                    modifier = Modifier.heightIn(min = DshSize.Touch).pressable({ closeGuide(g) }))
                             }
                         }
                         if (!conv.isEmpty || live.running) {

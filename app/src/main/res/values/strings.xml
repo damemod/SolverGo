@@ -687,7 +687,7 @@
     <string name="overview_filter_current">当前筛选：%1$s</string>
     <string name="overview_suggestions">回顾建议</string>
     <string name="settings_proactive">主动建议（只读）</string>
-    <string name="settings_proactive_desc">需开启悬浮球与无障碍，不代你操作</string>
+    <string name="settings_proactive_desc">需开启悬浮球与无障碍，不代你操作；银行/支付等敏感页靠屏幕屏蔽拦截，不自动识别</string>
     <string name="proactive_recover">恢复已屏蔽的应用 (%1$d)</string>
     <string name="proactive_badge">DSH 建议</string>
     <string name="proactive_chip_adopt">指给我看</string>

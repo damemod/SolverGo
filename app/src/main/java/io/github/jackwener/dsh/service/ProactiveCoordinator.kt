@@ -54,6 +54,8 @@ object ProactiveEvents {
 
     fun init(context: Context) { hub = EntryPointAccessors.fromApplication(context, ProactiveEntryPoint::class.java).proactive() }
     fun pulse() { runCatching { hub?.onPulse() } }
+    /** A window appeared or disappeared: overlays anchored to another window are stale now (§3.1). */
+    fun onWindowChanged(pkg: String?) { runCatching { hub?.onWindowChanged(pkg) } }
     fun hideAll() { runCatching { hub?.onOverlaysGone() } }
 }
 
@@ -75,8 +77,11 @@ class ProactiveCoordinator @Inject constructor(
     private var pulseJob: Job? = null
     private var chip: ProactiveChip? = null
     private var chipTimeout: Job? = null
+    private var chipPkg: String? = null
     private var highlight: ProactiveHighlight? = null
     private var highlightJob: Job? = null
+    private var highlightPkg: String? = null
+    private val flight = ProactivePolicy.SingleFlight()
 
     /** One shown suggestion: package, the snapshot's app-window indexes, and the target's identity at show time. */
     data class Active(
@@ -101,8 +106,27 @@ class ProactiveCoordinator @Inject constructor(
     fun onPulse() {
         val st = settings.currentCached() ?: return
         if (!st.proactiveEnabled || !st.floatingBall) return
+        val screenOn = context.getSystemService(PowerManager::class.java)?.isInteractive == true
+        val locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        if (!screenOn || locked) { hideChip(); hideHighlight(); return }
         pulseJob?.cancel()
         pulseJob = scope.launch { delay(ProactivePolicy.STABLE_MS); consider(st) }
+    }
+
+    /**
+     * P1-1: the highlight and chip are anchored to one window — a window appearing or disappearing
+     * (app switch, dialog from another package, IME) invalidates them at once instead of leaving a
+     * false ring on the new screen for up to [ProactivePolicy.HIGHLIGHT_MS]. Same-package window
+     * events keep the overlay (the 8 s cap and adoption-time revalidation bound them); a locked or
+     * dark screen hides everything outright.
+     */
+    fun onWindowChanged(pkg: String?) {
+        val st = settings.currentCached() ?: return
+        if (!st.proactiveEnabled || !st.floatingBall) return
+        val screenOn = context.getSystemService(PowerManager::class.java)?.isInteractive == true
+        val locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        if (!screenOn || locked || (pkg != null && pkg != chipPkg && pkg != highlightPkg)) { hideChip(); hideHighlight() }
+        onPulse()
     }
 
     // ---- companion ----
@@ -120,22 +144,34 @@ class ProactiveCoordinator @Inject constructor(
             pkg = pkg, self = context.packageName, imeShown = svc.imeShown(),
             focusedEditable = snap.elements.any { "focused" in it.flags && "edit" in it.flags },
             password = ProactivePolicy.hasPasswordField(snap.elements),
-            blocked = ScreenPrivacy.isBlocked(pkg, st.screenBlocked), pending = false,
+            blocked = ScreenPrivacy.isBlocked(pkg, st.screenBlocked), pending = flight.inFlight(),
             never = st.proactiveNever, budget = stats.budget, stableMs = ProactivePolicy.STABLE_MS, now = now,
         )
         if (!ProactivePolicy.salient(salience)) return
         val regexes = ScreenPrivacy.compile(ScreenPrivacy.effectivePatterns(st.screenRedactionPatterns, st.screenRedactionByApp, pkg))
         val payload = ProactivePolicy.payload(snap.elements, regexes)
         if (payload.isEmpty()) return
-        val res = request(st, ProactivePolicy.MODE_COMPANION, pkg, goal = null, payload) ?: return
-        val s = ProactivePolicy.parse(res, payload.indices) ?: return
-        val originals = originalIndexes(snap.elements)
-        val active = Active(pkg, s.say, s.why, s.target,
-            s.target?.let { t -> originals.getOrNull(t)?.let { snap.elements[it].identity } }, originals)
-        stats = ProactivePolicy.bump(stats, ProactivePolicy.MODE_COMPANION, pkg, ProactivePolicy.SHOWN)
-            .copy(budget = ProactivePolicy.onShown(stats.budget, now))
-        persist()
-        showChip(active)
+        // P1-2: one model call at a time. While in flight no second request starts (and no budget
+        // burns); the salience gate above already reads the same flag as `pending`. On return the
+        // gates are re-checked so a suggestion the user ignored or nevered mid-flight never surfaces.
+        if (!flight.tryEnter()) return
+        try {
+            val res = request(st, ProactivePolicy.MODE_COMPANION, pkg, goal = null, payload) ?: return
+            val s = ProactivePolicy.parse(res, payload.indices) ?: return
+            val latest = settings.currentCached() ?: return
+            if (!latest.proactiveEnabled || !latest.floatingBall ||
+                ProactivePolicy.neverKey(pkg) in latest.proactiveNever ||
+                !ProactivePolicy.canSuggest(stats.budget, System.currentTimeMillis())) return
+            val originals = ProactivePolicy.originalIndexes(snap.elements)
+            val active = Active(pkg, s.say, s.why, s.target,
+                s.target?.let { t -> originals.getOrNull(t)?.let { snap.elements[it].identity } }, originals)
+            stats = ProactivePolicy.bump(stats, ProactivePolicy.MODE_COMPANION, pkg, ProactivePolicy.SHOWN)
+                .copy(budget = ProactivePolicy.onShown(stats.budget, now))
+            persist()
+            showChip(active)
+        } finally {
+            flight.exit()
+        }
     }
 
     private fun showChip(active: Active) {
@@ -159,6 +195,7 @@ class ProactiveCoordinator @Inject constructor(
         }
         if (runCatching { wm.addView(view, lp) }.isFailure) return
         chip = view
+        chipPkg = active.pkg
         chipTimeout = scope.launch {
             delay(ProactivePolicy.CHIP_TIMEOUT_MS)
             if (chip === view) ignore(active.pkg)
@@ -168,6 +205,7 @@ class ProactiveCoordinator @Inject constructor(
     private fun hideChip() {
         val v = chip ?: return
         chip = null
+        chipPkg = null
         chipTimeout?.cancel()
         DshAccessibilityService.instance?.let { svc -> runCatching { svc.getSystemService(WindowManager::class.java).removeView(v) } }
     }
@@ -182,7 +220,7 @@ class ProactiveCoordinator @Inject constructor(
         stats = ProactivePolicy.bump(stats, ProactivePolicy.MODE_COMPANION, active.pkg, ProactivePolicy.ADOPTED)
             .copy(budget = ProactivePolicy.onAdopted(stats.budget))
         persist()
-        showHighlight(bounds)
+        showHighlight(bounds, active.pkg)
     }
 
     private fun ignore(pkg: String) {
@@ -200,7 +238,7 @@ class ProactiveCoordinator @Inject constructor(
         scope.launch { settings.setProactiveNever(settings.current().proactiveNever + ProactivePolicy.neverKey(pkg)) }
     }
 
-    private fun showHighlight(bounds: Rect) {
+    private fun showHighlight(bounds: Rect, pkg: String) {
         hideHighlight()
         val svc = DshAccessibilityService.instance ?: return
         val wm = svc.getSystemService(WindowManager::class.java)
@@ -217,6 +255,7 @@ class ProactiveCoordinator @Inject constructor(
         }
         if (runCatching { wm.addView(view, lp) }.isFailure) return
         highlight = view
+        highlightPkg = pkg
         highlightJob = scope.launch {
             delay(ProactivePolicy.HIGHLIGHT_MS)
             hideHighlight()
@@ -226,6 +265,7 @@ class ProactiveCoordinator @Inject constructor(
     private fun hideHighlight() {
         val v = highlight ?: return
         highlight = null
+        highlightPkg = null
         highlightJob?.cancel()
         DshAccessibilityService.instance?.let { svc -> runCatching { svc.getSystemService(WindowManager::class.java).removeView(v) } }
     }
@@ -241,6 +281,9 @@ class ProactiveCoordinator @Inject constructor(
 
     suspend fun guide(goal: String): Guide {
         val svc = DshAccessibilityService.instance ?: return Guide.Unavailable
+        // §3.3: guide and companion never overlay — clear companion surfaces first (P2-1).
+        hideChip()
+        hideHighlight()
         val st = settings.current()
         val snap = svc.snapshot()
         val pkg = snap.packageName ?: return Guide.Unavailable
@@ -251,7 +294,7 @@ class ProactiveCoordinator @Inject constructor(
         if (payload.isEmpty()) return Guide.Unavailable
         val res = request(st, ProactivePolicy.MODE_GUIDE, pkg, goal, payload) ?: return Guide.Unavailable
         val s = ProactivePolicy.parse(res, payload.indices) ?: return Guide.None
-        val originals = originalIndexes(snap.elements)
+        val originals = ProactivePolicy.originalIndexes(snap.elements)
         return Guide.Suggestion(pkg, s.say, s.target, s.why,
             s.target?.let { t -> originals.getOrNull(t)?.let { snap.elements[it].identity } })
     }
@@ -265,7 +308,7 @@ class ProactiveCoordinator @Inject constructor(
         if (bounds == null || bounds.isEmpty) { onInvalidated(); return }
         stats = ProactivePolicy.bump(stats, ProactivePolicy.MODE_GUIDE, s.pkg, ProactivePolicy.ADOPTED)
         persist()
-        showHighlight(bounds)
+        showHighlight(bounds, s.pkg)
         onValidated()
     }
 
@@ -281,7 +324,7 @@ class ProactiveCoordinator @Inject constructor(
     private fun validTarget(snap: ScreenSnapshot, pkg: String, target: Int?, identity: String?) =
         target?.takeIf {
             snap.packageName == pkg && !ProactivePolicy.hasPasswordField(snap.elements) && identity != null
-        }?.let { t -> originalIndexes(snap.elements).getOrNull(t) }
+        }?.let { t -> ProactivePolicy.originalIndexes(snap.elements).getOrNull(t) }
             ?.takeIf { snap.elements[it].identity == identity }
             ?.let { snap.nodes.getOrNull(it) }
 
@@ -306,7 +349,8 @@ class ProactiveCoordinator @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "proactive suggest failed", e)
+            // §5: screen-derived content must never reach the log — the type is enough to act on.
+            Log.w(TAG, "proactive suggest failed: ${e.javaClass.simpleName}")
             null
         }
     }
@@ -315,10 +359,6 @@ class ProactiveCoordinator @Inject constructor(
         val s = stats
         scope.launch { settings.setProactiveStats(ProactivePolicy.encode(s)) }
     }
-
-    /** App-window element indexes of a snapshot (the payload's ids point into this list). */
-    private fun originalIndexes(elements: List<UiElement>): List<Int> =
-        elements.withIndex().filter { !it.value.system }.map { it.index }
 
     private fun screenBounds(): Rect {
         val m = DshAccessibilityService.instance?.resources?.displayMetrics ?: context.resources.displayMetrics
